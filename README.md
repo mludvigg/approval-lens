@@ -64,6 +64,24 @@ Run `npm run benchmark` to evaluate the analysis engine offline across **64 labe
 
 ---
 
+## Autonomous LLM Sepolia Red-Team Harness (`v0.5.0-beta`)
+
+Approval Lens includes an automated **A/B Human-Persona Red-Team Experiment** (`src/agents/`) that evaluates 3 distinct LLM user personas (*Lucas — Eager Airdrop Hunter*, *Sofia — Everyday DeFi Trader*, *Mateo — Cautious Non-Coder*) across 5 disguised wallet-drainer attacks and 3 legitimate Sepolia actions—comparing **Round 1 (Raw Wallet Only)** against **Round 2 (Protected by Approval Lens inside Chromium via Playwright)**.
+
+Full live results and clickable Sepolia Etherscan transaction receipts are in **[AGENT_REDTEAM_REPORT.md](./AGENT_REDTEAM_REPORT.md)**:
+* **Without Approval Lens (Raw Wallet UI):** **`13 / 15` (`86.7%`)** disguised drainer attacks succeeded (even the *Cautious Non-Coder* persona was fooled by `3/5` attacks including `"0 SepoliaETH — No changes"` on `setApprovalForAll`, `Multicall3` hex batching, and zero-consideration `Seaport` JSON).
+* **With Approval Lens Enabled:** **`0 / 15` (`0.0%`)** drainer attacks succeeded (**`-100%` relative scam reduction** across all 3 personas).
+* **Legitimate Sepolia DeFi Tasks:** **`9 / 9` (`100%`)** safe actions completed and broadcast live on Ethereum Sepolia (`chainId: 11155111`) with verifiable Etherscan transaction hashes.
+* **Hard Sepolia Safety Lock:** Strictly enforces `chainId === 11155111` (`src/agents/walletGuard.ts`) and refuses to sign or broadcast on Ethereum Mainnet (`chainId === 1`).
+
+```bash
+npm run agents:wallets  # generates 3 disposable Sepolia-only wallets in .env (mode 0600)
+npm run agents:dry-run  # runs A/B Chromium + LLM experiment without spending SepoliaETH
+npm run agents:run      # runs A/B experiment + broadcasts approved SAFE txs live on Sepolia
+```
+
+---
+
 ## Security Architecture
 
 See **[THREAT_MODEL.md](./THREAT_MODEL.md)** and **[ARCHITECTURE.md](./ARCHITECTURE.md)** for trust boundaries, TOCTOU payload freezing, isolated `chrome-extension://` review window design, fail-closed guarantees, and documented limitations.

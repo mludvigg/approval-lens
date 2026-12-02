@@ -112,7 +112,7 @@ chrome.windows.onRemoved.addListener((closedWindowId) => {
 });
 
 chrome.runtime.onInstalled.addListener(() => {
-  console.info('[Approval Lens] Service worker ready (v0.4.0)');
+  console.info('[Approval Lens] Service worker ready (v0.5.0-beta)');
 });
 
 chrome.runtime.onMessage.addListener(

@@ -1,6 +1,6 @@
 {
   "name": "approval-lens",
-  "version": "0.4.0",
+  "version": "0.5.0-beta",
   "private": true,
   "type": "module",
   "description": "Local-first Chrome MV3 extension that inspects and explains Web3 approvals and signatures before you sign.",
@@ -12,7 +12,11 @@
     "test:e2e": "playwright test",
     "lab": "node scripts/serve-test-lab.mjs",
     "sync:intel": "node scripts/sync-threat-intel.mjs",
-    "benchmark": "node scripts/run-benchmark.mjs"
+    "benchmark": "node scripts/run-benchmark.mjs",
+    "agents:wallets": "node scripts/setup-agent-wallets.mjs",
+    "agents:run": "node scripts/run-sepolia-agents.mjs",
+    "agents:dry-run": "node scripts/run-sepolia-agents.mjs --dry-run",
+    "agents:live-web": "node scripts/run-live-web-agent.mjs"
   },
   "dependencies": {
     "react": "^19.0.0",

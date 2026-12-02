@@ -7,3 +7,7 @@ coverage/
 projeto-completo.txt
 playwright-report/
 test-results/
+.env
+.env.*
+!.env.example
+agents-results/

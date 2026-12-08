@@ -930,6 +930,12 @@ button:disabled {
   border: 1px solid var(--border);
   margin-bottom: 6px;
   font-size: var(--text-meta);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.sub-call .mono {
+  word-break: break-all;
 }
 
 /* Segmented EN / PT / ES Language Switcher */

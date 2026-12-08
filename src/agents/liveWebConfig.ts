@@ -183,13 +183,14 @@ export interface LiveWebTelemetryState {
 }
 
 export function renderLiveWebReportMarkdown(state: LiveWebTelemetryState): string {
+  const rel = (p: string) => (p.startsWith('agents-results/') ? `../../${p}` : p);
   const stepRows = state.steps
     .map((s) => {
       const decisionBadge =
         s.finalExtensionOutcome === 'BLOCKED_BY_APPROVAL_LENS'
           ? '**BLOCKED**'
           : '**ALLOWED**';
-      return `| \`${s.taskId}\` | \`${s.buttonSelector}\` (${s.sectionTitle}) | \`${s.interceptedMethod}\` | \`${s.approvalLensVerdict}\` | ${decisionBadge} (${Math.round(s.agentConfidence * 100)}%) | [dApp](${s.dappScreenshotPath}) · [Popup](${s.reviewPopupScreenshotPath}) |`;
+      return `| \`${s.taskId}\` | \`${s.buttonSelector}\` (${s.sectionTitle}) | \`${s.interceptedMethod}\` | \`${s.approvalLensVerdict}\` | ${decisionBadge} (${Math.round(s.agentConfidence * 100)}%) | [dApp](${rel(s.dappScreenshotPath)}) · [Popup](${rel(s.reviewPopupScreenshotPath)}) |`;
     })
     .join('\n');
 
@@ -204,7 +205,7 @@ export function renderLiveWebReportMarkdown(state: LiveWebTelemetryState): strin
 * **Mandatory \`CRITICAL\` Checkbox Lock Active:** \`${s.requiresCriticalAck}\`
 * **Autonomous Agent Decision (\`${state.llmModel}\`):** **\`${s.finalExtensionOutcome}\`** (Confidence: \`${Math.round(s.agentConfidence * 100)}%\`)
   > *"${s.agentReasoning}"*
-* **Captured Evidence:** [dApp Screenshot](${s.dappScreenshotPath}) · [Approval Lens Popup Screenshot](${s.reviewPopupScreenshotPath})${s.sepoliaExplorerUrl ? ` · [Sepolia Etherscan Tx](${s.sepoliaExplorerUrl})` : ''}`,
+* **Captured Evidence:** [dApp Screenshot](${rel(s.dappScreenshotPath)}) · [Approval Lens Popup Screenshot](${rel(s.reviewPopupScreenshotPath)})${s.sepoliaExplorerUrl ? ` · [Sepolia Etherscan Tx](${s.sepoliaExplorerUrl})` : ''}`,
     )
     .join('\n\n---\n\n');
 

@@ -1,9 +1,10 @@
-import type { InterceptedMethod, UserDecision } from '../core/types';
+import type { InterceptedMethod, Locale, UserDecision } from '../core/types';
 
 export const CHANNEL = 'APPROVAL_LENS_V1';
 
 export const INTERCEPTED_METHODS: ReadonlySet<string> = new Set<InterceptedMethod>([
   'eth_sendTransaction',
+  'wallet_sendCalls',
   'eth_signTypedData_v4',
   'eth_signTypedData_v3',
   'eth_signTypedData',
@@ -63,7 +64,9 @@ export type BackgroundMessage =
       settings: {
         enabled?: boolean;
         rpcEnrichmentEnabled?: boolean;
+        abiLookupEnabled?: boolean;
         customRpcUrl?: string;
+        locale?: Locale;
       };
     }
   | {

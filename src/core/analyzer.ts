@@ -1,13 +1,24 @@
 import { lookupAbiAndDecode, type CachedAbiEntry } from './abiLookup';
-import { decodeTransaction, shortAddr, type TxLike } from './decoders/calldata';
+import {
+  decodeTransaction,
+  decodeWalletSendCalls,
+  shortAddr,
+  type TxLike,
+} from './decoders/calldata';
 import { decodePersonalSign, decodeRawEthSign } from './decoders/messages';
 import { decodeTypedData } from './decoders/typedData';
-import { formatTokenAmount, sortFindingsBySeverity } from './format';
+import {
+  formatDeadline,
+  formatTokenAmount,
+  isDeadlineExpired,
+  sortFindingsBySeverity,
+} from './format';
 import {
   checkMaliciousAddress,
   checkMaliciousDomain,
   getReputationVersion,
   lookupKnownContract,
+  lookupWrongChainContract,
 } from './reputation';
 import { fetchOnChainContext } from './rpc';
 import type {
@@ -24,6 +35,7 @@ export interface AnalyzeOptions {
   customRpcUrl?: string;
   fetchImpl?: typeof fetch;
   abiCache?: Map<string, CachedAbiEntry | string | null>;
+  nowMs?: number;
 }
 
 function parseChainIdHex(hex?: string): number | undefined {
@@ -76,6 +88,12 @@ export async function analyzeRequest(
   if (request.method === 'eth_sendTransaction') {
     const tx = (request.params[0] ?? {}) as TxLike;
     decoded = decodeTransaction(tx);
+  } else if (request.method === 'wallet_sendCalls') {
+    const batchOut = decodeWalletSendCalls(request.params);
+    decoded = batchOut.decoded;
+    if (batchOut.batchChainIdHex) {
+      domainChainId = parseChainIdHex(batchOut.batchChainIdHex);
+    }
   } else if (
     request.method === 'eth_signTypedData_v4' ||
     request.method === 'eth_signTypedData_v3' ||
@@ -139,7 +157,10 @@ export async function analyzeRequest(
     });
   }
 
-  // 4. Local address reputation checks (check target, spender, recipient, token across all sub-actions)
+  const reputationChainId = domainChainId ?? activeChainId;
+  const nowMs = options.nowMs ?? Date.now();
+
+  // 4. Local address reputation checks (strictly scoped by effective chainId)
   // Deduplicate by normalized address so identical targetContract & tokenAddress (e.g. USDC) never emit duplicate [INFO] cards.
   const checkedAddresses = new Set<string>();
   for (const act of allActions) {
@@ -152,6 +173,7 @@ export async function analyzeRequest(
       { role: 'spender', address: act.spender },
       { role: 'recipient', address: act.recipient },
       { role: sameTokenAndTarget ? 'token' : 'token', address: act.tokenAddress },
+      { role: 'buy token', address: act.cowOrderDetails?.buyToken },
       { role: 'target contract', address: act.targetContract },
     ];
     for (const { role, address } of candidates) {
@@ -172,7 +194,7 @@ export async function analyzeRequest(
         });
       }
 
-      const known = lookupKnownContract(address);
+      const known = lookupKnownContract(address, reputationChainId);
       if (known) {
         findings.push({
           id: 'KNOWN_CONTRACT_LABEL',
@@ -182,6 +204,25 @@ export async function analyzeRequest(
           source: 'local_reputation',
           details: { role, address, name: known.name },
         });
+      } else {
+        const wrongChainMatch = lookupWrongChainContract(address, reputationChainId);
+        if (wrongChainMatch) {
+          const expectedChains = (wrongChainMatch.chainIds ?? []).join(', ');
+          findings.push({
+            id: 'KNOWN_CONTRACT_CHAIN_MISMATCH',
+            severity: 'MEDIUM',
+            title: `Unverified ${role} on chain ${reputationChainId}: address matches ${wrongChainMatch.name} from chain ${expectedChains}`,
+            explanation: `Address ${shortAddr(address)} is registered locally as ${wrongChainMatch.name} on chain ${expectedChains}, NOT chain ${reputationChainId}. Local token metadata and trust badge were withheld because non-CREATE2 addresses on another chain may be undeployed or controlled by a different entity.`,
+            source: 'local_reputation',
+            details: {
+              role,
+              address,
+              expectedName: wrongChainMatch.name,
+              expectedChains,
+              activeChainId: reputationChainId ?? null,
+            },
+          });
+        }
       }
     }
   }
@@ -337,6 +378,47 @@ export async function analyzeRequest(
       }
     }
 
+    if (act.kind === 'COW_ORDER') {
+      if (act.cowOrderDetails?.zeroBuyAmount) {
+        findings.push({
+          id: 'COW_ZERO_BUY_DRAIN',
+          severity: 'CRITICAL',
+          title: 'CoW Protocol order sells tokens for 0 output',
+          explanation:
+            'Signing this GPv2Order authorizes selling your tokens while requiring 0 buy tokens in return — allowing an attacker to sweep your sold tokens for free.',
+          source: 'local_decoder',
+          details: {
+            sellToken: act.cowOrderDetails.sellToken,
+            sellAmountRaw: act.cowOrderDetails.sellAmountRaw,
+          },
+        });
+      } else if (act.cowOrderDetails?.thirdPartyReceiver) {
+        findings.push({
+          id: 'COW_THIRD_PARTY_RECEIVER',
+          severity: 'HIGH',
+          title: 'CoW Protocol swap output sent to a different wallet address',
+          explanation: `Output tokens from this CoW Swap order are routed to third-party receiver ${shortAddr(act.cowOrderDetails.receiver)} instead of your wallet. Verify you control this recipient.`,
+          source: 'local_decoder',
+          details: {
+            receiver: act.cowOrderDetails.receiver ?? null,
+          },
+        });
+      } else {
+        findings.push({
+          id: 'COW_INTENT_ORDER',
+          severity: 'MEDIUM',
+          title: 'Off-chain CoW Protocol swap order (GPv2Order)',
+          explanation:
+            'Signing this off-chain intent authorizes CoW Protocol solvers to swap your approved sell tokens for at least the minimum buy amount before expiration.',
+          source: 'local_decoder',
+          details: {
+            sellToken: act.cowOrderDetails?.sellToken ?? null,
+            buyToken: act.cowOrderDetails?.buyToken ?? null,
+          },
+        });
+      }
+    }
+
     if (act.kind === 'UNKNOWN_CALLDATA') {
       findings.push({
         id: 'OPAQUE_CALLDATA',
@@ -345,6 +427,31 @@ export async function analyzeRequest(
         explanation: `Function selector ${act.selector ?? '(none)'} is not in Approval Lens's verified ABI set. Approval Lens refuses to guess what this contract call will do.${nestedNote}`,
         source: 'local_decoder',
         details: { selector: act.selector ?? null },
+      });
+    }
+
+    // Flag already-expired permission / signature deadlines without downgrading underlying risk flags
+    const expiredDeadlineRaw = isDeadlineExpired(act.deadline, nowMs)
+      ? act.deadline
+      : isDeadlineExpired(act.sigDeadline, nowMs)
+        ? act.sigDeadline
+        : undefined;
+    if (
+      expiredDeadlineRaw &&
+      !(decoded.kind === 'PERMIT2_BATCH' && act !== decoded)
+    ) {
+      const formattedPast = formatDeadline(expiredDeadlineRaw, 'en', nowMs);
+      findings.push({
+        id: 'PERMISSION_ALREADY_EXPIRED',
+        severity: 'MEDIUM',
+        title: `Permission or signature deadline has already passed (${formattedPast})`,
+        explanation:
+          'This payload specifies a timestamp in the past according to your system clock. Standard Permit, Permit2, and marketplace contracts reject expired signatures on-chain, though high-risk permissions remain flagged because local clocks can drift and custom contracts may ignore expiration.',
+        source: 'local_decoder',
+        details: {
+          deadline: expiredDeadlineRaw,
+          formattedDeadline: formattedPast,
+        },
       });
     }
   }
@@ -361,8 +468,12 @@ export async function analyzeRequest(
     fetchImpl: options.fetchImpl,
   });
 
-  // Fallback to known local token metadata (0 network calls) when RPC metadata is absent
-  const knownToken = lookupKnownContract(primaryToken ?? primaryTarget);
+  if (onChain.chainId === undefined && reputationChainId !== undefined) {
+    onChain.chainId = reputationChainId;
+  }
+
+  // Fallback to known local token metadata (0 network calls, strictly chain-scoped) when RPC metadata is absent
+  const knownToken = lookupKnownContract(primaryToken ?? primaryTarget, reputationChainId);
   if (knownToken) {
     if (!onChain.tokenSymbol && knownToken.symbol) {
       onChain.tokenSymbol = knownToken.symbol;
@@ -428,6 +539,24 @@ export async function analyzeRequest(
           severity: 'INFO',
           title: 'Target contract is an EIP-1167 minimal proxy clone',
           explanation: `Contract delegates calls to master implementation ${onChain.proxyImplementation}.`,
+          source: 'rpc_read',
+          details: { implementation: onChain.proxyImplementation ?? null },
+        });
+      } else if (onChain.proxyKind === 'OZ_LEGACY_PROXY') {
+        findings.push({
+          id: 'OZ_LEGACY_PROXY_CONTRACT',
+          severity: 'MEDIUM',
+          title: 'Target contract uses an upgradeable ZeppelinOS proxy',
+          explanation: `Implementation contract resolves to ${onChain.proxyImplementation}. Proxy contracts can change behavior if their admin upgrades the implementation.`,
+          source: 'rpc_read',
+          details: { implementation: onChain.proxyImplementation ?? null },
+        });
+      } else if (onChain.proxyKind === 'CUSTOM_IMPL_PROXY') {
+        findings.push({
+          id: 'CUSTOM_IMPL_PROXY_CONTRACT',
+          severity: 'MEDIUM',
+          title: 'Target contract uses an upgradeable proxy',
+          explanation: `Contract delegates execution to implementation ${onChain.proxyImplementation}. Proxy contracts can change behavior if upgraded by protocol governance or admin.`,
           source: 'rpc_read',
           details: { implementation: onChain.proxyImplementation ?? null },
         });
@@ -517,6 +646,78 @@ export async function analyzeRequest(
   }
 
   const finalActions = flattenActions(decoded);
+
+  // Upgrade CoW Swap summary when buyToken metadata is known locally on matching chain
+  if (decoded.kind === 'COW_ORDER' && decoded.cowOrderDetails) {
+    const knownBuy = lookupKnownContract(
+      decoded.cowOrderDetails.buyToken,
+      reputationChainId,
+    );
+    if (knownBuy?.decimals !== undefined) {
+      const humanBuy = formatTokenAmount(
+        decoded.cowOrderDetails.buyAmountRaw,
+        knownBuy.decimals,
+        knownBuy.symbol,
+        false,
+      );
+      decoded.summary = decoded.summary.replace(
+        `${decoded.cowOrderDetails.buyAmountRaw} raw units of ${shortAddr(decoded.cowOrderDetails.buyToken)}`,
+        humanBuy,
+      );
+    }
+    if (onChain.tokenSymbol) {
+      decoded.summary = decoded.summary.replace(
+        ` of ${shortAddr(decoded.cowOrderDetails.sellToken)}`,
+        '',
+      );
+    }
+  }
+
+  // Flag contract calls that ALSO attach native ETH value (e.g. Lido staking vs SecurityUpdate() ETH drainer)
+  for (const act of finalActions) {
+    if (act.kind !== 'NATIVE_TRANSFER' && act.nativeValueRaw) {
+      let val = 0n;
+      try {
+        val = BigInt(act.nativeValueRaw);
+      } catch {
+        val = 0n;
+      }
+      if (val > 0n) {
+        const ethHuman = formatTokenAmount(act.nativeValueRaw, 18, 'ETH', false);
+        if (act.kind === 'UNKNOWN_CALLDATA') {
+          findings.push({
+            id: 'OPAQUE_CALLDATA_WITH_VALUE',
+            severity: 'HIGH',
+            title: `Unverified contract call also transfers ${ethHuman}`,
+            explanation: `This call invokes unrecognized selector ${act.selector ?? '(unknown)'} AND sends ${ethHuman} from your wallet. Phishing drainers frequently disguise ETH theft behind fake Claim() or SecurityUpdate() functions.`,
+            source: 'local_decoder',
+            details: {
+              ethAmount: ethHuman,
+              selector: act.selector ?? null,
+            },
+          });
+        } else {
+          findings.push({
+            id: 'PAYABLE_CONTRACT_VALUE',
+            severity: 'MEDIUM',
+            title: `Contract call attaches ${ethHuman} native value`,
+            explanation: `Alongside executing contract logic, this transaction transfers ${ethHuman} from your wallet to ${shortAddr(act.targetContract)}.`,
+            source: 'local_decoder',
+            details: {
+              ethAmount: ethHuman,
+              target: act.targetContract ?? null,
+            },
+          });
+          if (act === decoded && decoded.kind === 'SOURCIFY_DECODED') {
+            decoded = {
+              ...decoded,
+              summary: `${decoded.summary} (sending ${ethHuman})`,
+            };
+          }
+        }
+      }
+    }
+  }
 
   if (decoded.kind === 'TYPED_DATA_GENERIC' || decoded.kind === 'UNKNOWN_CALLDATA') {
     limitations.push(

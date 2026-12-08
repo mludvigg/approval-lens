@@ -32,7 +32,7 @@ const SCREENSHOT_DIR = path.join(LIVE_OUT_DIR, 'screenshots');
 const VIDEO_DIR = path.join(LIVE_OUT_DIR, 'videos');
 const TRACE_ZIP_PATH = path.join(LIVE_OUT_DIR, 'trace.zip');
 const TELEMETRY_JSON_PATH = path.join(LIVE_OUT_DIR, 'live-telemetry.json');
-const REPORT_MD_PATH = path.join(ROOT, 'LIVE_WEB_AGENT_REPORT.md');
+const REPORT_MD_PATH = path.join(ROOT, 'docs', 'reports', 'LIVE_WEB_AGENT_REPORT.md');
 
 function loadDotEnv() {
   const merged = { ...process.env };
@@ -485,10 +485,11 @@ async function main() {
     await context.tracing.stop({ path: TRACE_ZIP_PATH });
 
     const mdReport = liveMod.renderLiveWebReportMarkdown(telemetryState);
+    await mkdir(path.dirname(REPORT_MD_PATH), { recursive: true });
     await writeFile(REPORT_MD_PATH, mdReport, 'utf8');
 
     console.log('✓ Live-Web Autonomous Browser Agent Run Complete!');
-    console.log(`  • Markdown Report:   LIVE_WEB_AGENT_REPORT.md`);
+    console.log(`  • Markdown Report:   docs/reports/LIVE_WEB_AGENT_REPORT.md`);
     console.log(`  • Playwright Trace:  agents-results/live-web/trace.zip`);
     console.log(`  • Screenshots:       agents-results/live-web/screenshots/`);
     console.log(`  • Video Recording:   agents-results/live-web/videos/`);

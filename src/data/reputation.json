@@ -37,61 +37,123 @@
   "knownContracts": [
     {
       "address": "0x000000000022d473030f116ddee9f6b43ac78ba3",
+      "chainIds": [1, 10, 137, 8453, 42161, 11155111],
       "name": "Uniswap Permit2",
-      "note": "Canonical Uniswap Permit2 contract. Legitimate protocol, but permits signed for Permit2 grant spending power to whichever 'spender' is inside the signed message."
+      "note": "Canonical CREATE2 Uniswap Permit2 contract (deployed across Mainnet, Sepolia & major L2s). Permits signed for Permit2 grant spending power to whichever 'spender' is inside the signed message."
     },
     {
       "address": "0xca11bde05977b3631167028862be2a173976ca11",
+      "chainIds": [1, 10, 137, 8453, 42161, 11155111],
       "name": "Multicall3 (Canonical)",
-      "note": "Canonical cross-chain Multicall3 router. Inspects every nested target and callData inside the batch."
+      "note": "Canonical deterministic cross-chain Multicall3 router. Inspects every nested target and callData inside the batch."
     },
     {
       "address": "0x00000000000000adc04c56bf30ac9d3c0aaf14dc",
+      "chainIds": [1, 10, 137, 8453, 42161, 11155111],
       "name": "OpenSea Seaport 1.5",
-      "note": "Canonical Seaport 1.5 NFT marketplace contract. Always verify consideration items paid back to your wallet."
+      "note": "Canonical CREATE2 Seaport 1.5 NFT marketplace contract. Always verify consideration items paid back to your wallet."
     },
     {
       "address": "0x0000000000000068f116a894984e2db1123eb395",
+      "chainIds": [1, 10, 137, 8453, 42161, 11155111],
       "name": "OpenSea Seaport 1.6",
-      "note": "Canonical Seaport 1.6 NFT marketplace contract. Always verify consideration items paid back to your wallet."
+      "note": "Canonical CREATE2 Seaport 1.6 NFT marketplace contract. Always verify consideration items paid back to your wallet."
+    },
+    {
+      "address": "0xae7ab96520de3a18e5e111b5eaab095312d7fe84",
+      "chainIds": [1],
+      "name": "Lido stETH (Ethereum Mainnet)",
+      "symbol": "stETH",
+      "decimals": 18,
+      "note": "Canonical Lido Liquid Staking Ether (stETH) contract on Ethereum Mainnet."
+    },
+    {
+      "address": "0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0",
+      "chainIds": [1],
+      "name": "Lido wstETH (Ethereum Mainnet)",
+      "symbol": "wstETH",
+      "decimals": 18,
+      "note": "Canonical Wrapped Liquid Staked Ether 2.0 (wstETH) contract on Ethereum Mainnet."
+    },
+    {
+      "address": "0x9008d19f58aabd9ed0d60971565aa8510560ab41",
+      "chainIds": [1, 100, 8453, 42161, 11155111],
+      "name": "CoW Protocol GPv2Settlement",
+      "note": "Canonical CoW Swap settlement contract. Verify sell/buy token amounts and receiver."
+    },
+    {
+      "address": "0xc92e8bdf79f0507f65a392b0ab4667716bfe0110",
+      "chainIds": [1, 100, 8453, 42161, 11155111],
+      "name": "CoW Protocol GPv2VaultRelayer",
+      "note": "Canonical CoW Swap VaultRelayer spender contract for ERC-20 swaps."
+    },
+    {
+      "address": "0x3fc91a3afd70395cd496c647d5a6cc9d4b2b7fad",
+      "chainIds": [1, 11155111],
+      "name": "Uniswap Universal Router",
+      "note": "Canonical Uniswap Universal Router (deployed on Ethereum Mainnet and Sepolia)."
+    },
+    {
+      "address": "0x66a9893cc07d91d95644aedd05d03f95e1dba8af",
+      "chainIds": [1],
+      "name": "Uniswap v4 Universal Router",
+      "note": "Canonical Uniswap v4 Universal Router on Ethereum Mainnet."
+    },
+    {
+      "address": "0x7a250d5630b4cf539739df2c5dacb4c659f2488d",
+      "chainIds": [1],
+      "name": "Uniswap V2 Router 02",
+      "note": "Canonical Uniswap V2 Router02 contract on Ethereum Mainnet."
+    },
+    {
+      "address": "0x68b3465833fb72a70ecdf485e0e4c7bd8665fc45",
+      "chainIds": [1],
+      "name": "Uniswap SwapRouter02",
+      "note": "Canonical Uniswap V2/V3 SwapRouter02 contract on Ethereum Mainnet."
     },
     {
       "address": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+      "chainIds": [1],
       "name": "USDC (Ethereum Mainnet)",
       "symbol": "USDC",
       "decimals": 6,
-      "note": "Circle USD Coin (6 decimals)."
+      "note": "Circle USD Coin on Ethereum Mainnet (6 decimals)."
     },
     {
       "address": "0xdac17f958d2ee523a2206206994597c13d831ec7",
+      "chainIds": [1],
       "name": "USDT (Ethereum Mainnet)",
       "symbol": "USDT",
       "decimals": 6,
-      "note": "Tether USD (6 decimals)."
+      "note": "Tether USD on Ethereum Mainnet (6 decimals)."
     },
     {
       "address": "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+      "chainIds": [1],
       "name": "WETH (Ethereum Mainnet)",
       "symbol": "WETH",
       "decimals": 18,
-      "note": "Wrapped Ether (18 decimals)."
+      "note": "Wrapped Ether on Ethereum Mainnet (18 decimals)."
     },
     {
       "address": "0x6b175474e89094c44da98b954eedeac495271d0f",
+      "chainIds": [1],
       "name": "DAI (Ethereum Mainnet)",
       "symbol": "DAI",
       "decimals": 18,
-      "note": "MakerDAO Dai Stablecoin (18 decimals)."
+      "note": "MakerDAO Dai Stablecoin on Ethereum Mainnet (18 decimals)."
     },
     {
       "address": "0x2260fac5e5542a773aa44fbcfedf7c193bc2c599",
+      "chainIds": [1],
       "name": "WBTC (Ethereum Mainnet)",
       "symbol": "WBTC",
       "decimals": 8,
-      "note": "Wrapped BTC (8 decimals)."
+      "note": "Wrapped BTC on Ethereum Mainnet (8 decimals)."
     },
     {
       "address": "0x1c7d4b196cb0c7b01d743fbc6116a902379c7238",
+      "chainIds": [11155111],
       "name": "USDC (Sepolia Testnet)",
       "symbol": "USDC",
       "decimals": 6,

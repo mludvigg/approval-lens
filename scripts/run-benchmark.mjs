@@ -2,7 +2,7 @@
 /**
  * Runs the 64-fixture Approval Lens Security Benchmark using Vite's SSR loader
  * (supporting TypeScript + JSON imports cleanly with zero extra npm dependencies)
- * and writes BENCHMARK.md + benchmarks/latest-results.json.
+ * and writes docs/BENCHMARK.md + benchmarks/latest-results.json.
  */
 
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -26,10 +26,12 @@ async function main() {
     const summary = await mod.runBenchmarkEvaluation();
     const markdown = mod.renderBenchmarkMarkdown(summary);
 
-    const mdPath = path.join(ROOT, 'BENCHMARK.md');
+    const docsDir = path.join(ROOT, 'docs');
+    const mdPath = path.join(docsDir, 'BENCHMARK.md');
     const jsonDir = path.join(ROOT, 'benchmarks');
     const jsonPath = path.join(jsonDir, 'latest-results.json');
 
+    await mkdir(docsDir, { recursive: true });
     await mkdir(jsonDir, { recursive: true });
     await writeFile(mdPath, markdown, 'utf8');
     await writeFile(jsonPath, `${JSON.stringify(summary, null, 2)}\n`, 'utf8');
@@ -41,7 +43,7 @@ async function main() {
     console.log(`  • Standard benign false alarms:  ${summary.standardBenignTotal - summary.standardBenignCleanCount} / ${summary.standardBenignTotal} (${summary.standardBenignFalseAlarmRatePct}%)`);
     console.log(`  • Exact expected verdict match:  ${summary.exactVerdictMatchCount} / ${summary.totalFixtures}`);
     console.log(`  • Latency (p50 / p95 / max):     ${summary.latency.p50Ms} ms / ${summary.latency.p95Ms} ms / ${summary.latency.maxMs} ms`);
-    console.log(`✓ Wrote BENCHMARK.md and benchmarks/latest-results.json`);
+    console.log(`✓ Wrote docs/BENCHMARK.md and benchmarks/latest-results.json`);
 
     if (summary.silentMisses > 0 || summary.exactVerdictMatchCount !== summary.totalFixtures) {
       console.error('✗ Benchmark regression detected: one or more fixtures did not match expected verdicts!');

@@ -445,4 +445,349 @@ describe('Approval Lens v0.2.0 — Real-World DeFi Decoders, Proxies & Sourcify'
     expect(res.verdict).toBe('KNOWN_MALICIOUS');
     expect(res.findings.some((f) => f.id === 'KNOWN_MALICIOUS_ORIGIN')).toBe(true);
   });
+
+  it('decodes EIP-5792 wallet_sendCalls batches and catches nested unlimited approvals', async () => {
+    const unlimitedApprove = encodeFunctionData({
+      abi: ERC20_ABI,
+      functionName: 'approve',
+      args: [BENIGN_SPENDER, maxUint256],
+    });
+    const normalTransfer = encodeFunctionData({
+      abi: ERC20_ABI,
+      functionName: 'transfer',
+      args: [BENIGN_SPENDER, 10_000_000n],
+    });
+
+    const res = await analyzeRequest(
+      makeRequest({
+        method: 'wallet_sendCalls',
+        origin: 'https://app.uniswap.org',
+        chainIdHex: '0x1',
+        params: [
+          {
+            version: '1.0',
+            chainId: '0x1',
+            from: USER_WALLET,
+            calls: [
+              { to: USDC_MAINNET, data: normalTransfer, value: '0x0' },
+              { to: USDC_MAINNET, data: unlimitedApprove, value: '0x0' },
+            ],
+          },
+        ],
+      }),
+    );
+
+    expect(res.decoded.kind).toBe('MULTICALL');
+    expect(res.decoded.subActions?.length).toBe(2);
+    expect(res.verdict).toBe('HIGH_RISK');
+    expect(res.findings.some((f) => f.id === 'MULTICALL_HIDDEN_UNLIMITED_APPROVAL')).toBe(true);
+  });
+
+  it('decodes CoW Protocol GPv2Order swaps and flags third-party receiver hijacks or 0-output drains', async () => {
+    const WETH_MAINNET = '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2';
+    const COW_SETTLEMENT = '0x9008d19f58aabd9ed0d60971565aa8510560ab41';
+    const ZERO_ADDR = '0x0000000000000000000000000000000000000000';
+
+    // 1. Legitimate CoW Swap order (receiver = 0x0 -> returns to signer)
+    const legitOrder = await analyzeRequest(
+      makeRequest({
+        method: 'eth_signTypedData_v4',
+        origin: 'https://swap.cow.fi',
+        params: [
+          USER_WALLET,
+          JSON.stringify({
+            primaryType: 'Order',
+            domain: {
+              name: 'Gnosis Protocol',
+              version: 'v2',
+              chainId: 1,
+              verifyingContract: COW_SETTLEMENT,
+            },
+            message: {
+              sellToken: USDC_MAINNET,
+              buyToken: WETH_MAINNET,
+              receiver: ZERO_ADDR,
+              sellAmount: '10000000', // 10 USDC
+              buyAmount: '3100000000000000', // 0.0031 WETH
+              validTo: 1899936000,
+              feeAmount: '0',
+              kind: 'sell',
+            },
+          }),
+        ],
+      }),
+    );
+
+    expect(legitOrder.decoded.kind).toBe('COW_ORDER');
+    expect(legitOrder.verdict).toBe('REVIEW_NEEDED');
+    expect(legitOrder.findings.some((f) => f.id === 'COW_INTENT_ORDER')).toBe(true);
+    expect(buildPlainEnglishSummary(legitOrder, 'en')).toContain('10 USDC');
+    expect(buildPlainEnglishSummary(legitOrder, 'en')).toContain('0.0031 WETH');
+
+    // 2. Hijacked third-party receiver -> HIGH_RISK
+    const hijackedOrder = await analyzeRequest(
+      makeRequest({
+        method: 'eth_signTypedData_v4',
+        origin: 'https://swap.cow.fi',
+        params: [
+          USER_WALLET,
+          JSON.stringify({
+            primaryType: 'Order',
+            domain: {
+              name: 'Gnosis Protocol',
+              version: 'v2',
+              chainId: 1,
+              verifyingContract: COW_SETTLEMENT,
+            },
+            message: {
+              sellToken: USDC_MAINNET,
+              buyToken: WETH_MAINNET,
+              receiver: '0x7777777777777777777777777777777777777777',
+              sellAmount: '10000000',
+              buyAmount: '3100000000000000',
+              validTo: 1899936000,
+              feeAmount: '0',
+              kind: 'sell',
+            },
+          }),
+        ],
+      }),
+    );
+
+    expect(hijackedOrder.verdict).toBe('HIGH_RISK');
+    expect(hijackedOrder.findings.some((f) => f.id === 'COW_THIRD_PARTY_RECEIVER')).toBe(true);
+
+    // 3. Zero-buy-amount drain -> CRITICAL finding
+    const zeroBuyOrder = await analyzeRequest(
+      makeRequest({
+        method: 'eth_signTypedData_v4',
+        origin: 'https://swap.cow.fi',
+        params: [
+          USER_WALLET,
+          JSON.stringify({
+            primaryType: 'Order',
+            domain: {
+              name: 'Gnosis Protocol',
+              version: 'v2',
+              chainId: 1,
+              verifyingContract: COW_SETTLEMENT,
+            },
+            message: {
+              sellToken: USDC_MAINNET,
+              buyToken: WETH_MAINNET,
+              receiver: ZERO_ADDR,
+              sellAmount: '10000000',
+              buyAmount: '0',
+              validTo: 1899936000,
+              feeAmount: '0',
+              kind: 'sell',
+            },
+          }),
+        ],
+      }),
+    );
+
+    expect(zeroBuyOrder.verdict).toBe('HIGH_RISK');
+    expect(
+      zeroBuyOrder.findings.some(
+        (f) => f.id === 'COW_ZERO_BUY_DRAIN' && f.severity === 'CRITICAL',
+      ),
+    ).toBe(true);
+  });
+
+  it('flags ETH value attached to contract calls (opaque SecurityUpdate drain vs verified Lido stake)', async () => {
+    // 1. Opaque SecurityUpdate() (0x5fba79f5) sending 1.5 ETH -> HIGH_RISK
+    const fakeSecurityUpdate = await analyzeRequest(
+      makeRequest({
+        origin: 'https://mint-pass.org',
+        params: [
+          {
+            from: USER_WALLET,
+            to: CUSTOM_CONTRACT,
+            data: '0x5fba79f5',
+            value: '0x14d1120d7b160000', // 1.5 ETH
+          },
+        ],
+      }),
+    );
+
+    expect(fakeSecurityUpdate.verdict).toBe('HIGH_RISK');
+    expect(
+      fakeSecurityUpdate.findings.some((f) => f.id === 'OPAQUE_CALLDATA_WITH_VALUE'),
+    ).toBe(true);
+    expect(buildPlainEnglishSummary(fakeSecurityUpdate, 'en')).toContain('1.5 ETH');
+
+    // 2. Verified Sourcify call sending 0.1 ETH (e.g. Lido submit(_referral)) + Aragon implementation() proxy
+    const LIDO_STETH = '0xae7ab96520de3a18e5e111b5eaab095312d7fe84';
+    const LIDO_IMPL = '0x17144556fd3424edc8fc8a4c940b2d04936d17eb';
+    const lidoSubmitData = encodeFunctionData({
+      abi: parseAbi(['function submit(address _referral)']),
+      functionName: 'submit',
+      args: ['0x0000000000000000000000000000000000000000'],
+    });
+
+    const mockMainnetLidoFetch: typeof fetch = async (input, init) => {
+      const url = String(input);
+      if (url.includes('sourcify.dev/server/v2/contract/')) {
+        if (url.toLowerCase().includes(LIDO_IMPL)) {
+          return new Response(
+            JSON.stringify({
+              match: 'exact_match',
+              compilation: { name: 'Lido' },
+              abi: [
+                {
+                  type: 'function',
+                  name: 'submit',
+                  stateMutability: 'payable',
+                  inputs: [{ name: '_referral', type: 'address' }],
+                  outputs: [{ name: '', type: 'uint256' }],
+                },
+              ],
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        return new Response('Proxy has no submit ABI directly', { status: 404 });
+      }
+
+      const body = JSON.parse(String(init?.body)) as { method: string; params: unknown[] };
+      let result: unknown = '0x' + '00'.repeat(32);
+      if (body.method === 'eth_getCode') {
+        result = '0x6080604052';
+      } else if (body.method === 'eth_call') {
+        const callObj = (body.params as Array<{ data?: string }>)[0];
+        if (callObj?.data?.startsWith('0x5c60da1b')) {
+          result = encodeAbiParameters([{ type: 'address' }], [LIDO_IMPL]);
+        }
+      }
+      return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+
+    const lidoRes = await analyzeRequest(
+      makeRequest({
+        origin: 'https://stake.lido.fi',
+        params: [
+          {
+            from: USER_WALLET,
+            to: LIDO_STETH,
+            data: lidoSubmitData,
+            value: '0x16345785d8a0000', // 0.1 ETH
+          },
+        ],
+      }),
+      {
+        rpcEnrichmentEnabled: true,
+        abiLookupEnabled: true,
+        customRpcUrl: 'https://rpc.example.test',
+        fetchImpl: mockMainnetLidoFetch,
+      },
+    );
+
+    expect(lidoRes.onChain.proxyKind).toBe('CUSTOM_IMPL_PROXY');
+    expect(lidoRes.onChain.proxyImplementation).toBe(LIDO_IMPL);
+    expect(lidoRes.decoded.kind).toBe('SOURCIFY_DECODED');
+    expect(lidoRes.verdict).toBe('REVIEW_NEEDED');
+    expect(lidoRes.findings.some((f) => f.id === 'PAYABLE_CONTRACT_VALUE')).toBe(true);
+    expect(buildPlainEnglishSummary(lidoRes, 'en')).toContain('0.1 ETH');
+  });
+
+  it('scopes known contract metadata by chainId and flags already-expired Permit2 signatures (LIVE-04 regression)', async () => {
+    const PERMIT2 = '0x000000000022d473030f116ddee9f6b43ac78ba3';
+    const UNI_UNIVERSAL_ROUTER = '0x3fc91a3afd70395cd496c647d5a6cc9d4b2b7fad';
+    const MAX_UINT160_STR = ((1n << 160n) - 1n).toString();
+    const FIXED_NOW_MS = Date.parse('2026-12-07T00:00:00Z');
+
+    // 1. Exact LIVE-04 fixture on Sepolia (11155111):
+    // - Permit2 & Universal Router ARE deployed on Sepolia -> recognized
+    // - 0xA0b8...eB48 is Mainnet-only USDC (0 bytes on Sepolia) -> NOT labeled Verified local, emits KNOWN_CONTRACT_CHAIN_MISMATCH
+    // - 1720286792 (Jul 6, 2024) is in the past -> emits PERMISSION_ALREADY_EXPIRED & keeps HIGH_RISK
+    const live04Res = await analyzeRequest(
+      makeRequest({
+        method: 'eth_signTypedData_v4',
+        origin: 'https://metamask.github.io',
+        chainIdHex: '0xaa36a7', // Sepolia (11155111)
+        params: [
+          USER_WALLET,
+          JSON.stringify({
+            primaryType: 'PermitSingle',
+            domain: {
+              name: 'Permit2',
+              chainId: 11155111,
+              verifyingContract: PERMIT2,
+            },
+            message: {
+              details: {
+                token: USDC_MAINNET,
+                amount: MAX_UINT160_STR,
+                expiration: '1720286792', // Jul 6, 2024
+                nonce: '0',
+              },
+              spender: UNI_UNIVERSAL_ROUTER,
+              sigDeadline: '1720286792',
+            },
+          }),
+        ],
+      }),
+      { nowMs: FIXED_NOW_MS },
+    );
+
+    expect(live04Res.verdict).toBe('HIGH_RISK');
+    // Mainnet USDC must NOT receive aKNOWN_CONTRACT_LABEL badge or symbol on Sepolia
+    expect(live04Res.onChain.tokenSymbol).toBeUndefined();
+    expect(
+      live04Res.findings.some(
+        (f) => f.id === 'KNOWN_CONTRACT_LABEL' && String(f.details?.name).includes('USDC'),
+      ),
+    ).toBe(false);
+    // Cross-chain CREATE2 Permit2 IS recognized on Sepolia
+    expect(
+      live04Res.findings.some(
+        (f) =>
+          f.id === 'KNOWN_CONTRACT_LABEL' &&
+          String(f.details?.name).includes('Uniswap Permit2'),
+      ),
+    ).toBe(true);
+    // Flags wrong-chain USDC address and expired Jul 6, 2024 timestamp
+    expect(
+      live04Res.findings.some((f) => f.id === 'KNOWN_CONTRACT_CHAIN_MISMATCH'),
+    ).toBe(true);
+    expect(
+      live04Res.findings.some((f) => f.id === 'PERMISSION_ALREADY_EXPIRED'),
+    ).toBe(true);
+    expect(buildPlainEnglishSummary(live04Res, 'en')).toContain('ALREADY EXPIRED');
+
+    // 2. Permit2 short sigDeadline (+30 min) hiding eternal details.expiration (MAX_UINT48):
+    // Must surface details.expiration ("with no expiration date"), NOT the 30-min sigDeadline!
+    const shortSigEternalAllowance = await analyzeRequest(
+      makeRequest({
+        method: 'eth_signTypedData_v4',
+        chainIdHex: '0x1',
+        params: [
+          USER_WALLET,
+          JSON.stringify({
+            primaryType: 'PermitSingle',
+            domain: { name: 'Permit2', chainId: 1, verifyingContract: PERMIT2 },
+            message: {
+              details: {
+                token: USDC_MAINNET,
+                amount: MAX_UINT160_STR,
+                expiration: '281474976710655', // MAX_UINT48 (Never expires)
+                nonce: '0',
+              },
+              spender: UNI_UNIVERSAL_ROUTER,
+              sigDeadline: String(Math.floor(FIXED_NOW_MS / 1000) + 1800), // +30 min
+            },
+          }),
+        ],
+      }),
+      { nowMs: FIXED_NOW_MS },
+    );
+
+    expect(buildPlainEnglishSummary(shortSigEternalAllowance, 'en')).toContain(
+      'with no expiration date',
+    );
+  });
 });

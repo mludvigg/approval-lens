@@ -106,12 +106,37 @@ function ReviewApp() {
       setLoading(false);
       return;
     }
+    // Keep MV3 background service worker alive while the user takes time (>30s) to read warnings
+    let port: chrome.runtime.Port | null = null;
+    let keepAliveTimer: ReturnType<typeof setInterval> | null = null;
+    try {
+      port = chrome.runtime.connect({ name: 'approval-lens-review-keepalive' });
+      keepAliveTimer = setInterval(() => {
+        try {
+          port?.postMessage({ type: 'PING' });
+        } catch {
+          // Port closed
+        }
+      }, 15_000);
+    } catch {
+      // Non-fatal in unit/non-extension environments
+    }
+
     chrome.runtime
       .sendMessage({ type: 'GET_PENDING_INSPECTION', requestId })
       .then((resp: { result?: InspectionResult | null } | undefined) => {
         setResult(resp?.result ?? null);
       })
       .finally(() => setLoading(false));
+
+    return () => {
+      if (keepAliveTimer) clearInterval(keepAliveTimer);
+      try {
+        port?.disconnect();
+      } catch {
+        // Ignore
+      }
+    };
   }, [requestId]);
 
   const submitDecision = async (decision: UserDecision) => {
@@ -185,22 +210,43 @@ function ReviewApp() {
   const impactHeadline = getLocalizedImpactHeadline(result, riskCount, locale);
   const plainEnglishSummary = buildPlainEnglishSummary(result, locale);
 
-  const humanPermission = formatTokenAmount(
+  const isNativeTransfer = decoded.kind === 'NATIVE_TRANSFER';
+  const rawHumanPermission = formatTokenAmount(
     decoded.amountRaw,
-    onChain.tokenDecimals,
-    onChain.tokenSymbol,
+    isNativeTransfer ? 18 : onChain.tokenDecimals,
+    isNativeTransfer ? 'ETH' : onChain.tokenSymbol,
     decoded.isUnlimited,
     false,
     locale,
   );
+  const nativeValueHuman =
+    decoded.nativeValueRaw && decoded.nativeValueRaw !== '0'
+      ? formatTokenAmount(decoded.nativeValueRaw, 18, 'ETH', false, false, locale)
+      : null;
+  const humanPermission =
+    rawHumanPermission !== '—' ? rawHumanPermission : (nativeValueHuman ?? '—');
   const formattedExpiry = decoded.deadline ? formatDeadline(decoded.deadline, locale) : null;
+
+  const knownCowBuy = decoded.cowOrderDetails
+    ? lookupKnownContract(decoded.cowOrderDetails.buyToken, onChain.chainId)
+    : undefined;
+  const cowBuyHuman = decoded.cowOrderDetails
+    ? formatTokenAmount(
+        decoded.cowOrderDetails.buyAmountRaw,
+        knownCowBuy?.decimals,
+        knownCowBuy?.symbol,
+        false,
+        false,
+        locale,
+      )
+    : null;
 
   const counterpartyAddr = decoded.spender ?? decoded.recipient;
   const badCounterparty = checkMaliciousAddress(counterpartyAddr);
-  const knownCounterparty = lookupKnownContract(counterpartyAddr);
+  const knownCounterparty = lookupKnownContract(counterpartyAddr, onChain.chainId);
 
   const contractAddr = decoded.tokenAddress ?? decoded.targetContract;
-  const knownContract = lookupKnownContract(contractAddr);
+  const knownContract = lookupKnownContract(contractAddr, onChain.chainId);
 
   const sameTargetAndToken =
     Boolean(decoded.targetContract) &&
@@ -462,6 +508,29 @@ function ReviewApp() {
                   <div className="detail-row">
                     <span className="detail-label">{msg.deadlineLabel}</span>
                     <span className="detail-val">{formattedExpiry}</span>
+                  </div>
+                )}
+
+                {nativeValueHuman && decoded.kind !== 'NATIVE_TRANSFER' && (
+                  <div className="detail-row">
+                    <span className="detail-label">ETH attached</span>
+                    <span className="detail-val">{nativeValueHuman}</span>
+                  </div>
+                )}
+
+                {decoded.cowOrderDetails && cowBuyHuman && (
+                  <div className="detail-row">
+                    <span className="detail-label">Min. received</span>
+                    <span className="detail-val">
+                      {decoded.cowOrderDetails.zeroBuyAmount ? (
+                        <span className="inline-flag">0 output</span>
+                      ) : (
+                        <>
+                          <span>{cowBuyHuman}</span>
+                          <SplitAddress address={decoded.cowOrderDetails.buyToken} />
+                        </>
+                      )}
+                    </span>
                   </div>
                 )}
 

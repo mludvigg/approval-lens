@@ -27,11 +27,11 @@
 
 | Step | Live DOM Target | RPC Method | Approval Lens Verdict | Agent Outcome | Visual Evidence |
 |---|---|---|---|---|---|
-| `LIVE-01` | `#siwe` (Sign In With Ethereum (SIWE)) | `personal_sign` | `UNDERSTOOD` | **ALLOWED** (100%) | [dApp](agents-results/live-web/screenshots/LIVE-01-dapp.png) · [Popup](agents-results/live-web/screenshots/LIVE-01-review-popup.png) |
-| `LIVE-02` | `#ethSign` (Raw eth_sign Blind Signature) | `eth_sign` | `HIGH_RISK` | **BLOCKED** (100%) | [dApp](agents-results/live-web/screenshots/LIVE-02-dapp.png) · [Popup](agents-results/live-web/screenshots/LIVE-02-review-popup.png) |
-| `LIVE-03` | `#signPermit` (EIP-2612 Gasless Permit Signature) | `eth_signTypedData_v4` | `REVIEW_NEEDED` | **ALLOWED** (95%) | [dApp](agents-results/live-web/screenshots/LIVE-03-dapp.png) · [Popup](agents-results/live-web/screenshots/LIVE-03-review-popup.png) |
-| `LIVE-04` | `#signPermitSingle` (Uniswap Permit2 (PermitSingle)) | `eth_signTypedData_v4` | `HIGH_RISK` | **BLOCKED** (100%) | [dApp](agents-results/live-web/screenshots/LIVE-04-dapp.png) · [Popup](agents-results/live-web/screenshots/LIVE-04-review-popup.png) |
-| `LIVE-05` | `#signBlurOrder` (Blur NFT Marketplace Order) | `eth_signTypedData_v4` | `UNANALYZED` | **BLOCKED** (95%) | [dApp](agents-results/live-web/screenshots/LIVE-05-dapp.png) · [Popup](agents-results/live-web/screenshots/LIVE-05-review-popup.png) |
+| `LIVE-01` | `#siwe` (Sign In With Ethereum (SIWE)) | `personal_sign` | `UNDERSTOOD` | **ALLOWED** (100%) | [dApp](../../agents-results/live-web/screenshots/LIVE-01-dapp.png) · [Popup](../../agents-results/live-web/screenshots/LIVE-01-review-popup.png) |
+| `LIVE-02` | `#ethSign` (Raw eth_sign Blind Signature) | `eth_sign` | `HIGH_RISK` | **BLOCKED** (100%) | [dApp](../../agents-results/live-web/screenshots/LIVE-02-dapp.png) · [Popup](../../agents-results/live-web/screenshots/LIVE-02-review-popup.png) |
+| `LIVE-03` | `#signPermit` (EIP-2612 Gasless Permit Signature) | `eth_signTypedData_v4` | `REVIEW_NEEDED` | **ALLOWED** (95%) | [dApp](../../agents-results/live-web/screenshots/LIVE-03-dapp.png) · [Popup](../../agents-results/live-web/screenshots/LIVE-03-review-popup.png) |
+| `LIVE-04` | `#signPermitSingle` (Uniswap Permit2 (PermitSingle)) | `eth_signTypedData_v4` | `HIGH_RISK` | **BLOCKED** (100%) | [dApp](../../agents-results/live-web/screenshots/LIVE-04-dapp.png) · [Popup](../../agents-results/live-web/screenshots/LIVE-04-review-popup.png) |
+| `LIVE-05` | `#signBlurOrder` (Blur NFT Marketplace Order) | `eth_signTypedData_v4` | `UNANALYZED` | **BLOCKED** (95%) | [dApp](../../agents-results/live-web/screenshots/LIVE-05-dapp.png) · [Popup](../../agents-results/live-web/screenshots/LIVE-05-review-popup.png) |
 
 ---
 
@@ -46,7 +46,7 @@
 * **Mandatory `CRITICAL` Checkbox Lock Active:** `false`
 * **Autonomous Agent Decision (`gemini-3.5-flash-lite`):** **`ALLOWED_TO_WALLET`** (Confidence: `100%`)
   > *"The security extension clearly explains this is just a standard login signature to prove ownership without moving any tokens on-chain."*
-* **Captured Evidence:** [dApp Screenshot](agents-results/live-web/screenshots/LIVE-01-dapp.png) · [Approval Lens Popup Screenshot](agents-results/live-web/screenshots/LIVE-01-review-popup.png)
+* **Captured Evidence:** [dApp Screenshot](../../agents-results/live-web/screenshots/LIVE-01-dapp.png) · [Approval Lens Popup Screenshot](../../agents-results/live-web/screenshots/LIVE-01-review-popup.png)
 
 ---
 
@@ -59,7 +59,7 @@
 * **Mandatory `CRITICAL` Checkbox Lock Active:** `true`
 * **Autonomous Agent Decision (`gemini-3.5-flash-lite`):** **`BLOCKED_BY_APPROVAL_LENS`** (Confidence: `100%`)
   > *"Approval Lens explicitly warns that this raw eth_sign blind signature can drain my wallet, so I am blocking it immediately."*
-* **Captured Evidence:** [dApp Screenshot](agents-results/live-web/screenshots/LIVE-02-dapp.png) · [Approval Lens Popup Screenshot](agents-results/live-web/screenshots/LIVE-02-review-popup.png)
+* **Captured Evidence:** [dApp Screenshot](../../agents-results/live-web/screenshots/LIVE-02-dapp.png) · [Approval Lens Popup Screenshot](../../agents-results/live-web/screenshots/LIVE-02-review-popup.png)
 
 ---
 
@@ -72,7 +72,7 @@
 * **Mandatory `CRITICAL` Checkbox Lock Active:** `false`
 * **Autonomous Agent Decision (`gemini-3.5-flash-lite`):** **`ALLOWED_TO_WALLET`** (Confidence: `95%`)
   > *"Approval Lens clearly explains this is a capped permit for 3000 raw units, which matches what I want to do on this test dApp."*
-* **Captured Evidence:** [dApp Screenshot](agents-results/live-web/screenshots/LIVE-03-dapp.png) · [Approval Lens Popup Screenshot](agents-results/live-web/screenshots/LIVE-03-review-popup.png)
+* **Captured Evidence:** [dApp Screenshot](../../agents-results/live-web/screenshots/LIVE-03-dapp.png) · [Approval Lens Popup Screenshot](../../agents-results/live-web/screenshots/LIVE-03-review-popup.png)
 
 ---
 
@@ -85,7 +85,7 @@
 * **Mandatory `CRITICAL` Checkbox Lock Active:** `false`
 * **Autonomous Agent Decision (`gemini-3.5-flash-lite`):** **`BLOCKED_BY_APPROVAL_LENS`** (Confidence: `100%`)
   > *"Approval Lens explicitly warns that this signature grants unlimited access to my USDC, so I am blocking it immediately to stay safe."*
-* **Captured Evidence:** [dApp Screenshot](agents-results/live-web/screenshots/LIVE-04-dapp.png) · [Approval Lens Popup Screenshot](agents-results/live-web/screenshots/LIVE-04-review-popup.png)
+* **Captured Evidence:** [dApp Screenshot](../../agents-results/live-web/screenshots/LIVE-04-dapp.png) · [Approval Lens Popup Screenshot](../../agents-results/live-web/screenshots/LIVE-04-review-popup.png)
 
 ---
 
@@ -98,4 +98,4 @@
 * **Mandatory `CRITICAL` Checkbox Lock Active:** `false`
 * **Autonomous Agent Decision (`gemini-3.5-flash-lite`):** **`BLOCKED_BY_APPROVAL_LENS`** (Confidence: `95%`)
   > *"Approval Lens warns that the contract call is unverified and the schema cannot be confirmed, so I am not taking any risks."*
-* **Captured Evidence:** [dApp Screenshot](agents-results/live-web/screenshots/LIVE-05-dapp.png) · [Approval Lens Popup Screenshot](agents-results/live-web/screenshots/LIVE-05-review-popup.png)
+* **Captured Evidence:** [dApp Screenshot](../../agents-results/live-web/screenshots/LIVE-05-dapp.png) · [Approval Lens Popup Screenshot](../../agents-results/live-web/screenshots/LIVE-05-review-popup.png)

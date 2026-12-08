@@ -203,6 +203,40 @@ function wrapProvider(provider: EIP1193Provider, explicitWalletName?: string): E
         };
       }
 
+      if (prop === 'send' && typeof target.send === 'function') {
+        return (...sendArgs: unknown[]) => {
+          // Form 1: provider.send(method: string, params?: unknown[]) -> Promise
+          if (typeof sendArgs[0] === 'string') {
+            const method = sendArgs[0];
+            const params = Array.isArray(sendArgs[1]) ? sendArgs[1] : [];
+            if (isInterceptedMethod(method)) {
+              return (proxy.request as EIP1193Provider['request'])({ method, params });
+            }
+            return target.send!(...sendArgs);
+          }
+          // Form 2: provider.send(payload, callback)
+          const payload = sendArgs[0] as { method?: string; params?: unknown[] } | undefined;
+          const cb = sendArgs[1] as ((err: unknown, response?: unknown) => void) | undefined;
+          if (payload && isInterceptedMethod(payload.method) && typeof cb === 'function') {
+            if (typeof proxy.sendAsync === 'function') {
+              return proxy.sendAsync(
+                { method: payload.method, params: payload.params },
+                cb,
+              );
+            }
+            void (proxy.request as EIP1193Provider['request'])({
+              method: payload.method,
+              params: payload.params,
+            }).then(
+              (result) => cb(null, { id: (payload as { id?: unknown }).id, jsonrpc: '2.0', result }),
+              (error) => cb(error),
+            );
+            return undefined;
+          }
+          return target.send!(...sendArgs);
+        };
+      }
+
       if (prop === 'providers' && Array.isArray(target.providers)) {
         return target.providers.map((sub) => wrapProvider(sub));
       }
@@ -221,8 +255,11 @@ function wrapProvider(provider: EIP1193Provider, explicitWalletName?: string): E
 }
 
 // 1. Hook EIP-6963 multi-wallet announcements (MetaMask, Rabby, etc.)
+let announceDispatchDepth = 0;
+
 function createWrappedAnnounceEvent(event: CustomEvent): CustomEvent | null {
   if (
+    announceDispatchDepth > 4 ||
     wrappedEventMarker.has(event) ||
     !event.detail ||
     typeof event.detail !== 'object' ||
@@ -231,7 +268,16 @@ function createWrappedAnnounceEvent(event: CustomEvent): CustomEvent | null {
     return null;
   }
   const detail = event.detail as { info?: { name?: string }; provider: EIP1193Provider };
+  if (!detail.provider || (typeof detail.provider !== 'object' && typeof detail.provider !== 'function')) {
+    return null;
+  }
   const wrapped = wrapProvider(detail.provider, detail.info?.name);
+  // Prevent infinite recursion when dApp wallet bridges (e.g. CoW Swap / Reown AppKit)
+  // re-dispatch a fresh CustomEvent('eip6963:announceProvider') carrying our already-wrapped provider.
+  if (detail.provider === wrapped) {
+    wrappedEventMarker.add(event);
+    return null;
+  }
   const wrappedEvent = new CustomEvent('eip6963:announceProvider', {
     detail: Object.freeze({
       ...detail,
@@ -247,7 +293,12 @@ window.dispatchEvent = function patchedDispatchEvent(event: Event): boolean {
   if (event instanceof CustomEvent && event.type === 'eip6963:announceProvider') {
     const wrappedEvent = createWrappedAnnounceEvent(event);
     if (wrappedEvent) {
-      return originalDispatchEvent(wrappedEvent);
+      announceDispatchDepth += 1;
+      try {
+        return originalDispatchEvent(wrappedEvent);
+      } finally {
+        announceDispatchDepth -= 1;
+      }
     }
   }
   return originalDispatchEvent(event);
@@ -261,20 +312,86 @@ window.addEventListener(
     const wrappedEvent = createWrappedAnnounceEvent(event);
     if (!wrappedEvent) return;
     event.stopImmediatePropagation();
-    originalDispatchEvent(wrappedEvent);
+    announceDispatchDepth += 1;
+    try {
+      originalDispatchEvent(wrappedEvent);
+    } finally {
+      announceDispatchDepth -= 1;
+    }
   },
   true,
 );
 
-// 2. Hook legacy window.ethereum (pre-existing or late-injected)
-function installWindowEthereumHook() {
+const patchedInPlaceProviders = new WeakSet<EIP1193Provider>();
+
+function patchProviderMethodsInPlace(raw: EIP1193Provider): void {
+  if (!raw || wrappedProviders.get(raw) === raw || patchedInPlaceProviders.has(raw)) {
+    return;
+  }
+  const wrapped = wrapProvider(raw);
+  try {
+    Object.defineProperty(raw, 'request', {
+      value: wrapped.request,
+      configurable: true,
+      writable: true,
+    });
+    patchedInPlaceProviders.add(raw);
+  } catch {
+    try {
+      raw.request = wrapped.request;
+      patchedInPlaceProviders.add(raw);
+    } catch {
+      // Non-writable instance property; prototype or EIP-6963 hook covers modern dApps
+    }
+  }
+  if (typeof raw.sendAsync === 'function' && typeof wrapped.sendAsync === 'function') {
+    try {
+      raw.sendAsync = wrapped.sendAsync;
+    } catch {
+      // Ignore non-writable sendAsync
+    }
+  }
+  if (typeof raw.send === 'function' && typeof wrapped.send === 'function') {
+    try {
+      raw.send = wrapped.send;
+    } catch {
+      // Ignore non-writable send
+    }
+  }
+}
+
+// 2. Hook legacy window.ethereum (pre-existing, late-injected, or overwritten via Object.defineProperty by real MetaMask)
+function ensureWindowEthereumWrapped() {
   const win = window as unknown as { ethereum?: EIP1193Provider };
-  let currentProvider: EIP1193Provider | undefined = win.ethereum
-    ? wrapProvider(win.ethereum)
-    : undefined;
+  if (!win.ethereum) return;
+  // Check if win.ethereum is already one of our Proxy wrappers
+  if (wrappedProviders.get(win.ethereum) === win.ethereum) return;
 
   const descriptor = Object.getOwnPropertyDescriptor(window, 'ethereum');
   if (!descriptor || descriptor.configurable) {
+    let currentProvider: EIP1193Provider | undefined = wrapProvider(win.ethereum);
+    Object.defineProperty(window, 'ethereum', {
+      configurable: true,
+      enumerable: true,
+      get() {
+        return currentProvider;
+      },
+      set(nextProvider: EIP1193Provider | undefined) {
+        currentProvider = nextProvider ? wrapProvider(nextProvider) : undefined;
+      },
+    });
+  } else {
+    patchProviderMethodsInPlace(win.ethereum);
+  }
+}
+
+function installWindowEthereumHook() {
+  const win = window as unknown as { ethereum?: EIP1193Provider };
+  const descriptor = Object.getOwnPropertyDescriptor(window, 'ethereum');
+  if (!descriptor || descriptor.configurable) {
+    let currentProvider: EIP1193Provider | undefined = win.ethereum
+      ? wrapProvider(win.ethereum)
+      : undefined;
     Object.defineProperty(window, 'ethereum', {
       configurable: true,
       enumerable: true,
@@ -286,16 +403,23 @@ function installWindowEthereumHook() {
       },
     });
   } else if (win.ethereum) {
-    const raw = win.ethereum;
-    if (typeof raw.request === 'function') {
-      const wrapped = wrapProvider(raw);
-      try {
-        raw.request = wrapped.request;
-      } catch {
-        // Non-writable fallback: EIP-6963 hook still protects modern dApps
-      }
-    }
+    patchProviderMethodsInPlace(win.ethereum);
   }
+
+  // Guard against a co-loaded wallet extension running AFTER us at document_start and calling
+  // Object.defineProperty(window, 'ethereum', { value: rawProvider, configurable: false })
+  queueMicrotask(ensureWindowEthereumWrapped);
+  window.addEventListener('DOMContentLoaded', ensureWindowEthereumWrapped, { once: true });
+  window.addEventListener('ethereum#initialized', ensureWindowEthereumWrapped, { once: true });
+
+  // Trigger EIP-6963 re-announcement in case a wallet extension ran BEFORE us at document_start
+  queueMicrotask(() => {
+    try {
+      originalDispatchEvent(new Event('eip6963:requestProvider'));
+    } catch {
+      // Ignore
+    }
+  });
 }
 
 installWindowEthereumHook();

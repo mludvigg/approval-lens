@@ -19,6 +19,7 @@ export type EvidenceSource =
 
 export type InterceptedMethod =
   | 'eth_sendTransaction'
+  | 'wallet_sendCalls'
   | 'eth_signTypedData_v4'
   | 'eth_signTypedData_v3'
   | 'eth_signTypedData'
@@ -50,13 +51,30 @@ export interface SeaportOrderDetails {
   recipients: string[];
 }
 
+export interface CowOrderDetails {
+  sellToken: string;
+  buyToken: string;
+  sellAmountRaw: string;
+  buyAmountRaw: string;
+  feeAmountRaw?: string;
+  receiver?: string;
+  thirdPartyReceiver: boolean;
+  zeroBuyAmount: boolean;
+  orderKind?: string;
+}
+
 export interface DecodedArgEntry {
   name: string;
   type: string;
   value: string;
 }
 
-export type ProxyKind = 'EIP1967_IMPL' | 'EIP1967_BEACON' | 'EIP1167_MINIMAL';
+export type ProxyKind =
+  | 'EIP1967_IMPL'
+  | 'EIP1967_BEACON'
+  | 'EIP1167_MINIMAL'
+  | 'OZ_LEGACY_PROXY'
+  | 'CUSTOM_IMPL_PROXY';
 
 export interface DecodedAction {
   kind:
@@ -73,6 +91,7 @@ export interface DecodedAction {
     | 'PERMIT2_TRANSFER_FROM'
     | 'SEAPORT_ORDER'
     | 'BLUR_ORDER'
+    | 'COW_ORDER'
     | 'MULTICALL'
     | 'NATIVE_TRANSFER'
     | 'PERSONAL_SIGN'
@@ -88,9 +107,11 @@ export interface DecodedAction {
   recipient?: string;
   owner?: string;
   amountRaw?: string;
+  nativeValueRaw?: string;
   isUnlimited?: boolean;
   approved?: boolean;
   deadline?: string;
+  sigDeadline?: string;
   tokenAddress?: string;
   subActions?: DecodedAction[];
   rawPreview?: string;
@@ -98,6 +119,7 @@ export interface DecodedAction {
   abiSource?: 'local' | 'sourcify_exact' | 'sourcify_partial' | 'fourbyte_unverified';
   contractName?: string;
   seaportDetails?: SeaportOrderDetails;
+  cowOrderDetails?: CowOrderDetails;
 }
 
 export interface OnChainContext {

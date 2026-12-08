@@ -56,17 +56,71 @@ export interface TxLike {
   value?: string;
 }
 
+export interface WalletSendCallsPayload {
+  version?: string;
+  chainId?: string;
+  from?: string;
+  calls?: TxLike[];
+}
+
+export function decodeWalletSendCalls(params: unknown[]): {
+  decoded: DecodedAction;
+  batchChainIdHex?: string;
+} {
+  const payload = (params[0] ?? {}) as WalletSendCallsPayload;
+  const calls = Array.isArray(payload.calls) ? payload.calls : [];
+  const owner = typeof payload.from === 'string' ? payload.from : undefined;
+  const batchChainIdHex =
+    typeof payload.chainId === 'string' ? payload.chainId : undefined;
+
+  if (calls.length === 0) {
+    return {
+      batchChainIdHex,
+      decoded: {
+        kind: 'UNKNOWN_CALLDATA',
+        functionName: 'wallet_sendCalls',
+        owner,
+        summary: 'Empty or malformed EIP-5792 wallet_sendCalls batch',
+      },
+    };
+  }
+
+  const subActions = calls.slice(0, 25).map((call) =>
+    decodeTransaction({
+      ...call,
+      from: call.from ?? owner,
+    }),
+  );
+
+  const primarySubTarget =
+    subActions.find((s) => s.kind !== 'NATIVE_TRANSFER' && s.targetContract)?.targetContract ??
+    subActions[0]?.targetContract;
+
+  return {
+    batchChainIdHex,
+    decoded: {
+      kind: 'MULTICALL',
+      functionName: 'EIP-5792 wallet_sendCalls',
+      owner,
+      targetContract: primarySubTarget,
+      subActions,
+      summary: `EIP-5792 wallet_sendCalls batch containing ${calls.length} transaction(s)`,
+    },
+  };
+}
+
 export function decodeTransaction(tx: TxLike): DecodedAction {
   const data = tx.data ?? tx.input ?? '0x';
   const target = typeof tx.to === 'string' ? tx.to : undefined;
+  const valBigInt = parseHexBigInt(tx.value);
+  const owner = typeof tx.from === 'string' ? tx.from : undefined;
 
   if (!data || data === '0x' || data === '0x0') {
-    const valBigInt = parseHexBigInt(tx.value);
     return {
       kind: 'NATIVE_TRANSFER',
       targetContract: target,
       recipient: target,
-      owner: typeof tx.from === 'string' ? tx.from : undefined,
+      owner,
       amountRaw: valBigInt.toString(),
       summary: target
         ? `Send native currency (${valBigInt.toString()} wei) to ${shortAddr(target)}`
@@ -74,7 +128,15 @@ export function decodeTransaction(tx: TxLike): DecodedAction {
     };
   }
 
-  return decodeCalldata(data, target, 0);
+  const decoded = decodeCalldata(data, target, 0);
+  if (valBigInt > 0n || owner) {
+    return {
+      ...decoded,
+      owner: decoded.owner ?? owner,
+      ...(valBigInt > 0n ? { nativeValueRaw: valBigInt.toString() } : {}),
+    };
+  }
+  return decoded;
 }
 
 export function decodeCalldata(
@@ -327,7 +389,10 @@ export function decodeCalldata(
               summary: `Send native currency (${subValue.toString()} wei) to ${shortAddr(subTarget)}`,
             };
           }
-          return decodeCalldata(subData, subTarget, depth + 1);
+          const subDecoded = decodeCalldata(subData, subTarget, depth + 1);
+          return subValue > 0n
+            ? { ...subDecoded, nativeValueRaw: subValue.toString() }
+            : subDecoded;
         });
 
         return {

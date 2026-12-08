@@ -7,13 +7,14 @@ import type {
   InspectionResult,
   UserDecision,
 } from '../core/types';
-import type { BackgroundMessage } from '../shared/protocol';
+import { hashRpcPayload, type BackgroundMessage } from '../shared/protocol';
 
 const SETTINGS_KEY = 'approvalLensSettings';
 const HISTORY_KEY = 'approvalLensHistory';
 const PENDING_PREFIX = 'pending:';
 const MAX_HISTORY = 30;
 const MAX_ABI_CACHE = 100;
+const MAX_CONCURRENT_INSPECTIONS = 5;
 
 const DEFAULT_SETTINGS: ExtensionSettings = {
   enabled: true,
@@ -115,6 +116,16 @@ chrome.runtime.onInstalled.addListener(() => {
   console.info('[Approval Lens] Service worker ready (v0.5.0-beta)');
 });
 
+// Keep MV3 service worker alive while any isolated Review Popup Window is open
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== 'approval-lens-review-keepalive') return;
+  port.onMessage.addListener((msg: unknown) => {
+    if (msg && typeof msg === 'object' && (msg as { type?: string }).type === 'PING') {
+      port.postMessage({ type: 'PONG', ts: Date.now() });
+    }
+  });
+});
+
 chrome.runtime.onMessage.addListener(
   (
     message: BackgroundMessage,
@@ -134,17 +145,26 @@ chrome.runtime.onMessage.addListener(
             return;
           }
 
-          // Trust Chrome's verified sender.origin, NEVER a URL claimed by the page
+          if (pendingMap.size >= MAX_CONCURRENT_INSPECTIONS) {
+            sendResponse({
+              decision: 'BLOCK',
+              reason: 'Too many concurrent wallet inspection requests (popup-storm protection).',
+            });
+            return;
+          }
+
+          // Trust Chrome's verified sender.origin and recompute SHA-256 in the trusted worker
           const verifiedOrigin =
             sender.origin || parseOriginSafe(sender.url) || 'unknown-origin';
           const topLevelOrigin = parseOriginSafe(sender.tab?.url);
+          const verifiedPayloadHash = await hashRpcPayload(message.method, message.params);
 
           const request: InspectionRequest = {
             requestId: message.requestId,
             createdAt: new Date().toISOString(),
             method: message.method,
             params: message.params,
-            payloadHash: message.payloadHash,
+            payloadHash: verifiedPayloadHash,
             origin: verifiedOrigin,
             topLevelOrigin:
               topLevelOrigin && topLevelOrigin !== verifiedOrigin

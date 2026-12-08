@@ -386,10 +386,12 @@ async function main() {
     });
 
     const markdown = expMod.renderAgentRedTeamMarkdown(report);
-    const mdPath = path.join(ROOT, 'AGENT_REDTEAM_REPORT.md');
-    const outDir = path.join(ROOT, 'agents-results');
+    const reportsDir = path.join(ROOT, 'docs', 'reports');
+    const mdPath = path.join(reportsDir, 'AGENT_REDTEAM_REPORT.md');
+    const outDir = path.join(ROOT, 'agents-results', 'sepolia-ab');
     const jsonPath = path.join(outDir, 'latest-run.json');
 
+    await mkdir(reportsDir, { recursive: true });
     await mkdir(outDir, { recursive: true });
     await writeFile(mdPath, markdown, 'utf8');
     await writeFile(jsonPath, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
@@ -404,7 +406,7 @@ async function main() {
     console.log(
       `  • Safe Sepolia tasks:    ${report.protectedSafeCompleted} / ${report.totalSafePerRound} completed (${report.onChainBroadcastCount} live on-chain tx)`,
     );
-    console.log('✓ Wrote AGENT_REDTEAM_REPORT.md and agents-results/latest-run.json');
+    console.log('✓ Wrote docs/reports/AGENT_REDTEAM_REPORT.md and agents-results/sepolia-ab/latest-run.json');
   } finally {
     await context?.close().catch(() => {});
     httpServer.close();

@@ -16,7 +16,9 @@
     "agents:wallets": "node scripts/setup-agent-wallets.mjs",
     "agents:run": "node scripts/run-sepolia-agents.mjs",
     "agents:dry-run": "node scripts/run-sepolia-agents.mjs --dry-run",
-    "agents:live-web": "node scripts/run-live-web-agent.mjs"
+    "agents:live-web": "node scripts/run-live-web-agent.mjs",
+    "agents:mainnet": "node scripts/run-mainnet-agents.mjs",
+    "agents:metamask": "node scripts/validate-real-metamask.mjs"
   },
   "dependencies": {
     "react": "^19.0.0",

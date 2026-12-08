@@ -15,6 +15,11 @@ const EIP1967_IMPL_SLOT =
 const EIP1967_BEACON_SLOT =
   '0xa3f0ad74e5423aebfd80d3ef4346578335a9a72aeaee59ff6cb3582b35133d50';
 
+// Legacy OpenZeppelin / ZeppelinOS proxy slot (used by Circle Mainnet USDC FiatTokenProxy):
+// keccak256('org.zeppelinos.proxy.implementation')
+const OZ_LEGACY_IMPL_SLOT =
+  '0x7050c9e0f4ca769c69bd3a8ef740bc37934f8e2c036e5a723fd8ee048ed3f8c3';
+
 const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000';
 
 const BEACON_ABI = parseAbi(['function implementation() view returns (address)']);
@@ -369,6 +374,58 @@ export async function fetchOnChainContext(
               }
             }
             return;
+          }
+        }
+
+        // Check legacy ZeppelinOS proxy slot (e.g., Circle Mainnet USDC FiatTokenProxy)
+        const ozSlotVal = await rpcCall(
+          rpcUrl,
+          'eth_getStorageAt',
+          [proxyTarget, OZ_LEGACY_IMPL_SLOT, 'latest'],
+          'Check legacy ZeppelinOS proxy implementation slot',
+          networkLog,
+          fetchImpl,
+        );
+        if (typeof ozSlotVal === 'string' && /^0x[0-9a-fA-F]{64}$/.test(ozSlotVal)) {
+          const ozImpl = `0x${ozSlotVal.slice(-40).toLowerCase()}`;
+          if (ozImpl !== ZERO_ADDRESS) {
+            onChain.targetIsProxy = true;
+            onChain.proxyKind = 'OZ_LEGACY_PROXY';
+            onChain.proxyImplementation = ozImpl;
+            return;
+          }
+        }
+
+        // Check public implementation() getter (e.g., Aragon AppProxyUpgradeable used by Lido stETH)
+        if (
+          typeof targetCode === 'string' &&
+          targetCode !== '0x' &&
+          targetCode !== '0x0' &&
+          targetCode.length > 2
+        ) {
+          const implGetterData = encodeFunctionData({
+            abi: BEACON_ABI,
+            functionName: 'implementation',
+          });
+          const customImplRaw = await rpcCall(
+            rpcUrl,
+            'eth_call',
+            [{ to: proxyTarget, data: implGetterData }, 'latest'],
+            'Check public implementation() proxy getter',
+            networkLog,
+            fetchImpl,
+          );
+          if (
+            typeof customImplRaw === 'string' &&
+            /^0x0{24}[0-9a-fA-F]{40}$/.test(customImplRaw)
+          ) {
+            const customImpl = `0x${customImplRaw.slice(-40).toLowerCase()}`;
+            if (customImpl !== ZERO_ADDRESS) {
+              onChain.targetIsProxy = true;
+              onChain.proxyKind = 'CUSTOM_IMPL_PROXY';
+              onChain.proxyImplementation = customImpl;
+              return;
+            }
           }
         }
 

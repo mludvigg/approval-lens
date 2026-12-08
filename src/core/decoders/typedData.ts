@@ -57,8 +57,18 @@ function extractTypedDataPayload(params: unknown[]): ParsedTypedData | null {
   return null;
 }
 
+function extractSignerAddress(params: unknown[]): string | undefined {
+  for (const candidate of params) {
+    if (typeof candidate === 'string' && /^0x[0-9a-fA-F]{40}$/.test(candidate.trim())) {
+      return candidate.trim();
+    }
+  }
+  return undefined;
+}
+
 export function decodeTypedData(params: unknown[]): TypedDataDecodeOutput {
   const parsed = extractTypedDataPayload(params);
+  const signerAddress = extractSignerAddress(params);
   if (!parsed || !parsed.message || typeof parsed.message !== 'object') {
     return {
       decoded: {
@@ -150,7 +160,10 @@ export function decodeTypedData(params: unknown[]): TypedDataDecodeOutput {
     const token = typeof details.token === 'string' ? details.token : undefined;
     const amount = parseBigIntSafe(details.amount);
     const expiration = details.expiration !== undefined ? String(details.expiration) : undefined;
-    const sigDeadline = msg.sigDeadline !== undefined ? String(msg.sigDeadline) : expiration;
+    const sigDeadline = msg.sigDeadline !== undefined ? String(msg.sigDeadline) : undefined;
+    // Primary deadline shown to user MUST be the allowance expiration (`details.expiration`),
+    // NOT `sigDeadline` — otherwise a 5-minute `sigDeadline` hides an eternal `MAX_UINT48` allowance!
+    const effectiveAllowanceDeadline = expiration ?? sigDeadline;
     const unlimited = amount !== null ? isUnlimitedAmount(amount, 160) : false;
 
     return {
@@ -165,7 +178,8 @@ export function decodeTypedData(params: unknown[]): TypedDataDecodeOutput {
         tokenAddress: token,
         spender: msg.spender,
         amountRaw: amount !== null ? amount.toString() : String(details.amount ?? ''),
-        deadline: sigDeadline,
+        deadline: effectiveAllowanceDeadline,
+        sigDeadline,
         isUnlimited: unlimited,
         summary: unlimited
           ? `Gasless Permit2 signature: grant UNLIMITED allowance on ${shortAddr(token)} to ${shortAddr(msg.spender)}`
@@ -189,17 +203,26 @@ export function decodeTypedData(params: unknown[]): TypedDataDecodeOutput {
       const token = typeof d?.token === 'string' ? d.token : undefined;
       const amt = parseBigIntSafe(d?.amount);
       const unl = amt !== null && isUnlimitedAmount(amt, 160);
+      const itemExp = d?.expiration !== undefined ? String(d.expiration) : undefined;
       return {
         kind: 'PERMIT2_SINGLE',
         tokenAddress: token,
         spender: msg.spender as string,
         amountRaw: amt?.toString(),
+        deadline: itemExp,
         isUnlimited: unl,
         summary: unl
           ? `UNLIMITED Permit2 allowance for token ${shortAddr(token)}`
           : `Permit2 allowance (${amt?.toString() ?? '?'} raw units) for token ${shortAddr(token)}`,
       };
     });
+
+    const sigDeadline = msg.sigDeadline !== undefined ? String(msg.sigDeadline) : undefined;
+    const batchMaxExpiration = items.reduce<bigint | null>((acc, d) => {
+      const exp = parseBigIntSafe(d?.expiration);
+      if (exp === null) return acc;
+      return acc === null || exp > acc ? exp : acc;
+    }, null);
 
     return {
       domainChainId,
@@ -212,7 +235,8 @@ export function decodeTypedData(params: unknown[]): TypedDataDecodeOutput {
         targetContract: verifyingContract,
         spender: msg.spender,
         isUnlimited: hasUnlimited,
-        deadline: msg.sigDeadline !== undefined ? String(msg.sigDeadline) : undefined,
+        deadline: batchMaxExpiration !== null ? batchMaxExpiration.toString() : sigDeadline,
+        sigDeadline,
         subActions,
         summary: `Gasless Permit2 BATCH signature approving ${items.length} token(s) to ${shortAddr(msg.spender)}`,
       },
@@ -360,6 +384,66 @@ export function decodeTypedData(params: unknown[]): TypedDataDecodeOutput {
         rawPreview: String(msg.root).slice(0, 74),
         summary:
           'Blur bulk Merkle root signature — signs multiple hidden NFT orders inside a single root hash',
+      },
+    };
+  }
+
+  // 6b. CoW Protocol / Gnosis Protocol v2 Swap Intent Order (GPv2Order.Data)
+  if (
+    primaryType === 'Order' &&
+    typeof msg.sellToken === 'string' &&
+    typeof msg.buyToken === 'string' &&
+    msg.sellAmount !== undefined &&
+    msg.buyAmount !== undefined
+  ) {
+    const ZERO_ADDR = '0x0000000000000000000000000000000000000000';
+    const sellToken = msg.sellToken;
+    const buyToken = msg.buyToken;
+    const sellVal = parseBigIntSafe(msg.sellAmount) ?? 0n;
+    const buyVal = parseBigIntSafe(msg.buyAmount) ?? 0n;
+    const feeVal = parseBigIntSafe(msg.feeAmount);
+    const rawReceiver = typeof msg.receiver === 'string' ? msg.receiver : undefined;
+    const validTo = msg.validTo !== undefined ? String(msg.validTo) : undefined;
+    const orderKind = typeof msg.kind === 'string' ? msg.kind : undefined;
+
+    const isZeroReceiver = !rawReceiver || rawReceiver.toLowerCase() === ZERO_ADDR;
+    const thirdPartyReceiver = Boolean(
+      !isZeroReceiver &&
+        rawReceiver &&
+        (!signerAddress || rawReceiver.toLowerCase() !== signerAddress.toLowerCase()),
+    );
+    const zeroBuyAmount = sellVal > 0n && buyVal <= 0n;
+
+    return {
+      domainChainId,
+      verifyingContract,
+      domainName,
+      primaryType,
+      decoded: {
+        kind: 'COW_ORDER',
+        functionName: 'GPv2Order.Order',
+        targetContract: verifyingContract,
+        tokenAddress: sellToken,
+        owner: signerAddress,
+        recipient: thirdPartyReceiver ? rawReceiver : signerAddress,
+        amountRaw: sellVal.toString(),
+        deadline: validTo,
+        cowOrderDetails: {
+          sellToken,
+          buyToken,
+          sellAmountRaw: sellVal.toString(),
+          buyAmountRaw: buyVal.toString(),
+          feeAmountRaw: feeVal !== null ? feeVal.toString() : undefined,
+          receiver: rawReceiver,
+          thirdPartyReceiver,
+          zeroBuyAmount,
+          orderKind,
+        },
+        summary: zeroBuyAmount
+          ? `DANGER: CoW Swap order selling ${sellVal.toString()} raw units of ${shortAddr(sellToken)} for 0 output`
+          : thirdPartyReceiver
+            ? `WARNING: CoW Swap order sending output tokens to third-party receiver ${shortAddr(rawReceiver)}`
+            : `CoW Protocol swap order: sell ${sellVal.toString()} raw units of ${shortAddr(sellToken)} for at least ${buyVal.toString()} raw units of ${shortAddr(buyToken)}`,
       },
     };
   }

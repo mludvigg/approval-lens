@@ -55,37 +55,65 @@ function addThousandsSeparators(numStr: string): string {
 
 const YEAR_2100_UNIX_SECONDS = 4102444800n;
 
-export function formatDeadline(deadline?: string, locale: Locale = 'en'): string {
-  if (!deadline || !deadline.trim()) return '—';
-  const msg = getMessages(locale);
-  const trimmed = deadline.trim();
+export function parseDeadlineEpochSeconds(deadline?: string): bigint | null {
+  if (!deadline || !deadline.trim()) return null;
   try {
-    const val = BigInt(trimmed);
-    if (val <= 0n) return msg.immediateExpired;
-    // Treat milliseconds vs seconds
-    const seconds = val > 1_000_000_000_000n && val < 4_102_444_800_000n ? val / 1000n : val;
-    if (seconds >= YEAR_2100_UNIX_SECONDS) {
-      return msg.neverExpires;
-    }
-    const date = new Date(Number(seconds) * 1000);
-    if (Number.isNaN(date.getTime())) return trimmed;
-    const intlLocale = locale === 'en' ? 'en-US' : locale;
-    return new Intl.DateTimeFormat(intlLocale, {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-      timeZone: 'UTC',
-    }).format(date);
+    const val = BigInt(deadline.trim());
+    if (val <= 0n) return 0n;
+    return val > 1_000_000_000_000n && val < 4_102_444_800_000n ? val / 1000n : val;
   } catch {
-    return trimmed;
+    return null;
   }
 }
 
-function describeActor(address?: string, locale: Locale = 'en'): string {
+export function isDeadlineExpired(deadline?: string, nowMs: number = Date.now()): boolean {
+  const seconds = parseDeadlineEpochSeconds(deadline);
+  if (seconds === null) return false;
+  if (seconds <= 0n) return true;
+  if (seconds >= YEAR_2100_UNIX_SECONDS) return false;
+  const nowSec = BigInt(Math.floor(nowMs / 1000));
+  return seconds < nowSec;
+}
+
+export function formatDeadline(
+  deadline?: string,
+  locale: Locale = 'en',
+  nowMs: number = Date.now(),
+): string {
+  if (!deadline || !deadline.trim()) return '—';
+  const msg = getMessages(locale);
+  const trimmed = deadline.trim();
+  const seconds = parseDeadlineEpochSeconds(trimmed);
+  if (seconds === null) return trimmed;
+  if (seconds <= 0n) return msg.immediateExpired;
+  if (seconds >= YEAR_2100_UNIX_SECONDS) {
+    return msg.neverExpires;
+  }
+  const date = new Date(Number(seconds) * 1000);
+  if (Number.isNaN(date.getTime())) return trimmed;
+  const intlLocale = locale === 'en' ? 'en-US' : locale;
+  const formatted = new Intl.DateTimeFormat(intlLocale, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: 'UTC',
+  }).format(date);
+
+  const expiredTag = locale === 'en' ? 'Expired' : 'Expirado';
+  return seconds < BigInt(Math.floor(nowMs / 1000))
+    ? `${formatted} (${expiredTag})`
+    : formatted;
+}
+
+function describeActor(
+  address?: string,
+  locale: Locale = 'en',
+  chainId?: number,
+): string {
   if (!address) return getMessages(locale).unknownAddress;
   const bad = checkMaliciousAddress(address);
   if (bad) return `${bad.label} (${shortAddr(address)})`;
-  const known = lookupKnownContract(address);
+  const known = lookupKnownContract(address, chainId);
   if (known) return `${known.name} (${shortAddr(address)})`;
   return shortAddr(address);
 }
@@ -106,18 +134,43 @@ export function buildPlainEnglishSummary(
     false,
     locale,
   );
+  const chainId = onChain.chainId;
   const actor = describeActor(
     decoded.spender ?? decoded.recipient ?? decoded.targetContract,
     locale,
+    chainId,
   );
   const expiry = decoded.deadline ? formatDeadline(decoded.deadline, locale) : null;
+  const deadlineAlreadyPast = isDeadlineExpired(decoded.deadline);
+  const nativeEthClause =
+    decoded.nativeValueRaw && decoded.nativeValueRaw !== '0'
+      ? formatTokenAmount(decoded.nativeValueRaw, 18, 'ETH', false, false, locale)
+      : null;
+
+  const formatCowBuyAmount = (): string => {
+    if (!decoded.cowOrderDetails) return '?';
+    const knownBuy = lookupKnownContract(decoded.cowOrderDetails.buyToken, chainId);
+    if (knownBuy?.decimals !== undefined) {
+      return formatTokenAmount(
+        decoded.cowOrderDetails.buyAmountRaw,
+        knownBuy.decimals,
+        knownBuy.symbol,
+        false,
+        false,
+        locale,
+      );
+    }
+    return `${decoded.cowOrderDetails.buyAmountRaw} ${msg.rawUnitsWord} (${shortAddr(decoded.cowOrderDetails.buyToken)})`;
+  };
 
   if (locale === 'pt-BR') {
     const expiryClause =
       expiry && expiry !== '—'
         ? expiry === msg.neverExpires
           ? ' sem data de expiração'
-          : ` até ${expiry}`
+          : deadlineAlreadyPast
+            ? ` (com prazo já vencido em ${expiry})`
+            : ` até ${expiry}`
         : '';
 
     switch (decoded.kind) {
@@ -168,12 +221,20 @@ export function buildPlainEnglishSummary(
           return `PERIGO: Você está assinando uma ordem Blur listando seu NFT da coleção ${shortAddr(decoded.tokenAddress)} por 0 (ou poeira) — um invasor pode capturá-lo de graça.`;
         }
         return `Você está assinando uma ordem off-chain da Blur na coleção ${shortAddr(decoded.tokenAddress)}. Confira o preço e a direção da ordem.`;
+      case 'COW_ORDER':
+        if (decoded.cowOrderDetails?.zeroBuyAmount) {
+          return `PERIGO: Você está assinando uma ordem CoW Swap vendendo ${formattedAmt} em troca de 0 de retorno — seus tokens podem ser drenados gratuitamente.`;
+        }
+        if (decoded.cowOrderDetails?.thirdPartyReceiver) {
+          return `ATENÇÃO: Você está assinando uma ordem CoW Swap vendendo ${formattedAmt} por pelo menos ${formatCowBuyAmount()}, mas enviando o valor recebido para outra carteira (${shortAddr(decoded.cowOrderDetails.receiver)}).`;
+        }
+        return `Você está assinando uma ordem de swap sem gás na CoW Protocol vendendo ${formattedAmt} por pelo menos ${formatCowBuyAmount()}${expiryClause}.`;
       case 'SOURCIFY_DECODED':
         return `Você está chamando a função verificada ${decoded.functionName ?? 'desconhecida'} em ${
           decoded.contractName
             ? `${decoded.contractName} (${shortAddr(decoded.targetContract)})`
             : describeActor(decoded.targetContract, locale)
-        }. Revise os parâmetros decodificados abaixo antes de assinar.`;
+        }${nativeEthClause ? ` e enviando ${nativeEthClause} da sua carteira` : ''}. Revise os parâmetros decodificados abaixo antes de assinar.`;
       case 'MULTICALL':
         return `Você está executando um lote agrupado de ${decoded.subActions?.length ?? 'várias'} operações em uma única transação. Confira cada etapa aninhada em busca de aprovações ocultas.`;
       case 'NATIVE_TRANSFER':
@@ -197,7 +258,9 @@ export function buildPlainEnglishSummary(
       expiry && expiry !== '—'
         ? expiry === msg.neverExpires
           ? ' sin fecha de expiración'
-          : ` hasta el ${expiry}`
+          : deadlineAlreadyPast
+            ? ` (con vencimiento ya pasado: ${expiry})`
+            : ` hasta el ${expiry}`
         : '';
 
     switch (decoded.kind) {
@@ -248,12 +311,20 @@ export function buildPlainEnglishSummary(
           return `PELIGRO: Estás firmando una orden de venta Blur listando tu NFT de ${shortAddr(decoded.tokenAddress)} por 0 (o polvo) — un atacante puede llevárselo gratis.`;
         }
         return `Estás firmando una orden off-chain de Blur en la colección ${shortAddr(decoded.tokenAddress)}. Verifica el precio y el tipo de orden.`;
+      case 'COW_ORDER':
+        if (decoded.cowOrderDetails?.zeroBuyAmount) {
+          return `PELIGRO: Estás firmando una orden CoW Swap vendiendo ${formattedAmt} a cambio de 0 retorno — tus tokens pueden vaciarse gratis.`;
+        }
+        if (decoded.cowOrderDetails?.thirdPartyReceiver) {
+          return `ADVERTENCIA: Estás firmando una orden CoW Swap vendiendo ${formattedAmt} por al menos ${formatCowBuyAmount()}, pero enviando los tokens recibidos a otra billetera (${shortAddr(decoded.cowOrderDetails.receiver)}).`;
+        }
+        return `Estás firmando una orden de swap sin gas en CoW Protocol vendiendo ${formattedAmt} por al menos ${formatCowBuyAmount()}${expiryClause}.`;
       case 'SOURCIFY_DECODED':
         return `Estás llamando a la función verificada ${decoded.functionName ?? 'desconocida'} en ${
           decoded.contractName
             ? `${decoded.contractName} (${shortAddr(decoded.targetContract)})`
             : describeActor(decoded.targetContract, locale)
-        }. Revisa los parámetros decodificados abajo antes de firmar.`;
+        }${nativeEthClause ? ` y enviando ${nativeEthClause} desde tu billetera` : ''}. Revisa los parámetros decodificados abajo antes de firmar.`;
       case 'MULTICALL':
         return `Estás ejecutando un lote agrupado de ${decoded.subActions?.length ?? 'múltiples'} operaciones en una sola transacción. Revisa cada paso anidado en busca de aprobaciones ocultas.`;
       case 'NATIVE_TRANSFER':
@@ -277,7 +348,9 @@ export function buildPlainEnglishSummary(
     expiry && expiry !== '—'
       ? expiry === msg.neverExpires
         ? ' with no expiration date'
-        : ` until ${expiry}`
+        : deadlineAlreadyPast
+          ? ` (with an ALREADY EXPIRED deadline: ${expiry})`
+          : ` until ${expiry}`
       : '';
 
   switch (decoded.kind) {
@@ -340,12 +413,21 @@ export function buildPlainEnglishSummary(
       }
       return `You are signing an off-chain Blur marketplace order on collection ${shortAddr(decoded.tokenAddress)}. Verify the price and order side carefully.`;
 
+    case 'COW_ORDER':
+      if (decoded.cowOrderDetails?.zeroBuyAmount) {
+        return `DANGER: You are signing a CoW Swap order selling ${formattedAmt} for 0 output — an attacker or solver can sweep your tokens for free.`;
+      }
+      if (decoded.cowOrderDetails?.thirdPartyReceiver) {
+        return `WARNING: You are signing a CoW Swap order selling ${formattedAmt} for at least ${formatCowBuyAmount()}, but routing the received tokens to third-party wallet ${shortAddr(decoded.cowOrderDetails.receiver)}.`;
+      }
+      return `You are signing a gasless CoW Protocol swap order selling ${formattedAmt} for at least ${formatCowBuyAmount()}${expiryClause}.`;
+
     case 'SOURCIFY_DECODED':
       return `You are calling verified function ${decoded.functionName ?? 'unknown'} on ${
         decoded.contractName
           ? `${decoded.contractName} (${shortAddr(decoded.targetContract)})`
           : describeActor(decoded.targetContract, locale)
-      }. Review the decoded parameters below before signing.`;
+      }${nativeEthClause ? ` and sending ${nativeEthClause} from your wallet` : ''}. Review the decoded parameters below before signing.`;
 
     case 'MULTICALL':
       return `You are executing a bundled batch of ${decoded.subActions?.length ?? 'multiple'} operations in a single transaction. Check every nested step for hidden approvals.`;
@@ -366,6 +448,6 @@ export function buildPlainEnglishSummary(
 
     case 'UNKNOWN_CALLDATA':
     default:
-      return `You are calling an unrecognized contract function (${decoded.selector ?? 'unknown selector'}) on ${describeActor(decoded.targetContract, locale)}. Approval Lens cannot verify what this code will do on-chain.`;
+      return `You are calling an unrecognized contract function (${decoded.selector ?? 'unknown selector'}) on ${describeActor(decoded.targetContract, locale)}${nativeEthClause ? ` while ALSO sending ${nativeEthClause} from your wallet` : ''}. Approval Lens cannot verify what this code will do on-chain.`;
   }
 }

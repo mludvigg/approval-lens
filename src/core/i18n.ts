@@ -472,6 +472,16 @@ export function getLocalizedRequestHeader(
   if (locale === 'pt-BR') {
     switch (decoded.kind) {
       case 'ERC20_APPROVE':
+        if (decoded.amountRaw === '0') {
+          return {
+            title: 'Revogar aprovação de token',
+            subtitle: `${originHost} está revogando um limite de gasto existente (definindo como 0)`,
+          };
+        }
+        return {
+          title: 'Solicitação de limite de gasto',
+          subtitle: `${originHost} pede permissão para movimentar seus tokens`,
+        };
       case 'ERC20_INCREASE_ALLOWANCE':
         return {
           title: 'Solicitação de limite de gasto',
@@ -520,6 +530,11 @@ export function getLocalizedRequestHeader(
               : 'Assinatura de ordem no marketplace',
           subtitle: `${originHost} solicita assinar uma ordem Blur de NFT off-chain`,
         };
+      case 'COW_ORDER':
+        return {
+          title: 'Assinatura de ordem de swap (CoW)',
+          subtitle: `${originHost} solicita uma intenção de swap sem gás na CoW Protocol`,
+        };
       case 'MULTICALL':
         return {
           title: 'Transação em lote (Multicall)',
@@ -557,6 +572,16 @@ export function getLocalizedRequestHeader(
   if (locale === 'es') {
     switch (decoded.kind) {
       case 'ERC20_APPROVE':
+        if (decoded.amountRaw === '0') {
+          return {
+            title: 'Revocar aprobación de token',
+            subtitle: `${originHost} está revocando un límite de gasto existente (estableciendo en 0)`,
+          };
+        }
+        return {
+          title: 'Solicitud de límite de gasto',
+          subtitle: `${originHost} pide permiso para retirar tus tokens`,
+        };
       case 'ERC20_INCREASE_ALLOWANCE':
         return {
           title: 'Solicitud de límite de gasto',
@@ -605,6 +630,11 @@ export function getLocalizedRequestHeader(
               : 'Firma de orden de marketplace',
           subtitle: `${originHost} solicita firmar una orden Blur de NFT off-chain`,
         };
+      case 'COW_ORDER':
+        return {
+          title: 'Firma de orden de swap (CoW)',
+          subtitle: `${originHost} solicita una intención de swap sin gas en CoW Protocol`,
+        };
       case 'MULTICALL':
         return {
           title: 'Solicitud por lotes (Multicall)',
@@ -642,6 +672,16 @@ export function getLocalizedRequestHeader(
   // English default
   switch (decoded.kind) {
     case 'ERC20_APPROVE':
+      if (decoded.amountRaw === '0') {
+        return {
+          title: 'Revoke token approval',
+          subtitle: `${originHost} is revoking an existing token spending cap (setting allowance to 0)`,
+        };
+      }
+      return {
+        title: 'Spending cap request',
+        subtitle: `${originHost} wants permission to withdraw your tokens`,
+      };
     case 'ERC20_INCREASE_ALLOWANCE':
       return {
         title: 'Spending cap request',
@@ -689,6 +729,11 @@ export function getLocalizedRequestHeader(
             ? 'Bulk marketplace root signature'
             : 'Marketplace listing signature',
         subtitle: `${originHost} is requesting an off-chain Blur NFT order signature`,
+      };
+    case 'COW_ORDER':
+      return {
+        title: 'Gasless swap order signature',
+        subtitle: `${originHost} is requesting an off-chain CoW Protocol swap order`,
       };
     case 'MULTICALL':
       return {
@@ -887,6 +932,50 @@ export function localizeFinding(
           explanation:
             'Autoriza transferências de NFTs ou lances conforme os parâmetros assinados. Confira a coleção e o preço.',
         };
+      case 'COW_ZERO_BUY_DRAIN':
+        return {
+          title: 'Ordem CoW Protocol vende seus tokens por 0 retorno',
+          explanation:
+            'Esta assinatura GPv2Order autoriza vender seus tokens exigindo 0 em troca — permitindo drenagem gratuita.',
+        };
+      case 'COW_THIRD_PARTY_RECEIVER':
+        return {
+          title: 'Retorno do swap CoW enviado para outra carteira',
+          explanation: `Os tokens comprados serão enviados para ${shortAddr(String(d.receiver ?? ''))} em vez da sua carteira. Confirme se esse endereço é seu.`,
+        };
+      case 'COW_INTENT_ORDER':
+        return {
+          title: 'Ordem off-chain de swap CoW Protocol (GPv2Order)',
+          explanation:
+            'Autoriza solvers da CoW Protocol a trocar seus tokens aprovados pelo valor mínimo especificado antes do vencimento.',
+        };
+      case 'OZ_LEGACY_PROXY_CONTRACT':
+      case 'CUSTOM_IMPL_PROXY_CONTRACT':
+        return {
+          title: 'Contrato alvo usa um proxy atualizável',
+          explanation: `Delega execução para a implementação ${shortAddr(String(d.implementation ?? ''))}. Contratos proxy podem mudar de lógica se atualizados pelo admin ou governança.`,
+        };
+      case 'OPAQUE_CALLDATA_WITH_VALUE':
+        return {
+          title: `Chamada não verificada também envia ${d.ethAmount ?? 'ETH'}`,
+          explanation: `Invoca o seletor desconhecido ${d.selector ?? ''} e envia ${d.ethAmount ?? 'ETH'} da sua carteira. Golpistas usam funções falsas Claim() / SecurityUpdate() para roubar ETH.`,
+        };
+      case 'PAYABLE_CONTRACT_VALUE':
+        return {
+          title: `Chamada de contrato envia ${d.ethAmount ?? 'ETH'} junto`,
+          explanation: `Além de executar o contrato, esta transação transfere ${d.ethAmount ?? 'ETH'} da sua carteira para ${shortAddr(String(d.target ?? ''))}.`,
+        };
+      case 'KNOWN_CONTRACT_CHAIN_MISMATCH':
+        return {
+          title: `Contrato não verificado na rede ${d.activeChainId ?? '?'}: endereço corresponde a ${d.expectedName ?? 'contrato'} da rede ${d.expectedChains ?? '?'}`,
+          explanation: `O endereço ${shortAddr(String(d.address ?? ''))} pertence a ${d.expectedName ?? 'outro contrato'} na rede ${d.expectedChains ?? '?'}, NÃO na rede ${d.activeChainId ?? '?'}. O selo local de confiança e os decimais foram retidos.`,
+        };
+      case 'PERMISSION_ALREADY_EXPIRED':
+        return {
+          title: `O prazo desta permissão/assinatura já expirou (${d.formattedDeadline ?? ''})`,
+          explanation:
+            'O carimbo de tempo informado já está no passado segundo o relógio do seu sistema. Contratos padrão rejeitam assinaturas expiradas on-chain, mas permissões de alto risco continuam sinalizadas.',
+        };
       case 'OPAQUE_CALLDATA':
         return {
           title: 'Calldata não pôde ser decodificado localmente',
@@ -1034,6 +1123,50 @@ export function localizeFinding(
         title: 'Orden off-chain de marketplace NFT (Blur)',
         explanation:
           'Firmar una orden Blur autoriza transferencias o pujas de NFTs según los parámetros firmados. Verifica colección y precio.',
+      };
+    case 'COW_ZERO_BUY_DRAIN':
+      return {
+        title: 'Orden CoW Protocol vende tus tokens por 0 retorno',
+        explanation:
+          'Esta firma GPv2Order autoriza vender tus tokens exigiendo 0 a cambio — permitiendo vaciarlos gratis.',
+      };
+    case 'COW_THIRD_PARTY_RECEIVER':
+      return {
+        title: 'Salida del swap CoW enviada a otra billetera',
+        explanation: `Los tokens comprados se envían a ${shortAddr(String(d.receiver ?? ''))} en lugar de tu billetera. Verifica que controles ese destinatario.`,
+      };
+    case 'COW_INTENT_ORDER':
+      return {
+        title: 'Orden off-chain de swap CoW Protocol (GPv2Order)',
+        explanation:
+          'Autoriza a los solvers de CoW Protocol a intercambiar tus tokens aprobados por al menos el monto mínimo antes del vencimiento.',
+      };
+    case 'OZ_LEGACY_PROXY_CONTRACT':
+    case 'CUSTOM_IMPL_PROXY_CONTRACT':
+      return {
+        title: 'El contrato destino usa un proxy actualizable',
+        explanation: `Delega ejecución a la implementación ${shortAddr(String(d.implementation ?? ''))}. Los contratos proxy pueden cambiar de lógica si su admin los actualiza.`,
+      };
+    case 'OPAQUE_CALLDATA_WITH_VALUE':
+      return {
+        title: `Llamada no verificada también transfiere ${d.ethAmount ?? 'ETH'}`,
+        explanation: `Invoca el selector desconocido ${d.selector ?? ''} y envía ${d.ethAmount ?? 'ETH'} desde tu billetera. Los drainers suelen ocultar robos de ETH tras funciones falsas Claim() o SecurityUpdate().`,
+      };
+    case 'PAYABLE_CONTRACT_VALUE':
+      return {
+        title: `Llamada de contrato adjunta ${d.ethAmount ?? 'ETH'}`,
+        explanation: `Además de ejecutar el contrato, esta transacción envía ${d.ethAmount ?? 'ETH'} desde tu billetera a ${shortAddr(String(d.target ?? ''))}.`,
+      };
+    case 'KNOWN_CONTRACT_CHAIN_MISMATCH':
+      return {
+        title: `Contrato no verificado en la red ${d.activeChainId ?? '?'}: coincide con ${d.expectedName ?? 'contrato'} de la red ${d.expectedChains ?? '?'}`,
+        explanation: `La dirección ${shortAddr(String(d.address ?? ''))} está registrada como ${d.expectedName ?? 'otro contrato'} en la red ${d.expectedChains ?? '?'}, NO en la red ${d.activeChainId ?? '?'}. Se retuvo la etiqueta de confianza local.`,
+      };
+    case 'PERMISSION_ALREADY_EXPIRED':
+      return {
+        title: `El vencimiento del permiso/firma ya expiró (${d.formattedDeadline ?? ''})`,
+        explanation:
+          'Esta solicitud especifica una fecha en el pasado según el reloj de tu sistema. Los contratos estándar rechazan firmas vencidas on-chain, aunque los riesgos subyacentes siguen marcados.',
       };
     case 'OPAQUE_CALLDATA':
       return {

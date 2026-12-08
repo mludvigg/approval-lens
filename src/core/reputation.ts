@@ -16,6 +16,7 @@ export interface MaliciousAddressMatch {
 
 export interface KnownContractMatch {
   address: string;
+  chainIds?: number[];
   name: string;
   note: string;
   symbol?: string;
@@ -34,9 +35,13 @@ const maliciousAddressMap = new Map<string, MaliciousAddressMatch>(
   reputationData.maliciousAddresses.map((entry) => [entry.address.toLowerCase(), entry]),
 );
 
-const knownContractMap = new Map<string, KnownContractMatch>(
-  reputationData.knownContracts.map((entry) => [entry.address.toLowerCase(), entry]),
-);
+const knownContractsByAddress = new Map<string, KnownContractMatch[]>();
+for (const entry of reputationData.knownContracts as KnownContractMatch[]) {
+  const key = entry.address.toLowerCase();
+  const list = knownContractsByAddress.get(key) ?? [];
+  list.push(entry);
+  knownContractsByAddress.set(key, list);
+}
 
 export function getReputationVersion(): string {
   return `${reputationData.version}+${communityDomainsData.source}@${communityDomainsData.count}`;
@@ -97,7 +102,44 @@ export function checkMaliciousAddress(address?: string): MaliciousAddressMatch |
   return maliciousAddressMap.get(address.toLowerCase()) ?? null;
 }
 
-export function lookupKnownContract(address?: string): KnownContractMatch | null {
+/**
+ * Looks up a known contract strictly scoped to `chainId` when provided.
+ * Prevents Mainnet-only token/router labels from falsely matching on testnets or L2s.
+ */
+export function lookupKnownContract(
+  address?: string,
+  chainId?: number,
+): KnownContractMatch | null {
   if (!address) return null;
-  return knownContractMap.get(address.toLowerCase()) ?? null;
+  const entries = knownContractsByAddress.get(address.toLowerCase());
+  if (!entries || entries.length === 0) return null;
+
+  if (chainId !== undefined && Number.isFinite(chainId)) {
+    return (
+      entries.find((e) => !e.chainIds || e.chainIds.includes(chainId)) ?? null
+    );
+  }
+
+  // When chainId is unknown, only match deterministic multi-chain singletons
+  return (
+    entries.find((e) => !e.chainIds || e.chainIds.length > 1) ?? null
+  );
+}
+
+/**
+ * Detects when an address matches a known contract on a DIFFERENT chain than `chainId`
+ * (e.g., Mainnet USDC 0xA0b8...eB48 referenced inside a Sepolia Permit2 request).
+ */
+export function lookupWrongChainContract(
+  address?: string,
+  chainId?: number,
+): KnownContractMatch | null {
+  if (!address || chainId === undefined || !Number.isFinite(chainId)) return null;
+  const entries = knownContractsByAddress.get(address.toLowerCase());
+  if (!entries || entries.length === 0) return null;
+
+  const hasValidMatch = entries.some((e) => !e.chainIds || e.chainIds.includes(chainId));
+  if (hasValidMatch) return null;
+
+  return entries[0] ?? null;
 }

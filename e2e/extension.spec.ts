@@ -282,4 +282,43 @@ test.describe('Approval Lens Chrome MV3 Extension — End-to-End Security Suite'
 
     await popupPage.close();
   });
+
+  test('does not overflow call stack when a dApp re-dispatches eip6963:announceProvider with already-wrapped provider', async () => {
+    const res = await labPage.evaluate(() => {
+      let count = 0;
+      const onAnnounce = (ev: Event) => {
+        count += 1;
+        if (count < 4 && ev instanceof CustomEvent) {
+          // Simulate Reown AppKit / CoW Swap bridge re-emitting a fresh CustomEvent carrying the wrapped detail
+          window.dispatchEvent(
+            new CustomEvent('eip6963:announceProvider', { detail: ev.detail }),
+          );
+        }
+      };
+      window.addEventListener('eip6963:announceProvider', onAnnounce);
+      try {
+        window.dispatchEvent(
+          new CustomEvent('eip6963:announceProvider', {
+            detail: {
+              info: {
+                uuid: 're-dispatch-test-uuid',
+                name: 'ReDispatchTestWallet',
+                icon: 'data:image/svg+xml,<svg/>',
+                rdns: 'io.test.redispatch',
+              },
+              provider: {
+                request: async () => [],
+              },
+            },
+          }),
+        );
+        return { ok: true, count };
+      } finally {
+        window.removeEventListener('eip6963:announceProvider', onAnnounce);
+      }
+    });
+
+    expect(res.ok).toBe(true);
+    expect(res.count).toBe(4);
+  });
 });

@@ -1,6 +1,6 @@
 {
-  "version": "2026.11.24-local-v2",
-  "description": "Local versioned threat intelligence & known-contract labels bundled with Approval Lens. Test Lab vanity fixtures are explicitly marked isTestFixture: true; community phishing domains live in community-domains.json with license attribution.",
+  "version": "2026.12.15-mainnet-v1",
+  "description": "Chain-scoped local threat intelligence & known-contract registry bundled with Approval Lens (Mainnet, Base, Arbitrum, OP Mainnet, Polygon PoS, and Sepolia). Test Lab vanity fixtures are explicitly marked isTestFixture: true; community phishing domains live in community-domains.json with license attribution.",
   "maliciousDomains": [
     {
       "domain": "claim-airdrop-bonus.example",
@@ -88,10 +88,64 @@
       "note": "Canonical CoW Swap VaultRelayer spender contract for ERC-20 swaps."
     },
     {
+      "address": "0x889edc2edab5f40e902b864ad4d7ade8e412f9b1",
+      "chainIds": [1],
+      "name": "Lido stETH Withdrawal Queue",
+      "note": "Canonical Lido WithdrawalQueueERC721 contract on Ethereum Mainnet."
+    },
+    {
+      "address": "0x87870bca3f3fd6335c3f4ce8392d69350b4fa4e2",
+      "chainIds": [1],
+      "name": "Aave v3 Pool (Ethereum Mainnet)",
+      "note": "Canonical Aave v3 lending Pool on Ethereum Mainnet."
+    },
+    {
+      "address": "0xa238dd80c259a72e81d7e4664a9801593f98d1c5",
+      "chainIds": [8453],
+      "name": "Aave v3 Pool (Base)",
+      "note": "Canonical Aave v3 lending Pool on Base."
+    },
+    {
+      "address": "0x794a61358d6845594f94dc1db02a252b5b4814ad",
+      "chainIds": [10, 137, 42161],
+      "name": "Aave v3 Pool (L2 / Polygon)",
+      "note": "Canonical CREATE2 Aave v3 lending Pool on OP Mainnet, Polygon PoS, and Arbitrum One."
+    },
+    {
+      "address": "0xd322a49006fc828f9b5b37ab215f99b4e5cab19c",
+      "chainIds": [1],
+      "name": "Aave v3 WrappedTokenGatewayV3",
+      "note": "Canonical Aave v3 ETH deposit/withdraw gateway on Ethereum Mainnet."
+    },
+    {
+      "address": "0x99c9fc46f92e8a1c0dec1b1747d010903e884be1",
+      "chainIds": [1],
+      "name": "OP Mainnet L1StandardBridge",
+      "note": "Canonical Optimism / OP Mainnet Ethereum L1 Standard Bridge."
+    },
+    {
+      "address": "0x3154cf16ccdb4c6d922629664174b904d80f2c35",
+      "chainIds": [1],
+      "name": "Base L1StandardBridge",
+      "note": "Canonical Base Ethereum L1 Standard Bridge."
+    },
+    {
+      "address": "0x4dbd4fc535ac27206064b68ffcf827b0a60bab3f",
+      "chainIds": [1],
+      "name": "Arbitrum One Delayed Inbox",
+      "note": "Canonical Arbitrum One Ethereum L1 Bridge Inbox."
+    },
+    {
+      "address": "0x5c7bcd6e7de5423a257d81b442095a1a6ced35c5",
+      "chainIds": [1],
+      "name": "Across Protocol SpokePool v3 (Mainnet)",
+      "note": "Canonical Across Protocol v3 bridge SpokePool on Ethereum Mainnet."
+    },
+    {
       "address": "0x3fc91a3afd70395cd496c647d5a6cc9d4b2b7fad",
-      "chainIds": [1, 11155111],
+      "chainIds": [1, 10, 137, 8453, 42161, 11155111],
       "name": "Uniswap Universal Router",
-      "note": "Canonical Uniswap Universal Router (deployed on Ethereum Mainnet and Sepolia)."
+      "note": "Canonical Uniswap Universal Router (Ethereum Mainnet, Base, Arbitrum, OP Mainnet, Polygon, Sepolia)."
     },
     {
       "address": "0x66a9893cc07d91d95644aedd05d03f95e1dba8af",
@@ -107,9 +161,79 @@
     },
     {
       "address": "0x68b3465833fb72a70ecdf485e0e4c7bd8665fc45",
-      "chainIds": [1],
+      "chainIds": [1, 10, 137, 42161],
       "name": "Uniswap SwapRouter02",
-      "note": "Canonical Uniswap V2/V3 SwapRouter02 contract on Ethereum Mainnet."
+      "note": "Canonical Uniswap SwapRouter02 contract on Mainnet, OP Mainnet, Polygon, and Arbitrum."
+    },
+    {
+      "address": "0x2626664c2603336e57b271c5c0b26f421741e481",
+      "chainIds": [8453],
+      "name": "Uniswap SwapRouter02 (Base)",
+      "note": "Canonical Uniswap SwapRouter02 contract on Base."
+    },
+    {
+      "address": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+      "chainIds": [8453],
+      "name": "USDC (Base)",
+      "symbol": "USDC",
+      "decimals": 6,
+      "note": "Circle Native USD Coin on Base (6 decimals)."
+    },
+    {
+      "address": "0xaf88d065e77c8cc2239327c5edb3a432268e5831",
+      "chainIds": [42161],
+      "name": "USDC (Arbitrum One)",
+      "symbol": "USDC",
+      "decimals": 6,
+      "note": "Circle Native USD Coin on Arbitrum One (6 decimals)."
+    },
+    {
+      "address": "0x0b2c639c533813f4aa9d7837caf62653d097ff85",
+      "chainIds": [10],
+      "name": "USDC (OP Mainnet)",
+      "symbol": "USDC",
+      "decimals": 6,
+      "note": "Circle Native USD Coin on OP Mainnet (6 decimals)."
+    },
+    {
+      "address": "0x3c499c542cef5e3811e1192ce70d8cc03d5c3359",
+      "chainIds": [137],
+      "name": "USDC (Polygon PoS)",
+      "symbol": "USDC",
+      "decimals": 6,
+      "note": "Circle Native USD Coin on Polygon PoS (6 decimals)."
+    },
+    {
+      "address": "0x4200000000000000000000000000000000000006",
+      "chainIds": [10, 8453],
+      "name": "WETH (OP Mainnet / Base)",
+      "symbol": "WETH",
+      "decimals": 18,
+      "note": "Canonical Wrapped Ether on OP Stack (OP Mainnet & Base, 18 decimals)."
+    },
+    {
+      "address": "0x82af49447d8a07e3bd95bd0d56f35241523fbab1",
+      "chainIds": [42161],
+      "name": "WETH (Arbitrum One)",
+      "symbol": "WETH",
+      "decimals": 18,
+      "note": "Canonical Wrapped Ether on Arbitrum One (18 decimals)."
+    },
+    {
+      "address": "0x7ceb23fd6bc0add59e62ac25578270cff1b9f619",
+      "chainIds": [137],
+      "name": "WETH (Polygon PoS)",
+      "symbol": "WETH",
+      "decimals": 18,
+      "note": "Bridged Wrapped Ether on Polygon PoS (18 decimals)."
+    },
+    {
+      "address": "0x0d500b1d8e8ef31e21c99d1db9a6444d3adf1270",
+      "chainIds": [137],
+      "name": "WPOL / WMATIC (Polygon PoS)",
+      "symbol": "WPOL",
+      "decimals": 18,
+      "note": "Canonical Wrapped POL on Polygon PoS (18 decimals)."
     },
     {
       "address": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",

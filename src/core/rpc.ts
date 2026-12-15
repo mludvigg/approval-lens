@@ -5,6 +5,7 @@ import {
   type Address,
   type Hex,
 } from 'viem';
+import { getDefaultPublicRpcUrl } from './networks';
 import type { NetworkLogEntry, OnChainContext } from './types';
 
 // EIP-1967 logic implementation slot: bytes32(uint256(keccak256('eip1967.proxy.implementation')) - 1)
@@ -31,15 +32,6 @@ export function parseEip1167Implementation(bytecode?: string): string | null {
     .match(/^0x363d3d373d3d3d363d73([0-9a-fA-F]{40})5af43d82803e903d91602b57fd5bf3$/i);
   return match ? `0x${match[1].toLowerCase()}` : null;
 }
-
-const DEFAULT_PUBLIC_RPCS: Record<number, string> = {
-  1: 'https://ethereum-rpc.publicnode.com',
-  11155111: 'https://ethereum-sepolia-rpc.publicnode.com',
-  8453: 'https://base-rpc.publicnode.com',
-  42161: 'https://arbitrum-one-rpc.publicnode.com',
-  137: 'https://polygon-bor-rpc.publicnode.com',
-  10: 'https://optimism-rpc.publicnode.com',
-};
 
 const ERC20_READ_ABI = parseAbi([
   'function symbol() view returns (string)',
@@ -290,8 +282,9 @@ export async function fetchOnChainContext(
       });
     }
   }
-  if (!rpcUrl && params.chainId && DEFAULT_PUBLIC_RPCS[params.chainId]) {
-    rpcUrl = DEFAULT_PUBLIC_RPCS[params.chainId];
+  const defaultRpc = getDefaultPublicRpcUrl(params.chainId);
+  if (!rpcUrl && defaultRpc) {
+    rpcUrl = defaultRpc;
   }
   if (!rpcUrl) {
     networkLog.push({

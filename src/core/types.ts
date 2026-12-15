@@ -105,6 +105,8 @@ export interface DecodedAction {
     | 'COW_ORDER'
     | 'EIP7702_AUTHORIZATION'
     | 'MULTICALL'
+    | 'PROTOCOL_CALL'
+    | 'CONTRACT_DEPLOYMENT'
     | 'NATIVE_TRANSFER'
     | 'PERSONAL_SIGN'
     | 'RAW_ETH_SIGN'
@@ -130,6 +132,13 @@ export interface DecodedAction {
   decodedArgs?: DecodedArgEntry[];
   abiSource?: 'local' | 'sourcify_exact' | 'sourcify_partial' | 'fourbyte_unverified';
   contractName?: string;
+  protocolName?: string;
+  bytecodeBytes?: number;
+  siweDetails?: {
+    domain?: string;
+    uri?: string;
+    chainId?: number;
+  };
   seaportDetails?: SeaportOrderDetails;
   cowOrderDetails?: CowOrderDetails;
   eip7702Details?: Eip7702Details;
@@ -165,8 +174,19 @@ export interface InspectionRequest {
   account?: string;
 }
 
+export interface GasEstimateInfo {
+  status: 'dapp_supplied' | 'wallet_estimated' | 'not_applicable';
+  gasLimit?: string;
+  maxFeePerGasWei?: string;
+  maxPriorityFeePerGasWei?: string;
+  gasPriceWei?: string;
+  maxPossibleFeeWei?: string;
+  nativeSymbol: string;
+}
+
 export interface InspectionResult {
   blockedByNetworkPolicy?: boolean;
+  policyMode?: 'mainnet' | 'sepolia_closed_beta' | 'dev';
   request: InspectionRequest;
   verdict: Verdict;
   headline: string;
@@ -174,6 +194,7 @@ export interface InspectionResult {
   findings: RiskFinding[];
   limitations: string[];
   onChain: OnChainContext;
+  gasEstimate?: GasEstimateInfo;
   networkLog: NetworkLogEntry[];
   reputationVersion: string;
 }
@@ -186,6 +207,7 @@ export interface ExtensionSettings {
   locale?: Locale;
   theme?: ThemePreference;
   betaAcknowledged?: boolean;
+  mainnetOnboardingCompleted?: boolean;
 }
 
 export type UserDecision = 'ALLOW' | 'BLOCK';

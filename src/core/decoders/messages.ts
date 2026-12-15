@@ -21,11 +21,28 @@ export function decodePersonalSign(params: unknown[]): DecodedAction {
   const text = rawMessage.startsWith('0x') ? tryHexToUtf8(rawMessage) : rawMessage;
   const preview = text.length > 260 ? `${text.slice(0, 260)}…` : text;
 
+  const domainMatch = text.match(
+    /^([a-zA-Z0-9.-]+(?::\d+)?)\s+wants you to sign in with your Ethereum account:/m,
+  );
+  const uriMatch = text.match(/^URI:\s*(\S+)/m);
+  const chainMatch = text.match(/^Chain ID:\s*(\d+)/m);
+  const siweDetails =
+    domainMatch || uriMatch || chainMatch
+      ? {
+          domain: domainMatch?.[1]?.toLowerCase(),
+          uri: uriMatch?.[1],
+          chainId: chainMatch ? Number.parseInt(chainMatch[1], 10) : undefined,
+        }
+      : undefined;
+
   return {
     kind: 'PERSONAL_SIGN',
-    functionName: 'personal_sign',
+    functionName: siweDetails?.domain ? 'SIWE (EIP-4361)' : 'personal_sign',
     rawPreview: preview || '(empty message)',
-    summary: 'Off-chain text signature (typically used for login / Sign-In with Ethereum)',
+    siweDetails,
+    summary: siweDetails?.domain
+      ? `Sign-In with Ethereum (EIP-4361) message for ${siweDetails.domain}`
+      : 'Off-chain text signature (typically used for wallet ownership / login)',
   };
 }
 

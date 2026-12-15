@@ -26,8 +26,9 @@ import { deflateRawSync } from 'node:zlib';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const rootDir = resolve(__dirname, '..');
-const distBetaDir = resolve(rootDir, 'dist-beta');
-const releaseDir = resolve(rootDir, 'release');
+const isMainnet = process.argv.includes('--mainnet');
+const distTargetDir = resolve(rootDir, isMainnet ? 'dist-mainnet' : 'dist-beta');
+const releaseDir = resolve(rootDir, isMainnet ? 'release-mainnet' : 'release');
 
 const ALLOWED_EXTENSIONS = new Set(['.json', '.js', '.html', '.css', '.png', '.svg']);
 const FORBIDDEN_BUNDLE_PATTERNS = [
@@ -158,27 +159,32 @@ function assertCondition(cond, msg) {
 
 function main() {
   const pkg = JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf8'));
-  const versionTag = `v${pkg.version}`;
+  const targetBuildFlag = isMainnet ? '--mainnet' : '--beta';
+  const expectedVersionName = isMainnet ? pkg.version : '0.5.0-rc.1';
+  const expectedManifestName = isMainnet
+    ? 'Approval Lens — Mainnet RC'
+    : 'Approval Lens — Sepolia Closed Beta';
+  const versionTag = isMainnet ? `v${pkg.version}-mainnet` : `v${expectedVersionName}`;
 
-  // 1. Run clean restricted-beta build
-  execFileSync(process.execPath, [resolve(rootDir, 'scripts/build.mjs'), '--beta'], {
+  // 1. Run clean target build
+  execFileSync(process.execPath, [resolve(rootDir, 'scripts/build.mjs'), targetBuildFlag], {
     cwd: rootDir,
     stdio: 'inherit',
   });
-  assertCondition(existsSync(distBetaDir), 'dist-beta directory was not created');
+  assertCondition(existsSync(distTargetDir), `${distTargetDir} directory was not created`);
 
-  // 2. Audit manifest.json permissions, CSP, and restricted beta identity
-  const manifestPath = resolve(distBetaDir, 'manifest.json');
+  // 2. Audit manifest.json permissions, CSP, and identity
+  const manifestPath = resolve(distTargetDir, 'manifest.json');
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
 
   assertCondition(manifest.manifest_version === 3, 'manifest_version must be 3');
   assertCondition(
-    manifest.name === 'Approval Lens — Sepolia Closed Beta',
-    `Unexpected manifest.name: ${manifest.name}`,
+    manifest.name === expectedManifestName,
+    `Unexpected manifest.name: ${manifest.name} (expected ${expectedManifestName})`,
   );
   assertCondition(
-    manifest.version_name === pkg.version,
-    `manifest.version_name (${manifest.version_name}) must match package.json (${pkg.version})`,
+    manifest.version_name === expectedVersionName,
+    `manifest.version_name (${manifest.version_name}) must match ${expectedVersionName}`,
   );
   assertCondition(
     Array.isArray(manifest.permissions) &&
@@ -197,8 +203,8 @@ function main() {
     'manifest CSP must enforce script-src self and object-src none',
   );
 
-  // 3. Audit every file in dist-beta/
-  const sortedFiles = collectFilesSorted(distBetaDir);
+  // 3. Audit every file in dist target directory
+  const sortedFiles = collectFilesSorted(distTargetDir);
   const requiredEntries = [
     'manifest.json',
     'background.js',
@@ -222,7 +228,7 @@ function main() {
     'Retired optical-crest-brandmark.svg must not be shipped in dist-beta',
   );
 
-  let foundSepoliaPolicyGuard = false;
+  let foundPolicyGuard = false;
   const zipInputs = [];
   const inventory = [];
 
@@ -230,13 +236,13 @@ function main() {
     const ext = posix.extname(file.relPosix).toLowerCase();
     assertCondition(
       ALLOWED_EXTENSIONS.has(ext),
-      `Disallowed file extension in dist-beta: ${file.relPosix}`,
+      `Disallowed file extension in ${distTargetDir}: ${file.relPosix}`,
     );
     assertCondition(
       !file.relPosix.includes('.map') &&
         !file.relPosix.includes('.env') &&
         !file.relPosix.includes('.DS_Store'),
-      `Forbidden development or OS artifact in dist-beta: ${file.relPosix}`,
+      `Forbidden development or OS artifact in ${distTargetDir}: ${file.relPosix}`,
     );
 
     const content = readFileSync(file.fullPath);
@@ -250,8 +256,17 @@ function main() {
           `Forbidden dev/secret pattern "${pattern}" found in ${file.relPosix}`,
         );
       }
-      if (file.relPosix === 'background.js' && text.includes('CLOSED_BETA_SEPOLIA_ONLY_POLICY')) {
-        foundSepoliaPolicyGuard = true;
+      if (isMainnet) {
+        assertCondition(
+          !text.includes('Approval Lens — Sepolia Closed Beta'),
+          `Sepolia Closed Beta banner leaked into Mainnet build in ${file.relPosix}`,
+        );
+      }
+      const guardMarker = isMainnet
+        ? 'UNVERIFIED_NETWORK'
+        : 'CLOSED_BETA_SEPOLIA_ONLY_POLICY';
+      if (file.relPosix === 'background.js' && text.includes(guardMarker)) {
+        foundPolicyGuard = true;
       }
     }
 
@@ -264,8 +279,8 @@ function main() {
   }
 
   assertCondition(
-    foundSepoliaPolicyGuard,
-    'background.js is missing CLOSED_BETA_SEPOLIA_ONLY_POLICY enforcement',
+    foundPolicyGuard,
+    `background.js is missing expected policy enforcement for ${targetBuildFlag}`,
   );
 
   // 4. Write deterministic ZIP archive, SHA256SUMS.txt, and package-manifest.json
@@ -297,13 +312,19 @@ function main() {
     ) + '\n',
   );
 
-  // Copy companion release documentation into release/ when present
-  const companionDocs = [
-    ['docs/INSTALL.md', 'INSTALL.md'],
-    ['docs/TESTER_GUIDE.md', 'TESTER_GUIDE.md'],
-    ['CHANGELOG.md', 'CHANGELOG.md'],
-    ['docs/BETA_RELEASE_READINESS.md', 'BETA_RELEASE_READINESS.md'],
-  ];
+  // Copy companion release documentation into release directory when present
+  const companionDocs = isMainnet
+    ? [
+        ['docs/MAINNET_INSTALL.md', 'INSTALL.md'],
+        ['docs/MAINNET_RELEASE_READINESS.md', 'MAINNET_RELEASE_READINESS.md'],
+        ['CHANGELOG.md', 'CHANGELOG.md'],
+      ]
+    : [
+        ['docs/INSTALL.md', 'INSTALL.md'],
+        ['docs/TESTER_GUIDE.md', 'TESTER_GUIDE.md'],
+        ['CHANGELOG.md', 'CHANGELOG.md'],
+        ['docs/BETA_RELEASE_READINESS.md', 'BETA_RELEASE_READINESS.md'],
+      ];
   for (const [srcRel, destName] of companionDocs) {
     const srcAbs = resolve(rootDir, srcRel);
     if (existsSync(srcAbs)) {

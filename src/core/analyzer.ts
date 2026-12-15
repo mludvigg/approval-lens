@@ -3,7 +3,10 @@ import {
   decodeDirectAuthorization,
   decodeTransaction,
   decodeWalletSendCalls,
+  extractExplicitTxChainId,
+  extractTxGasEstimate,
   shortAddr,
+  ZERO_ADDRESS,
   type TxLike,
 } from './decoders/calldata';
 import { decodePersonalSign, decodeRawEthSign } from './decoders/messages';
@@ -14,6 +17,8 @@ import {
   isDeadlineExpired,
   sortFindingsBySeverity,
 } from './format';
+import { evaluateMainnetPolicy, SEPOLIA_POLICY, withinSepoliaPolicy } from './networkPolicy';
+import { getNativeCurrencySymbol } from './networks';
 import {
   checkMaliciousAddress,
   checkMaliciousDomain,
@@ -21,10 +26,10 @@ import {
   lookupKnownContract,
   lookupWrongChainContract,
 } from './reputation';
-import { withinSepoliaPolicy, SEPOLIA_POLICY } from './networkPolicy';
 import { fetchOnChainContext } from './rpc';
 import type {
   DecodedAction,
+  GasEstimateInfo,
   InspectionRequest,
   InspectionResult,
   RiskFinding,
@@ -33,6 +38,7 @@ import type {
 
 export interface AnalyzeOptions {
   enforceSepoliaOnly?: boolean;
+  mainnetPolicy?: boolean;
   rpcEnrichmentEnabled?: boolean;
   abiLookupEnabled?: boolean;
   customRpcUrl?: string;
@@ -83,14 +89,21 @@ export async function analyzeRequest(
   ];
 
   const activeChainId = parseChainIdHex(request.chainIdHex);
+  const nativeSymbol = getNativeCurrencySymbol(activeChainId);
 
   if (options.enforceSepoliaOnly && !withinSepoliaPolicy(request)) {
     return {
-      request, blockedByNetworkPolicy: true, verdict: 'HIGH_RISK',
+      request,
+      blockedByNetworkPolicy: true,
+      policyMode: 'sepolia_closed_beta',
+      verdict: 'HIGH_RISK',
       headline: SEPOLIA_POLICY.title,
       decoded: { kind: 'UNKNOWN_CALLDATA', summary: SEPOLIA_POLICY.explanation },
-      findings: [SEPOLIA_POLICY], limitations, networkLog: [],
+      findings: [SEPOLIA_POLICY],
+      limitations,
+      networkLog: [],
       onChain: { rpcEnabled: false, chainId: activeChainId },
+      gasEstimate: { status: 'not_applicable', nativeSymbol },
       reputationVersion: getReputationVersion(),
     };
   }
@@ -98,10 +111,14 @@ export async function analyzeRequest(
   // 1. Decode payload according to RPC method
   let decoded: DecodedAction;
   let domainChainId: number | undefined;
+  let explicitTxChainId: number | undefined;
+  let gasEstimate: GasEstimateInfo = { status: 'not_applicable', nativeSymbol };
 
   if (request.method === 'eth_sendTransaction') {
     const tx = (request.params[0] ?? {}) as TxLike;
-    decoded = decodeTransaction(tx);
+    decoded = decodeTransaction(tx, activeChainId);
+    explicitTxChainId = extractExplicitTxChainId(tx);
+    gasEstimate = extractTxGasEstimate(tx, activeChainId);
   } else if (request.method === 'wallet_sendCalls') {
     const batchOut = decodeWalletSendCalls(request.params);
     decoded = batchOut.decoded;
@@ -160,7 +177,7 @@ export async function analyzeRequest(
     });
   }
 
-  // 3. Domain chainId mismatch on EIP-712 signatures
+  // 3. Domain chainId mismatch on EIP-712 signatures & Mainnet network/SIWE checks
   if (
     domainChainId !== undefined &&
     activeChainId !== undefined &&
@@ -174,6 +191,43 @@ export async function analyzeRequest(
       source: 'local_decoder',
       details: { activeChainId, domainChainId },
     });
+  }
+
+  for (const policyFinding of evaluateMainnetPolicy({
+    request,
+    decoded,
+    activeChainId,
+    explicitTxChainId,
+    domainChainId,
+  })) {
+    findings.push(policyFinding);
+  }
+
+  if (gasEstimate.status === 'dapp_supplied') {
+    const maxPossible = gasEstimate.maxPossibleFeeWei
+      ? BigInt(gasEstimate.maxPossibleFeeWei)
+      : 0n;
+    const maxFeeRate = BigInt(
+      gasEstimate.maxFeePerGasWei ?? gasEstimate.gasPriceWei ?? '0',
+    );
+    if (maxPossible >= 50_000_000_000_000_000n || maxFeeRate >= 500_000_000_000n) {
+      const feeHuman =
+        maxPossible > 0n
+          ? formatTokenAmount(maxPossible.toString(), 18, nativeSymbol, false)
+          : formatTokenAmount(maxFeeRate.toString(), 9, 'gwei', false);
+      findings.push({
+        id: 'EXCESSIVE_GAS_FEE',
+        severity: 'HIGH',
+        title: `Unusually high transaction fee parameters supplied (${feeHuman})`,
+        explanation:
+          'The dApp supplied unusually high maxFeePerGas / gasPrice values that can consume substantial native balance even on a 0-value call.',
+        source: 'local_decoder',
+        details: {
+          maxPossibleFeeWei: gasEstimate.maxPossibleFeeWei ?? null,
+          maxFeePerGasWei: gasEstimate.maxFeePerGasWei ?? null,
+        },
+      });
+    }
   }
 
   const reputationChainId = domainChainId ?? activeChainId;
@@ -205,14 +259,59 @@ export async function analyzeRequest(
       if (checkedAddresses.has(normalizedAddr)) continue;
       checkedAddresses.add(normalizedAddr);
 
+      const isRevocationAction =
+        (act.kind === 'ERC20_APPROVE' && act.amountRaw === '0') ||
+        (act.kind === 'NFT_SET_APPROVAL_FOR_ALL' && act.approved === false) ||
+        act.kind === 'ERC20_DECREASE_ALLOWANCE';
+
       const badAddr = checkMaliciousAddress(address);
       if (badAddr) {
+        if (role === 'spender' && isRevocationAction) {
+          findings.push({
+            id: 'REVOKING_FLAGGED_SPENDER',
+            severity: 'INFO',
+            title: `Revoking permission for flagged ${role}: ${badAddr.label}`,
+            explanation: `This transaction removes or reduces spending access previously held by flagged address ${shortAddr(address)}. Revoking permissions does not grant new asset access.`,
+            source: 'local_reputation',
+            details: { role, address },
+          });
+        } else {
+          findings.push({
+            id: 'KNOWN_MALICIOUS_ADDRESS',
+            severity: 'CRITICAL',
+            title: `Malicious ${role}: ${badAddr.label}`,
+            explanation: `${badAddr.reason} (${shortAddr(address)})`,
+            source: 'local_reputation',
+            details: { role, address },
+          });
+        }
+      }
+
+      if (
+        normalizedAddr === ZERO_ADDRESS &&
+        act.kind !== 'SEAPORT_ORDER' &&
+        act.kind !== 'COW_ORDER'
+      ) {
+        const burnsAssets =
+          (act.kind === 'NATIVE_TRANSFER' && BigInt(act.amountRaw || '0') > 0n) ||
+          ((act.kind === 'ERC20_TRANSFER' ||
+            act.kind === 'ERC20_TRANSFER_FROM' ||
+            act.kind === 'NFT_TRANSFER') &&
+            role === 'recipient') ||
+          ((act.kind === 'ERC20_APPROVE' || act.kind === 'EIP2612_PERMIT') &&
+            role === 'spender' &&
+            BigInt(act.amountRaw || '0') > 0n);
+
         findings.push({
-          id: 'KNOWN_MALICIOUS_ADDRESS',
-          severity: 'CRITICAL',
-          title: `Malicious ${role}: ${badAddr.label}`,
-          explanation: `${badAddr.reason} (${shortAddr(address)})`,
-          source: 'local_reputation',
+          id: 'ZERO_ADDRESS_INTERACTION',
+          severity: burnsAssets ? 'CRITICAL' : 'HIGH',
+          title: burnsAssets
+            ? `Explicit zero-address burn (${role}: 0x0000…0000)`
+            : `Request explicitly targets the zero address (${role}: 0x0000…0000)`,
+          explanation: burnsAssets
+            ? `The request payload explicitly sets ${role} to the zero/burn address (0x0000…0000). Assets or transfers sent to 0x0000…0000 are permanently irrecoverable.`
+            : `The original request payload explicitly specified 0x0000…0000 as ${role} (never substituted by Approval Lens). Transactions targeting 0x0000…0000 burn value or fail rather than deploying contracts.`,
+          source: 'local_decoder',
           details: { role, address },
         });
       }
@@ -472,6 +571,34 @@ export async function analyzeRequest(
       }
     }
 
+    if (act.kind === 'CONTRACT_DEPLOYMENT') {
+      findings.push({
+        id: 'CONTRACT_DEPLOYMENT',
+        severity: 'MEDIUM',
+        title: `Smart contract deployment (${act.bytecodeBytes ?? 0} bytes initcode)`,
+        explanation:
+          'This transaction omits the destination (to) address to deploy a brand-new smart contract from bytecode. Approval Lens does not decompile or simulate raw EVM constructor bytecode.',
+        source: 'local_decoder',
+        details: { bytecodeBytes: act.bytecodeBytes ?? 0 },
+      });
+    }
+
+    if (
+      act.kind === 'PROTOCOL_CALL' &&
+      act.recipient &&
+      owner &&
+      act.recipient.toLowerCase() !== owner.toLowerCase()
+    ) {
+      findings.push({
+        id: 'THIRD_PARTY_RECIPIENT',
+        severity: 'HIGH',
+        title: `${act.protocolName ?? 'Protocol'} output/position routed to a different address`,
+        explanation: `This ${act.protocolName ?? 'protocol'} call specifies recipient ${shortAddr(act.recipient)} instead of your active wallet (${shortAddr(owner)}). Verify you control this destination address.`,
+        source: 'local_decoder',
+        details: { recipient: act.recipient, owner },
+      });
+    }
+
     if (act.kind === 'UNKNOWN_CALLDATA') {
       findings.push({
         id: 'OPAQUE_CALLDATA',
@@ -729,7 +856,7 @@ export async function analyzeRequest(
     }
   }
 
-  // Flag contract calls that ALSO attach native ETH value (e.g. Lido staking vs SecurityUpdate() ETH drainer)
+  // Flag contract calls that ALSO attach native currency (e.g. Lido staking vs SecurityUpdate() ETH drainer)
   for (const act of finalActions) {
     if (act.kind !== 'NATIVE_TRANSFER' && act.nativeValueRaw) {
       let val = 0n;
@@ -739,13 +866,13 @@ export async function analyzeRequest(
         val = 0n;
       }
       if (val > 0n) {
-        const ethHuman = formatTokenAmount(act.nativeValueRaw, 18, 'ETH', false);
+        const ethHuman = formatTokenAmount(act.nativeValueRaw, 18, nativeSymbol, false);
         if (act.kind === 'UNKNOWN_CALLDATA') {
           findings.push({
             id: 'OPAQUE_CALLDATA_WITH_VALUE',
             severity: 'HIGH',
             title: `Unverified contract call also transfers ${ethHuman}`,
-            explanation: `This call invokes unrecognized selector ${act.selector ?? '(unknown)'} AND sends ${ethHuman} from your wallet. Phishing drainers frequently disguise ETH theft behind fake Claim() or SecurityUpdate() functions.`,
+            explanation: `This call invokes unrecognized selector ${act.selector ?? '(unknown)'} AND sends ${ethHuman} from your wallet. Phishing drainers frequently disguise ${nativeSymbol} theft behind fake Claim() or SecurityUpdate() functions.`,
             source: 'local_decoder',
             details: {
               ethAmount: ethHuman,
@@ -817,6 +944,11 @@ export async function analyzeRequest(
   const sortedFindings = sortFindingsBySeverity(findings);
 
   return {
+    policyMode: options.enforceSepoliaOnly
+      ? 'sepolia_closed_beta'
+      : options.mainnetPolicy
+        ? 'mainnet'
+        : 'dev',
     request,
     verdict,
     headline,
@@ -824,6 +956,7 @@ export async function analyzeRequest(
     findings: sortedFindings,
     limitations,
     onChain,
+    gasEstimate,
     networkLog,
     reputationVersion: getReputationVersion(),
   };

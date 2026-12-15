@@ -1,6 +1,7 @@
 import { formatUnits } from 'viem';
 import { shortAddr } from './decoders/calldata';
 import { getMessages } from './i18n';
+import { formatNetworkDisplayName, getNativeCurrencySymbol } from './networks';
 import { checkMaliciousAddress, lookupKnownContract } from './reputation';
 import type {
   DecodedAction,
@@ -56,7 +57,17 @@ function addThousandsSeparators(numStr: string): string {
   const [intPart, fracPart] = numStr.split('.');
   const formattedInt = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
   if (!fracPart) return formattedInt;
-  const trimmedFrac = fracPart.slice(0, 6).replace(/0+$/, '');
+
+  // Never silently truncate non-zero micro-amounts (< 0.000001) down to "0"
+  let sliceLen = 6;
+  if (intPart === '0' && /^0{4,}/.test(fracPart)) {
+    const firstNonZero = fracPart.search(/[1-9]/);
+    if (firstNonZero !== -1) {
+      sliceLen = Math.min(fracPart.length, firstNonZero + 4);
+    }
+  }
+
+  const trimmedFrac = fracPart.slice(0, sliceLen).replace(/0+$/, '');
   return trimmedFrac ? `${formattedInt}.${trimmedFrac}` : formattedInt;
 }
 
@@ -142,6 +153,7 @@ export function buildPlainEnglishSummary(
     locale,
   );
   const chainId = onChain.chainId;
+  const nativeSymbol = getNativeCurrencySymbol(chainId);
   const actor = describeActor(
     decoded.spender ?? decoded.recipient ?? decoded.targetContract,
     locale,
@@ -151,7 +163,7 @@ export function buildPlainEnglishSummary(
   const deadlineAlreadyPast = isDeadlineExpired(decoded.deadline);
   const nativeEthClause =
     decoded.nativeValueRaw && decoded.nativeValueRaw !== '0'
-      ? formatTokenAmount(decoded.nativeValueRaw, 18, 'ETH', false, false, locale)
+      ? formatTokenAmount(decoded.nativeValueRaw, 18, nativeSymbol, false, false, locale)
       : null;
 
   const formatCowBuyAmount = (): string => {
@@ -246,10 +258,14 @@ export function buildPlainEnglishSummary(
         }${nativeEthClause ? ` e enviando ${nativeEthClause} da sua carteira` : ''}. Revise os parâmetros decodificados abaixo antes de assinar.`;
       case 'MULTICALL':
         return `Você está executando um lote agrupado de ${decoded.subActions?.length ?? 'várias'} operações em uma única transação. Confira cada etapa aninhada em busca de aprovações ocultas.`;
+      case 'CONTRACT_DEPLOYMENT':
+        return `Você está implantando um novo contrato inteligente on-chain (${decoded.bytecodeBytes ?? 0} bytes de bytecode)${nativeEthClause ? ` enviando ${nativeEthClause}` : ''}. Bytecode de inicialização não é auditado estaticamente.`;
+      case 'PROTOCOL_CALL':
+        return `${decoded.summary}${nativeEthClause ? ` (enviando ${nativeEthClause})` : ''}. Verifique os valores e o destinatário abaixo.`;
       case 'NATIVE_TRANSFER':
         return decoded.amountRaw && decoded.amountRaw !== '0'
-          ? `Você está enviando ${formatTokenAmount(decoded.amountRaw, 18, 'ETH', false, false, locale)} diretamente para ${describeActor(decoded.recipient, locale)}.`
-          : `Você está enviando uma transação com 0 ETH para ${describeActor(decoded.targetContract, locale)}.`;
+          ? `Você está enviando ${formatTokenAmount(decoded.amountRaw, 18, nativeSymbol, false, false, locale)} diretamente para ${describeActor(decoded.recipient, locale)}.`
+          : `Você está enviando uma transação com 0 ${nativeSymbol} para ${describeActor(decoded.targetContract, locale)}.`;
       case 'PERSONAL_SIGN':
         return `Você está assinando uma mensagem de texto legível para comprovar posse da carteira (geralmente login). Não move tokens diretamente on-chain.`;
       case 'RAW_ETH_SIGN':
@@ -338,10 +354,14 @@ export function buildPlainEnglishSummary(
         }${nativeEthClause ? ` y enviando ${nativeEthClause} desde tu billetera` : ''}. Revisa los parámetros decodificados abajo antes de firmar.`;
       case 'MULTICALL':
         return `Estás ejecutando un lote agrupado de ${decoded.subActions?.length ?? 'múltiples'} operaciones en una sola transacción. Revisa cada paso anidado en busca de aprobaciones ocultas.`;
+      case 'CONTRACT_DEPLOYMENT':
+        return `Estás desplegando un nuevo contrato inteligente en la blockchain (${decoded.bytecodeBytes ?? 0} bytes de bytecode)${nativeEthClause ? ` enviando ${nativeEthClause}` : ''}. El bytecode de creación no se audita estáticamente.`;
+      case 'PROTOCOL_CALL':
+        return `${decoded.summary}${nativeEthClause ? ` (enviando ${nativeEthClause})` : ''}. Revisa los importes y el destinatario abajo.`;
       case 'NATIVE_TRANSFER':
         return decoded.amountRaw && decoded.amountRaw !== '0'
-          ? `Estás enviando ${formatTokenAmount(decoded.amountRaw, 18, 'ETH', false, false, locale)} directamente a ${describeActor(decoded.recipient, locale)}.`
-          : `Estás enviando una transacción con 0 ETH a ${describeActor(decoded.targetContract, locale)}.`;
+          ? `Estás enviando ${formatTokenAmount(decoded.amountRaw, 18, nativeSymbol, false, false, locale)} directamente a ${describeActor(decoded.recipient, locale)}.`
+          : `Estás enviando una transacción con 0 ${nativeSymbol} a ${describeActor(decoded.targetContract, locale)}.`;
       case 'PERSONAL_SIGN':
         return `Estás firmando un mensaje de texto legible para demostrar propiedad de la billetera (usualmente inicio de sesión). No mueve tokens directamente on-chain.`;
       case 'RAW_ETH_SIGN':
@@ -446,10 +466,16 @@ export function buildPlainEnglishSummary(
     case 'MULTICALL':
       return `You are executing a bundled batch of ${decoded.subActions?.length ?? 'multiple'} operations in a single transaction. Check every nested step for hidden approvals.`;
 
+    case 'CONTRACT_DEPLOYMENT':
+      return `You are deploying a new smart contract to the blockchain (${decoded.bytecodeBytes ?? 0} bytes initcode)${nativeEthClause ? ` while attaching ${nativeEthClause}` : ''}. Constructor bytecode is not simulated or audited statically.`;
+
+    case 'PROTOCOL_CALL':
+      return `${decoded.summary}${nativeEthClause ? ` (attaching ${nativeEthClause})` : ''}. Verify tokens, amounts, and recipient below before signing.`;
+
     case 'NATIVE_TRANSFER':
       return decoded.amountRaw && decoded.amountRaw !== '0'
-        ? `You are sending ${formatTokenAmount(decoded.amountRaw, 18, 'ETH', false, false, locale)} directly to ${describeActor(decoded.recipient, locale)}.`
-        : `You are sending a transaction with 0 ETH to ${describeActor(decoded.targetContract, locale)}.`;
+        ? `You are sending ${formatTokenAmount(decoded.amountRaw, 18, nativeSymbol, false, false, locale)} directly to ${describeActor(decoded.recipient, locale)}.`
+        : `You are sending a 0 ${nativeSymbol} transaction to ${describeActor(decoded.targetContract, locale)}.`;
 
     case 'PERSONAL_SIGN':
       return `You are signing a readable text message to prove wallet ownership (typically for logging in). It cannot directly move tokens on-chain unless it matches a protocol order.`;
@@ -466,26 +492,8 @@ export function buildPlainEnglishSummary(
   }
 }
 
-const KNOWN_CHAIN_NAMES: Record<number, string> = {
-  1: 'Ethereum',
-  11155111: 'Sepolia',
-  8453: 'Base',
-  84532: 'Base Sepolia',
-  42161: 'Arbitrum',
-  137: 'Polygon',
-  10: 'Optimism',
-  56: 'BNB Chain',
-  43114: 'Avalanche',
-};
-
 export function formatNetworkName(chainIdHex?: string, chainIdNum?: number): string {
-  let cid = chainIdNum;
-  if (cid === undefined && chainIdHex) {
-    const parsed = Number.parseInt(chainIdHex, 16);
-    if (Number.isFinite(parsed)) cid = parsed;
-  }
-  if (cid === undefined) return 'EVM Network';
-  return KNOWN_CHAIN_NAMES[cid] ?? `Chain ${cid}`;
+  return formatNetworkDisplayName(chainIdHex, chainIdNum);
 }
 
 export function extractDisplayAccount(
@@ -542,19 +550,20 @@ export function resolveFocalMeasure(
   const { decoded, onChain } = result;
   const msg = getMessages(locale);
   const chainId = onChain.chainId;
+  const nativeSymbol = getNativeCurrencySymbol(chainId);
 
   const isNativeTransfer = decoded.kind === 'NATIVE_TRANSFER';
   const directAmount = formatTokenAmount(
     decoded.amountRaw,
     isNativeTransfer ? 18 : onChain.tokenDecimals,
-    isNativeTransfer ? 'ETH' : onChain.tokenSymbol,
+    isNativeTransfer ? nativeSymbol : onChain.tokenSymbol,
     decoded.isUnlimited,
     false,
     locale,
   );
   const nativeAttached =
     decoded.nativeValueRaw && decoded.nativeValueRaw !== '0'
-      ? formatTokenAmount(decoded.nativeValueRaw, 18, 'ETH', false, false, locale)
+      ? formatTokenAmount(decoded.nativeValueRaw, 18, nativeSymbol, false, false, locale)
       : null;
 
   // 1. Batch / Multicall: Elevate greatest nested consequence first
@@ -603,7 +612,9 @@ export function resolveFocalMeasure(
         value: formatTokenAmount(
           amountSub.amountRaw,
           amountSub.kind === 'NATIVE_TRANSFER' ? 18 : (subKnown?.decimals ?? onChain.tokenDecimals),
-          amountSub.kind === 'NATIVE_TRANSFER' ? 'ETH' : (subKnown?.symbol ?? onChain.tokenSymbol),
+          amountSub.kind === 'NATIVE_TRANSFER'
+            ? nativeSymbol
+            : (subKnown?.symbol ?? onChain.tokenSymbol),
           false,
           false,
           locale,
@@ -634,6 +645,28 @@ export function resolveFocalMeasure(
     };
   }
 
+  if (decoded.kind === 'CONTRACT_DEPLOYMENT') {
+    return {
+      label: msg.focalLabelEffect,
+      value: nativeAttached
+        ? `${nativeAttached} · ${decoded.bytecodeBytes ?? 0}B CREATE`
+        : `${decoded.bytecodeBytes ?? 0}B CREATE`,
+    };
+  }
+
+  if (decoded.kind === 'PROTOCOL_CALL') {
+    const fnLabel = (decoded.functionName ?? 'call').split('(')[0];
+    return {
+      label: msg.focalLabelEffect,
+      value:
+        directAmount !== '—'
+          ? `${directAmount} · ${fnLabel}()`
+          : nativeAttached
+            ? `${nativeAttached} · ${fnLabel}()`
+            : `${decoded.protocolName ?? fnLabel}`,
+    };
+  }
+
   // 3. Direct asset transfers & CoW orders
   if (
     decoded.kind === 'NATIVE_TRANSFER' ||
@@ -643,7 +676,7 @@ export function resolveFocalMeasure(
   ) {
     return {
       label: msg.focalLabelTransfer,
-      value: directAmount !== '—' ? directAmount : '0 ETH',
+      value: directAmount !== '—' ? directAmount : `0 ${nativeSymbol}`,
     };
   }
 

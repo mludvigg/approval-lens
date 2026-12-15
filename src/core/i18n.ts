@@ -78,15 +78,29 @@ export interface UiMessages {
   requestReviewLabel: string;
   quickPrefsTitle: string;
 
-  // Closed Beta Onboarding & Restricted Sepolia Policy
+  // Mainnet Onboarding, Protection & Release Scope
   sepoliaProtectionEnabledTitle: string;
+  mainnetProtectionEnabledTitle: string;
+  mainnetFooterNote: string;
   betaOnboardingEyebrow: string;
   betaOnboardingTitle: string;
   betaOnboardingBody: string;
   betaOnboardingScopeNote: string;
   betaOnboardingCheckbox: string;
   betaOnboardingContinue: string;
+  mainnetOnboardingEyebrow: string;
+  mainnetOnboardingTitle: string;
+  mainnetOnboardingBody: string;
+  mainnetOnboardingScopeNote: string;
+  mainnetOnboardingCheckbox: string;
   sepoliaPolicyAlert: string;
+
+  // Gas & Deployment Details
+  gasFeeLabel: string;
+  gasWalletEstimated: string;
+  gasLimitOnlyValue: (gasLimit: string) => string;
+  gasMaxCapValue: (formattedFee: string) => string;
+  bytecodeSizeLabel: string;
 
   // Control Center & Settings Sub-view
   settingsNav: string;
@@ -241,6 +255,8 @@ const MESSAGES: Record<Locale, UiMessages> = {
     quickPrefsTitle: 'Language & appearance',
 
     sepoliaProtectionEnabledTitle: 'Sepolia protection enabled',
+    mainnetProtectionEnabledTitle: 'Mainnet & L2 protection enabled',
+    mainnetFooterNote: 'v0.6.0-rc.1 · Ethereum & L2s',
     betaOnboardingEyebrow: 'CLOSED BETA · SEPOLIA TESTNET ONLY',
     betaOnboardingTitle: 'Use disposable Sepolia test wallets only',
     betaOnboardingBody:
@@ -250,8 +266,22 @@ const MESSAGES: Record<Locale, UiMessages> = {
     betaOnboardingCheckbox:
       'I confirm I am using a disposable Sepolia test wallet with no real funds.',
     betaOnboardingContinue: 'Continue',
+    mainnetOnboardingEyebrow: 'MAINNET RELEASE CANDIDATE · v0.6.0-rc.1',
+    mainnetOnboardingTitle: 'Pre-signature inspection — never blind trust',
+    mainnetOnboardingBody:
+      'Approval Lens intercepts and explains wallet transactions, token approvals, EIP-712 permits, and EIP-7702 delegations across Ethereum Mainnet, Base, Arbitrum, OP Mainnet, Polygon, and Sepolia before your wallet opens.',
+    mainnetOnboardingScopeNote:
+      'Static structure & local reputation analysis only: no full EVM execution simulation is performed, and Approval Lens never guarantees any site or contract is safe. Optional RPC & Sourcify lookups stay OFF until enabled in Settings.',
+    mainnetOnboardingCheckbox:
+      'I understand Approval Lens does not simulate full EVM execution and that I must verify amounts, domains, and addresses before signing.',
     sepoliaPolicyAlert:
       'Blocked by Sepolia Closed Beta policy: both the active wallet network and the signed request must be verifiably bound to Sepolia (chainId 11155111).',
+
+    gasFeeLabel: 'Max gas fee',
+    gasWalletEstimated: 'Estimated by wallet',
+    gasLimitOnlyValue: (gasLimit) => `Gas ${gasLimit} (fee by wallet)`,
+    gasMaxCapValue: (formattedFee) => `Up to ${formattedFee}`,
+    bytecodeSizeLabel: 'Initcode size',
 
     settingsNav: 'Settings',
     backNav: 'Back',
@@ -420,6 +450,8 @@ const MESSAGES: Record<Locale, UiMessages> = {
     quickPrefsTitle: 'Idioma e aparência',
 
     sepoliaProtectionEnabledTitle: 'Proteção Sepolia ativa',
+    mainnetProtectionEnabledTitle: 'Proteção Mainnet e L2s ativa',
+    mainnetFooterNote: 'v0.6.0-rc.1 · Ethereum e L2s',
     betaOnboardingEyebrow: 'CLOSED BETA · APENAS REDE DE TESTES SEPOLIA',
     betaOnboardingTitle: 'Use apenas carteiras de teste descartáveis na Sepolia',
     betaOnboardingBody:
@@ -429,8 +461,22 @@ const MESSAGES: Record<Locale, UiMessages> = {
     betaOnboardingCheckbox:
       'Confirmo que estou usando uma carteira de teste descartável na Sepolia sem fundos reais.',
     betaOnboardingContinue: 'Continuar',
+    mainnetOnboardingEyebrow: 'MAINNET RELEASE CANDIDATE · v0.6.0-rc.1',
+    mainnetOnboardingTitle: 'Clareza antes de assinar — nunca confiança cega',
+    mainnetOnboardingBody:
+      'O Approval Lens intercepta e explica transações, aprovações de tokens, assinaturas EIP-712 e delegações EIP-7702 na Ethereum Mainnet, Base, Arbitrum, OP Mainnet, Polygon e Sepolia antes da carteira abrir.',
+    mainnetOnboardingScopeNote:
+      'Apenas análise estática e reputação local: não há simulação completa de execução EVM e o Approval Lens nunca garante que um site ou contrato é seguro. Consultas RPC e Sourcify só ocorrem se ativadas nos Ajustes.',
+    mainnetOnboardingCheckbox:
+      'Entendo que o Approval Lens não simula execução EVM completa e devo conferir valores, domínios e endereços antes de assinar.',
     sepoliaPolicyAlert:
       'Bloqueado pela política do Closed Beta Sepolia: tanto a rede ativa da carteira quanto a solicitação devem estar comprovadamente vinculadas à Sepolia (chainId 11155111).',
+
+    gasFeeLabel: 'Taxa máx. de gás',
+    gasWalletEstimated: 'Estimada pela carteira',
+    gasLimitOnlyValue: (gasLimit) => `Gás ${gasLimit} (taxa na carteira)`,
+    gasMaxCapValue: (formattedFee) => `Até ${formattedFee}`,
+    bytecodeSizeLabel: 'Tamanho do bytecode',
 
     settingsNav: 'Ajustes',
     backNav: 'Voltar',
@@ -599,6 +645,8 @@ const MESSAGES: Record<Locale, UiMessages> = {
     quickPrefsTitle: 'Idioma y apariencia',
 
     sepoliaProtectionEnabledTitle: 'Protección Sepolia activa',
+    mainnetProtectionEnabledTitle: 'Protección Mainnet y L2s activa',
+    mainnetFooterNote: 'v0.6.0-rc.1 · Ethereum y L2s',
     betaOnboardingEyebrow: 'CLOSED BETA · SOLO RED DE PRUEBA SEPOLIA',
     betaOnboardingTitle: 'Usa únicamente billeteras desechables de prueba en Sepolia',
     betaOnboardingBody:
@@ -608,8 +656,22 @@ const MESSAGES: Record<Locale, UiMessages> = {
     betaOnboardingCheckbox:
       'Confirmo que uso una billetera de prueba desechable en Sepolia sin fondos reales.',
     betaOnboardingContinue: 'Continuar',
+    mainnetOnboardingEyebrow: 'MAINNET RELEASE CANDIDATE · v0.6.0-rc.1',
+    mainnetOnboardingTitle: 'Claridad antes de firmar — nunca confianza ciega',
+    mainnetOnboardingBody:
+      'Approval Lens intercepta y explica transacciones, aprobaciones de tokens, permisos EIP-712 y delegaciones EIP-7702 en Ethereum Mainnet, Base, Arbitrum, OP Mainnet, Polygon y Sepolia antes de abrir tu billetera.',
+    mainnetOnboardingScopeNote:
+      'Solo análisis estático y reputación local: no se ejecuta simulación completa de EVM y nunca garantiza que un sitio o contrato sea seguro. Las consultas RPC y Sourcify permanecen apagadas salvo activación en Ajustes.',
+    mainnetOnboardingCheckbox:
+      'Entiendo que Approval Lens no simula la ejecución EVM completa y debo verificar importes, dominios y direcciones antes de firmar.',
     sepoliaPolicyAlert:
       'Bloqueado por la política de Closed Beta en Sepolia: tanto la red activa de la billetera como la solicitud deben estar vinculadas verificablemente a Sepolia (chainId 11155111).',
+
+    gasFeeLabel: 'Tarifa máx. de gas',
+    gasWalletEstimated: 'Estimada por la billetera',
+    gasLimitOnlyValue: (gasLimit) => `Gas ${gasLimit} (tarifa en billetera)`,
+    gasMaxCapValue: (formattedFee) => `Hasta ${formattedFee}`,
+    bytecodeSizeLabel: 'Tamaño del bytecode',
 
     settingsNav: 'Ajustes',
     backNav: 'Volver',
@@ -811,6 +873,16 @@ export function getLocalizedRequestHeader(
           title: 'Delegação de código da carteira (EIP-7702)',
           subtitle: `${originHost} pede para instalar código de contrato inteligente na sua carteira EOA`,
         };
+      case 'CONTRACT_DEPLOYMENT':
+        return {
+          title: 'Implantação de contrato inteligente (CREATE)',
+          subtitle: `${originHost} solicita implantar um novo contrato inteligente on-chain`,
+        };
+      case 'PROTOCOL_CALL':
+        return {
+          title: `Interação com protocolo (${decoded.protocolName ?? 'DeFi'})`,
+          subtitle: `${originHost} chama ${decoded.functionName ?? 'uma função decodificada do protocolo'}`,
+        };
       case 'MULTICALL':
         return {
           title: 'Transação em lote (Multicall)',
@@ -916,6 +988,16 @@ export function getLocalizedRequestHeader(
           title: 'Delegación de código de billetera (EIP-7702)',
           subtitle: `${originHost} pide instalar código de contrato inteligente en tu billetera EOA`,
         };
+      case 'CONTRACT_DEPLOYMENT':
+        return {
+          title: 'Despliegue de contrato inteligente (CREATE)',
+          subtitle: `${originHost} solicita desplegar un nuevo contrato inteligente on-chain`,
+        };
+      case 'PROTOCOL_CALL':
+        return {
+          title: `Interacción con protocolo (${decoded.protocolName ?? 'DeFi'})`,
+          subtitle: `${originHost} llama a ${decoded.functionName ?? 'una función decodificada del protocolo'}`,
+        };
       case 'MULTICALL':
         return {
           title: 'Solicitud por lotes (Multicall)',
@@ -1020,6 +1102,16 @@ export function getLocalizedRequestHeader(
       return {
         title: 'EOA code delegation request (EIP-7702)',
         subtitle: `${originHost} wants to delegate smart-contract code execution onto your wallet`,
+      };
+    case 'CONTRACT_DEPLOYMENT':
+      return {
+        title: 'Smart contract deployment (CREATE)',
+        subtitle: `${originHost} wants to deploy a new smart contract to the network`,
+      };
+    case 'PROTOCOL_CALL':
+      return {
+        title: `${decoded.protocolName ?? 'Protocol'} contract interaction`,
+        subtitle: `${originHost} is calling ${decoded.functionName ?? 'a decoded protocol action'}`,
       };
     case 'MULTICALL':
       return {

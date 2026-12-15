@@ -1,38 +1,39 @@
-# Approval Lens `v0.5.0-rc.1` — Development Status
+# Approval Lens `v0.6.0-rc.1` — Development Status
 
 ## Current Progress
-**Feature development is frozen. Milestones 1–4 and final packaged-RC real MetaMask Sepolia acceptance validation are complete.**
+**Full Mainnet Migration (`v0.6.0-rc.1`, Mainnet Release Candidate) is complete on branch `feat/mainnet-rc`, with the frozen `v0.5.0-rc.1` Sepolia Closed Beta preserved untouched on `main` (`53097c4`, tag `v0.5.0-rc.1`) and in `release/`.**
 
-## Frozen Release Candidate Identity
-- **Candidate Version:** `v0.5.0-rc.1` (`Approval Lens — Sepolia Closed Beta`)
-- **Extension Source Commit:** `a249a4ca3e15b6decc630e34dae005b2b312e6ff` (`a249a4c`)
-- **Packaged Archive:** `release/approval-lens-v0.5.0-rc.1.zip` (`218,025` bytes, `16` audited files)
-- **Deterministic SHA-256 (`release/SHA256SUMS.txt`):** `eca2527be417d16b9965efb2c484e253381f56b9c99613ff7e16d518bd9f9b09`
+## Release Identities
+1. **Mainnet Release Candidate (`v0.6.0-rc.1` — Branch `feat/mainnet-rc`):**
+   - **Packaged Archive:** `release-mainnet/approval-lens-v0.6.0-rc.1-mainnet.zip` (`228,755` bytes, `16` audited files)
+   - **Deterministic SHA-256 (`release-mainnet/SHA256SUMS.txt`):** `49a31fd773e1d04acbdb52c668d49ae6e690361025690457dc36d99a96fa4a80`
+   - **Built Directory:** `dist-mainnet/` (`Approval Lens — Mainnet RC`, `permissions: ["storage"]`)
+2. **Preserved Sepolia Closed Beta (`v0.5.0-rc.1` — `main` @ `53097c4`, Tag `v0.5.0-rc.1`):**
+   - **Packaged Archive:** `release/approval-lens-v0.5.0-rc.1.zip` (`218,025` bytes)
+   - **Checksum (`release/SHA256SUMS.txt`):** `eca2527be417d16b9965efb2c484e253381f56b9c99613ff7e16d518bd9f9b09` (Verified `OK`)
 
-## Completed Milestones & Final Acceptance
-- **Milestone 1 (`bcc4cf2`):** Security hardening, approved Optical Precision UI (`DESIGN.md`, Warm Oat Daytime & Nocturne, `Optical O`, original `APPROVAL LENS` wordmark), and release-readiness baseline.
-- **Milestone 2 (`9e07840`):** Split `--dev` (`dist/`) and `--beta` (`dist-beta/`) builds, method-level Sepolia policy (`src/core/networkPolicy.ts`), server-side `PendingSessionStore` policy lock, `isPrivilegedExtensionPageSender` authorization, uniform 5-minute `INSPECTION_TTL_MS` lifecycle, `accountsChanged` / `chainChanged` / `disconnect` review invalidation + silent pre-handoff recheck, and disposable Sepolia test-wallet onboarding (`EN` / `PT-BR` / `ES`).
-- **Milestone 3 & 4 (`fc20f70` + `a249a4c`):** Truthful cached-ABI query accounting (`countExecutedExternalQueries`), deep report-export wallet/URL redaction (`src/core/report.ts`), WCAG 2.2 AA contrast (`>= 4.5:1` Light & Dark) / keyboard / reduced-motion Playwright verification, headed-Chrome popup close reliability on `BLOCK`, deterministic ZIP packager (`npm run package:beta`), fresh-profile verifier (`npm run verify:beta`), `CHANGELOG.md`, `docs/INSTALL.md`, `docs/TESTER_GUIDE.md`, and `docs/BETA_RELEASE_READINESS.md`.
-- **Final Real MetaMask `v13.60.0.0` Packaged-RC Acceptance (`npm run agents:metamask`):**
-  - Co-loaded official MetaMask `v13.60.0.0` (`FIRST`) + unpacked `release/approval-lens-v0.5.0-rc.1.zip` (`SECOND`) in an isolated Chrome profile using disposable Sepolia test wallet `0x12DF61B7d14e0181a1Bd0e372CDe0c1eC22d5212` (`0` page errors).
-  - Verified first-run onboarding, Optical Precision Control Center & `Settings ›` sub-view, Nocturne/Warm Oat theme switching, EIP-6963 discovery, live Sepolia `ALLOW` broadcast & confirmation in **Sepolia Block `#12343399`** (`tx: 0xc223809bd3c2033e32cefc097ba1ee5d6935d8b7dc2be259b92e15284ab884cd`, `nonce 10 → 11`), malicious unlimited drainer `BLOCK` (`4001`, `0` MetaMask prompts, `nonce 11`, `allowance 0`), and Sepolia-only restricted-network policy hard-blocking on both cross-chain Mainnet `Permit` and active Mainnet `0x1` (`Proceed to wallet` omitted, `4001`, `0` MetaMask prompts).
-  - Artifact secret-hygiene scan: **`CLEAN (14 files + trace.zip verified)`** (`docs/reports/REAL_METAMASK_VALIDATION_REPORT.md`).
+## Completed Mainnet Engineering & Fixes
+- **Network Registry & Native Currencies (`src/core/networks.ts`, `src/core/rpc.ts`, `src/core/format.ts`):** Explicit verified support for Ethereum (`1`, `ETH`), Base (`8453`, `ETH`), Arbitrum One (`42161`, `ETH`), OP Mainnet (`10`, `ETH`), Polygon PoS (`137`, `POL`), and Sepolia (`11155111`, `ETH`), plus explicit `UNVERIFIED_NETWORK` disclosure on unlisted chains.
+- **Protocol Coverage & Mainnet Policy (`src/core/decoders/`, `src/core/networkPolicy.ts`, `src/core/analyzer.ts`, `src/data/reputation.json`):** Chain-scoped contracts & decoders for Uniswap, Aave v3, Lido (`wstETH` local + `stETH.submit` Sourcify/proxy), CoW Protocol, Revoke.cash (`REVOKING_FLAGGED_SPENDER` prevents false `KNOWN_MALICIOUS` on `approve(0)`), and canonical L1/Across bridges; added `TX_CHAIN_MISMATCH`, `EIP712_MISSING_CHAIN_ID`, `SIWE_DOMAIN_MISMATCH`, `EXCESSIVE_GAS_FEE`, and `THIRD_PARTY_RECIPIENT`.
+- **All 5 Sepolia Testing Observations Addressed:**
+  1. Preserved non-zero fractional micro-amounts (`< 0.000001 ETH`/`POL`) and normalized `0X` / numeric value parsing (`0.0000001 ETH` / `POL` never truncates to `0`).
+  2. Detected omitted-`to` bytecode (`0x60806040...`) as `CONTRACT_DEPLOYMENT` (`CREATE`), skipping Sourcify/selector lookup.
+  3. Confirmed zero addresses were never fabricated by fallbacks and added explicit `ZERO_ADDRESS_INTERACTION` flagging.
+  4. Deduplicated redundant `Recipient` / `Target contract` rows in `src/ui/review/main.tsx`.
+  5. Added honest `Max gas fee` (`Estimated by wallet` vs. dApp-supplied max fee cap + excessive gas-fee detection).
+- **Optical Precision UI & Mainnet Onboarding (`src/ui/popup/main.tsx`, `src/ui/review/main.tsx`, `src/core/i18n.ts`):** Preserved Warm Oat Daytime & Nocturne, `Optical O`, original `APPROVAL LENS` wordmark, and sticky footer; added Mainnet risk-scope onboarding (`EN` / `PT-BR` / `ES`) enforced server-side before `ALLOW`.
 
-## Verified Local CI & Release Results (Dec 15, 2026)
+## Verified Local Baseline (Dec 15, 2026)
 - `npm run typecheck`: **Passed (`0` errors)**
-- `npm test`: **81/81 passed** (`7` Vitest files)
-- `npm run benchmark`: **64/64 exact verdicts** (`0/32` silent misses, `0/26` benign false alarms)
+- `npm test`: **86/86 passed** (`8` Vitest files, including `tests/mainnet-migration.test.ts`)
+- `npm run benchmark`: **64/64 exact verdicts** (`0/32` silent misses, `0/26` standard benign false alarms)
 - `npm audit --omit=dev`: **0 vulnerabilities**
-- `npm run build`: **Passed** (`dist/` + `dist-beta/`)
-- `npm run test:e2e`: **16/16 passed** (`7/7` in `e2e/beta.spec.ts` + `9/9` in `e2e/extension.spec.ts`)
-- `npm run verify:beta`: **Passed** (`SHA-256: eca2527be417d16b9965efb2c484e253381f56b9c99613ff7e16d518bd9f9b09`)
-- `npm run agents:metamask`: **Passed** (`6/6` steps on unpacked `approval-lens-v0.5.0-rc.1.zip`)
-- **Remote GitHub Actions CI:** Pending remote push (intentionally withheld until independent review & personal testing complete).
+- `npm run build`: **Passed** (`dist/`, `dist-beta/`, and `dist-mainnet/`)
+- `npm run test:e2e`: **19/19 passed** (`7/7` `beta.spec.ts`, `9/9` `extension.spec.ts`, `3/3` `mainnet.spec.ts`)
+- `npm run verify:mainnet`: **Passed** (`SHA-256: 49a31fd773e1d04acbdb52c668d49ae6e690361025690457dc36d99a96fa4a80`, fresh Chrome profile verified)
+- Frozen Sepolia Archive (`release/SHA256SUMS.txt`): **Verified `OK`** (`eca2527be417d16b9965efb2c484e253381f56b9c99613ff7e16d518bd9f9b09`)
 
-## Relevant Files
-- Packaged RC & Checksums: `release/approval-lens-v0.5.0-rc.1.zip`, `release/SHA256SUMS.txt`, `release/package-manifest.json`
-- Readiness & Acceptance Reports: `docs/BETA_RELEASE_READINESS.md`, `docs/reports/REAL_METAMASK_VALIDATION_REPORT.md`, `DEVELOPMENT_STATUS.md`
-- Tester Docs & Changelog: `docs/INSTALL.md`, `docs/TESTER_GUIDE.md`, `CHANGELOG.md`
-
-## Next Action
-Proceed to **Milestone 5 (Independent Security & Release Review)** followed by **Milestone 6 (Personal Hands-On Testing)** before any external distribution or remote publication.
+## Remaining Release Blockers & Next Action
+1. **Independent Security & Release Review** of `feat/mainnet-rc` (`release-mainnet/approval-lens-v0.6.0-rc.1-mainnet.zip`).
+2. **Controlled Founder Live Wallet Testing** with real MetaMask / dApp frontends on Mainnet & L2s (keyless/manual review first; no autonomous signing).
+3. Update `docs/ARCHITECTURE.md` / `docs/THREAT_MODEL.md` sync if needed post-review before any public distribution or remote push.

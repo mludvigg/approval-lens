@@ -93,6 +93,14 @@ function sanitizeDecodedAction(
       ...arg,
       value: scrubUrlsAndSensitiveAddresses(arg.value, sensitiveLowerAddrs),
     })),
+    siweDetails: decoded.siweDetails
+      ? {
+          ...decoded.siweDetails,
+          uri: decoded.siweDetails.uri
+            ? sanitizeOrigin(decoded.siweDetails.uri)
+            : undefined,
+        }
+      : undefined,
     subActions: decoded.subActions?.map((sub) =>
       sanitizeDecodedAction(sub, sensitiveLowerAddrs),
     ),

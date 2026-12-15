@@ -1,6 +1,8 @@
 import { decodeFunctionData, parseAbi, type Hex } from 'viem';
-import type { DecodedAction } from '../types';
+import { getNativeCurrencySymbol } from '../networks';
+import type { DecodedAction, GasEstimateInfo } from '../types';
 
+export const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000';
 const MAX_CALLDATA_CHARS = 256_000;
 const MAX_MULTICALL_DEPTH = 3;
 
@@ -29,6 +31,34 @@ const KNOWN_ABI = parseAbi([
   'function aggregate3((address target, bool allowFailure, bytes callData)[] calls)',
   'function aggregate3Value((address target, bool allowFailure, uint256 value, bytes callData)[] calls)',
   'function tryAggregate(bool requireSuccess, (address target, bytes callData)[] calls)',
+  // WETH wrap / unwrap
+  'function deposit()',
+  'function withdraw(uint256 wad)',
+  // Lido wstETH / WithdrawalQueue (stETH.submit resolves via proxy + Sourcify v2 when ABI lookup enabled)
+  'function wrap(uint256 _stETHAmount)',
+  'function unwrap(uint256 _wstETHAmount)',
+  'function requestWithdrawals(uint256[] _amounts, address _owner)',
+  'function claimWithdrawals(uint256[] _requestIds, uint256[] _hints)',
+  // Aave v3 Pool & WrappedTokenGatewayV3
+  'function supply(address asset, uint256 amount, address onBehalfOf, uint16 referralCode)',
+  'function withdraw(address asset, uint256 amount, address to)',
+  'function borrow(address asset, uint256 amount, uint256 interestRateMode, uint16 referralCode, address onBehalfOf)',
+  'function repay(address asset, uint256 amount, uint256 interestRateMode, address onBehalfOf)',
+  'function depositETH(address pool, address onBehalfOf, uint16 referralCode)',
+  'function withdrawETH(address pool, uint256 amount, address to)',
+  // Uniswap UniversalRouter & SwapRouter02 / V3 / V2
+  'function execute(bytes commands, bytes[] inputs, uint256 deadline)',
+  'function execute(bytes commands, bytes[] inputs)',
+  'function exactInputSingle((address tokenIn, address tokenOut, uint24 fee, address recipient, uint256 amountIn, uint256 amountOutMinimum, uint160 sqrtPriceLimitX96) params)',
+  'function exactInputSingle((address tokenIn, address tokenOut, uint24 fee, address recipient, uint256 deadline, uint256 amountIn, uint256 amountOutMinimum, uint160 sqrtPriceLimitX96) params)',
+  'function swapExactTokensForTokens(uint256 amountIn, uint256 amountOutMin, address[] path, address to, uint256 deadline)',
+  // Canonical L1 Bridges (OP Mainnet / Base StandardBridge, Arbitrum Inbox) & Across SpokePool v3
+  'function depositETH(uint32 _minGasLimit, bytes _extraData)',
+  'function depositETHTo(address _to, uint32 _minGasLimit, bytes _extraData)',
+  'function depositERC20(address _l1Token, address _l2Token, uint256 _amount, uint32 _minGasLimit, bytes _extraData)',
+  'function depositERC20To(address _l1Token, address _l2Token, address _to, uint256 _amount, uint32 _minGasLimit, bytes _extraData)',
+  'function depositEth()',
+  'function depositV3(address depositor, address recipient, address inputToken, address outputToken, uint256 inputAmount, uint256 outputAmount, uint256 destinationChainId, address exclusiveRelayer, uint32 quoteTimestamp, uint32 fillDeadline, uint32 exclusivityDeadline, bytes message)',
 ]);
 
 export const UNLIMITED_UINT160_THRESHOLD = 1n << 159n;
@@ -56,14 +86,54 @@ export interface Eip7702AuthItem {
 }
 
 export interface TxLike {
-  to?: string;
+  to?: string | null;
   from?: string;
   data?: string;
   input?: string;
-  value?: string;
+  value?: string | number;
+  chainId?: string | number;
+  gas?: string | number;
+  gasLimit?: string | number;
+  maxFeePerGas?: string | number;
+  maxPriorityFeePerGas?: string | number;
+  gasPrice?: string | number;
   type?: string | number;
   authorizationList?: Eip7702AuthItem[];
   authorizations?: Eip7702AuthItem[];
+}
+
+export function extractExplicitTxChainId(tx?: TxLike): number | undefined {
+  if (!tx || tx.chainId === undefined) return undefined;
+  return parseNumericChainId(tx.chainId);
+}
+
+export function extractTxGasEstimate(tx: TxLike, chainId?: number): GasEstimateInfo {
+  const nativeSymbol = getNativeCurrencySymbol(chainId);
+  const gasLimitVal = parseBigIntQuantity(tx.gas ?? tx.gasLimit);
+  const maxFeeVal = parseBigIntQuantity(tx.maxFeePerGas);
+  const priorityFeeVal = parseBigIntQuantity(tx.maxPriorityFeePerGas);
+  const gasPriceVal = parseBigIntQuantity(tx.gasPrice);
+
+  const effectiveRate =
+    maxFeeVal !== null ? maxFeeVal : gasPriceVal !== null ? gasPriceVal : null;
+  const maxPossibleFee =
+    gasLimitVal !== null && effectiveRate !== null ? gasLimitVal * effectiveRate : null;
+
+  const hasAny =
+    gasLimitVal !== null ||
+    maxFeeVal !== null ||
+    priorityFeeVal !== null ||
+    gasPriceVal !== null;
+
+  return {
+    status: hasAny ? 'dapp_supplied' : 'wallet_estimated',
+    gasLimit: gasLimitVal !== null ? gasLimitVal.toString() : undefined,
+    maxFeePerGasWei: maxFeeVal !== null ? maxFeeVal.toString() : undefined,
+    maxPriorityFeePerGasWei: priorityFeeVal !== null ? priorityFeeVal.toString() : undefined,
+    gasPriceWei: gasPriceVal !== null ? gasPriceVal.toString() : undefined,
+    maxPossibleFeeWei: maxPossibleFee !== null ? maxPossibleFee.toString() : undefined,
+    nativeSymbol,
+  };
 }
 
 export interface WalletSendCallsPayload {
@@ -236,12 +306,14 @@ export function decodeWalletSendCalls(params: unknown[]): {
   };
 }
 
-export function decodeTransaction(tx: TxLike): DecodedAction {
+export function decodeTransaction(tx: TxLike, chainId?: number): DecodedAction {
   const data = tx.data ?? tx.input ?? '0x';
-  const target = typeof tx.to === 'string' ? tx.to : undefined;
+  const target =
+    typeof tx.to === 'string' && tx.to.trim().length > 0 ? tx.to.trim() : undefined;
   const valBigInt = parseHexBigInt(tx.value);
   const owner = typeof tx.from === 'string' ? tx.from : undefined;
   const authInfo = extractEip7702Details(tx);
+  const nativeSym = getNativeCurrencySymbol(chainId);
 
   if (authInfo.is7702) {
     const primaryDelegate = authInfo.delegates[0];
@@ -268,7 +340,26 @@ export function decodeTransaction(tx: TxLike): DecodedAction {
     };
   }
 
-  if (!data || data === '0x' || data === '0x0') {
+  // Distinguish contract creation (`tx.to` omitted / empty + initcode) from ordinary contract calls
+  const hasCalldata = Boolean(data && data !== '0x' && data !== '0x0');
+  if (!target && hasCalldata && isHexString(data)) {
+    const bytecodeBytes = Math.floor(Math.max(0, data.length - 2) / 2);
+    return {
+      kind: 'CONTRACT_DEPLOYMENT',
+      functionName: 'Contract Creation (CREATE)',
+      owner,
+      bytecodeBytes,
+      amountRaw: valBigInt.toString(),
+      ...(valBigInt > 0n ? { nativeValueRaw: valBigInt.toString() } : {}),
+      rawPreview: data.length > 74 ? `${data.slice(0, 74)}…` : data,
+      summary:
+        valBigInt > 0n
+          ? `Deploy new smart contract (${bytecodeBytes} bytes initcode) with ${valBigInt.toString()} wei`
+          : `Deploy new smart contract (${bytecodeBytes} bytes initcode)`,
+    };
+  }
+
+  if (!hasCalldata) {
     return {
       kind: 'NATIVE_TRANSFER',
       targetContract: target,
@@ -276,12 +367,12 @@ export function decodeTransaction(tx: TxLike): DecodedAction {
       owner,
       amountRaw: valBigInt.toString(),
       summary: target
-        ? `Send native currency (${valBigInt.toString()} wei) to ${shortAddr(target)}`
-        : 'Contract creation or empty transaction',
+        ? `Send native ${nativeSym} (${valBigInt.toString()} wei) to ${shortAddr(target)}`
+        : 'Malformed transaction (no recipient or initcode)',
     };
   }
 
-  const decoded = decodeCalldata(data, target, 0);
+  const decoded = decodeCalldata(data, target, 0, owner);
   if (valBigInt > 0n || owner) {
     return {
       ...decoded,
@@ -296,6 +387,7 @@ export function decodeCalldata(
   rawData: string,
   targetContract?: string,
   depth = 0,
+  txOwner?: string,
 ): DecodedAction {
   if (!isHexString(rawData) || rawData.length < 10) {
     return {
@@ -557,6 +649,331 @@ export function decodeCalldata(
           summary: `Multicall3 batch (${decoded.functionName}) containing ${rawTuples.length} cross-contract call(s)`,
         };
       }
+
+      // WETH wrap / unwrap
+      case 'deposit': {
+        return {
+          kind: 'PROTOCOL_CALL',
+          protocolName: 'WETH',
+          functionName: 'deposit()',
+          selector,
+          targetContract,
+          tokenAddress: targetContract,
+          owner: txOwner,
+          summary: `Wrap native ETH into WETH (${shortAddr(targetContract)})`,
+        };
+      }
+      case 'withdraw': {
+        if (args.length === 1) {
+          const wad = BigInt(args[0] as bigint);
+          return {
+            kind: 'PROTOCOL_CALL',
+            protocolName: 'WETH',
+            functionName: 'withdraw(uint256)',
+            selector,
+            targetContract,
+            tokenAddress: targetContract,
+            owner: txOwner,
+            amountRaw: wad.toString(),
+            summary: `Unwrap ${wad.toString()} raw units of WETH back into native ETH`,
+          };
+        }
+        if (args.length === 3) {
+          const asset = String(args[0]);
+          const amt = BigInt(args[1] as bigint);
+          const recipient = String(args[2]);
+          return {
+            kind: 'PROTOCOL_CALL',
+            protocolName: 'Aave v3',
+            functionName: 'Aave.withdraw(address,uint256,address)',
+            selector,
+            targetContract,
+            tokenAddress: asset,
+            owner: txOwner,
+            recipient,
+            amountRaw: amt.toString(),
+            summary: `Withdraw ${amt.toString()} raw units of ${shortAddr(asset)} from Aave v3 to ${shortAddr(recipient)}`,
+          };
+        }
+        break;
+      }
+
+      // Lido wstETH / Withdrawal Queue
+      case 'wrap': {
+        const amt = BigInt(args[0] as bigint);
+        return {
+          kind: 'PROTOCOL_CALL',
+          protocolName: 'Lido',
+          functionName: 'wstETH.wrap(uint256)',
+          selector,
+          targetContract,
+          owner: txOwner,
+          amountRaw: amt.toString(),
+          summary: `Wrap ${amt.toString()} raw units into wstETH`,
+        };
+      }
+      case 'unwrap': {
+        const amt = BigInt(args[0] as bigint);
+        return {
+          kind: 'PROTOCOL_CALL',
+          protocolName: 'Lido',
+          functionName: 'wstETH.unwrap(uint256)',
+          selector,
+          targetContract,
+          owner: txOwner,
+          amountRaw: amt.toString(),
+          summary: `Unwrap ${amt.toString()} raw units of wstETH to stETH`,
+        };
+      }
+      case 'requestWithdrawals': {
+        const rec = String(args[1]);
+        const amounts = (args[0] as readonly bigint[]) ?? [];
+        const total = amounts.reduce((a, b) => a + BigInt(b), 0n);
+        return {
+          kind: 'PROTOCOL_CALL',
+          protocolName: 'Lido',
+          functionName: 'Lido.requestWithdrawals(uint256[],address)',
+          selector,
+          targetContract,
+          owner: txOwner,
+          recipient: rec,
+          amountRaw: total.toString(),
+          summary: `Request Lido withdrawal of ${total.toString()} raw units for ${shortAddr(rec)}`,
+        };
+      }
+      case 'claimWithdrawals': {
+        const ids = (args[0] as readonly bigint[]) ?? [];
+        return {
+          kind: 'PROTOCOL_CALL',
+          protocolName: 'Lido',
+          functionName: 'Lido.claimWithdrawals(uint256[],uint256[])',
+          selector,
+          targetContract,
+          owner: txOwner,
+          summary: `Claim ${ids.length} finalized Lido withdrawal NFT(s)`,
+        };
+      }
+
+      // Aave v3 Lending Pool & ETH Gateway
+      case 'supply': {
+        const asset = String(args[0]);
+        const amt = BigInt(args[1] as bigint);
+        const onBehalfOf = String(args[2]);
+        return {
+          kind: 'PROTOCOL_CALL',
+          protocolName: 'Aave v3',
+          functionName: 'Aave.supply(address,uint256,address,uint16)',
+          selector,
+          targetContract,
+          tokenAddress: asset,
+          owner: txOwner,
+          recipient: onBehalfOf,
+          amountRaw: amt.toString(),
+          summary: `Supply ${amt.toString()} raw units of ${shortAddr(asset)} to Aave v3 for ${shortAddr(onBehalfOf)}`,
+        };
+      }
+      case 'borrow': {
+        const asset = String(args[0]);
+        const amt = BigInt(args[1] as bigint);
+        const onBehalfOf = String(args[4]);
+        return {
+          kind: 'PROTOCOL_CALL',
+          protocolName: 'Aave v3',
+          functionName: 'Aave.borrow(address,uint256,uint256,uint16,address)',
+          selector,
+          targetContract,
+          tokenAddress: asset,
+          owner: txOwner,
+          recipient: onBehalfOf,
+          amountRaw: amt.toString(),
+          summary: `Borrow ${amt.toString()} raw units of ${shortAddr(asset)} on Aave v3 (on behalf of ${shortAddr(onBehalfOf)})`,
+        };
+      }
+      case 'repay': {
+        const asset = String(args[0]);
+        const amt = BigInt(args[1] as bigint);
+        const onBehalfOf = String(args[3]);
+        return {
+          kind: 'PROTOCOL_CALL',
+          protocolName: 'Aave v3',
+          functionName: 'Aave.repay(address,uint256,uint256,address)',
+          selector,
+          targetContract,
+          tokenAddress: asset,
+          owner: txOwner,
+          recipient: onBehalfOf,
+          amountRaw: amt.toString(),
+          summary: `Repay Aave v3 debt (${amt.toString()} raw units of ${shortAddr(asset)}) for ${shortAddr(onBehalfOf)}`,
+        };
+      }
+      case 'depositETH': {
+        if (args.length === 3) {
+          const onBehalfOf = String(args[1]);
+          return {
+            kind: 'PROTOCOL_CALL',
+            protocolName: 'Aave v3',
+            functionName: 'Aave.depositETH(address,address,uint16)',
+            selector,
+            targetContract,
+            owner: txOwner,
+            recipient: onBehalfOf,
+            summary: `Deposit native ETH into Aave v3 for ${shortAddr(onBehalfOf)}`,
+          };
+        }
+        return {
+          kind: 'PROTOCOL_CALL',
+          protocolName: 'Canonical L1 Bridge',
+          functionName: 'Bridge.depositETH(uint32,bytes)',
+          selector,
+          targetContract,
+          owner: txOwner,
+          recipient: txOwner,
+          summary: `Bridge native ETH to L2 via ${shortAddr(targetContract)}`,
+        };
+      }
+      case 'withdrawETH': {
+        const amt = BigInt(args[1] as bigint);
+        const recipient = String(args[2]);
+        return {
+          kind: 'PROTOCOL_CALL',
+          protocolName: 'Aave v3',
+          functionName: 'Aave.withdrawETH(address,uint256,address)',
+          selector,
+          targetContract,
+          owner: txOwner,
+          recipient,
+          amountRaw: amt.toString(),
+          summary: `Withdraw native ETH (${amt.toString()} wei) from Aave v3 to ${shortAddr(recipient)}`,
+        };
+      }
+
+      // Uniswap UniversalRouter / SwapRouter
+      case 'execute': {
+        const commandsHex = typeof args[0] === 'string' ? args[0] : '0x';
+        const inputs = (args[1] as readonly string[]) ?? [];
+        const deadline = args.length === 3 ? String(args[2]) : undefined;
+        const cmdCount = Math.floor(Math.max(0, commandsHex.length - 2) / 2);
+        return {
+          kind: 'PROTOCOL_CALL',
+          protocolName: 'Uniswap Universal Router',
+          functionName:
+            args.length === 3
+              ? 'UniversalRouter.execute(bytes,bytes[],uint256)'
+              : 'UniversalRouter.execute(bytes,bytes[])',
+          selector,
+          targetContract,
+          owner: txOwner,
+          deadline,
+          summary: `Uniswap Universal Router swap execution (${cmdCount} command(s), ${inputs.length} input(s))`,
+        };
+      }
+      case 'exactInputSingle': {
+        const p = args[0] as Record<string, unknown>;
+        const tokenIn = String(p.tokenIn ?? '');
+        const recipient = typeof p.recipient === 'string' ? p.recipient : undefined;
+        const amountIn = BigInt((p.amountIn as bigint) ?? 0n);
+        const deadline = p.deadline !== undefined ? String(p.deadline) : undefined;
+        return {
+          kind: 'PROTOCOL_CALL',
+          protocolName: 'Uniswap SwapRouter',
+          functionName: 'SwapRouter.exactInputSingle',
+          selector,
+          targetContract,
+          tokenAddress: tokenIn,
+          owner: txOwner,
+          recipient,
+          deadline,
+          amountRaw: amountIn.toString(),
+          summary: `Uniswap swap (${amountIn.toString()} raw units of ${shortAddr(tokenIn)}) delivering to ${shortAddr(recipient)}`,
+        };
+      }
+      case 'swapExactTokensForTokens': {
+        const amountIn = BigInt(args[0] as bigint);
+        const pathAddrs = (args[2] as readonly string[]) ?? [];
+        const to = String(args[3]);
+        const deadline = String(args[4]);
+        const tokenIn = pathAddrs[0];
+        return {
+          kind: 'PROTOCOL_CALL',
+          protocolName: 'Uniswap V2 Router',
+          functionName: 'swapExactTokensForTokens',
+          selector,
+          targetContract,
+          tokenAddress: tokenIn,
+          owner: txOwner,
+          recipient: to,
+          deadline,
+          amountRaw: amountIn.toString(),
+          summary: `Swap ${amountIn.toString()} raw units of ${shortAddr(tokenIn)} delivering output to ${shortAddr(to)}`,
+        };
+      }
+
+      // Canonical Bridges & Across v3
+      case 'depositEth': {
+        return {
+          kind: 'PROTOCOL_CALL',
+          protocolName: 'Arbitrum Bridge',
+          functionName: 'ArbitrumInbox.depositEth()',
+          selector,
+          targetContract,
+          owner: txOwner,
+          recipient: txOwner,
+          summary: `Bridge ETH to Arbitrum One via ${shortAddr(targetContract)}`,
+        };
+      }
+      case 'depositETHTo': {
+        const to = String(args[0]);
+        return {
+          kind: 'PROTOCOL_CALL',
+          protocolName: 'Canonical L1 Bridge',
+          functionName: 'Bridge.depositETHTo(address,uint32,bytes)',
+          selector,
+          targetContract,
+          owner: txOwner,
+          recipient: to,
+          summary: `Bridge native ETH to ${shortAddr(to)} on L2`,
+        };
+      }
+      case 'depositERC20':
+      case 'depositERC20To': {
+        const l1Token = String(args[0]);
+        const isTo = decoded.functionName === 'depositERC20To';
+        const to = isTo ? String(args[2]) : txOwner;
+        const amt = BigInt((isTo ? args[3] : args[2]) as bigint);
+        return {
+          kind: 'PROTOCOL_CALL',
+          protocolName: 'Canonical L1 Bridge',
+          functionName: `Bridge.${decoded.functionName}`,
+          selector,
+          targetContract,
+          tokenAddress: l1Token,
+          owner: txOwner,
+          recipient: to,
+          amountRaw: amt.toString(),
+          summary: `Bridge ${amt.toString()} raw units of ${shortAddr(l1Token)} to L2 recipient ${shortAddr(to)}`,
+        };
+      }
+      case 'depositV3': {
+        const depositor = String(args[0]);
+        const recipient = String(args[1]);
+        const inputToken = String(args[2]);
+        const inputAmount = BigInt(args[4] as bigint);
+        const destChain = BigInt(args[6] as bigint);
+        const fillDeadline = BigInt(args[9] as number | bigint);
+        return {
+          kind: 'PROTOCOL_CALL',
+          protocolName: 'Across Protocol v3',
+          functionName: 'Across.depositV3',
+          selector,
+          targetContract,
+          tokenAddress: inputToken,
+          owner: depositor,
+          recipient,
+          amountRaw: inputAmount.toString(),
+          deadline: fillDeadline.toString(),
+          summary: `Across v3 bridge: deposit ${inputAmount.toString()} raw units of ${shortAddr(inputToken)} to chain ${destChain.toString()} recipient ${shortAddr(recipient)}`,
+        };
+      }
     }
   } catch {
     // Unknown selector or malformed ABI encoding -> honest UNANALYZED fallback
@@ -571,11 +988,26 @@ export function decodeCalldata(
   };
 }
 
-function parseHexBigInt(val?: string): bigint {
-  if (!val || typeof val !== 'string') return 0n;
-  try {
-    return BigInt(val);
-  } catch {
-    return 0n;
+function parseBigIntQuantity(val?: string | number | bigint): bigint | null {
+  if (typeof val === 'bigint') return val >= 0n ? val : null;
+  if (typeof val === 'number') {
+    return Number.isFinite(val) && val >= 0 ? BigInt(Math.trunc(val)) : null;
   }
+  if (typeof val !== 'string') return null;
+  const trimmed = val.trim();
+  if (!trimmed || trimmed === '0x' || trimmed === '0X') return 0n;
+  try {
+    const normalized =
+      trimmed.startsWith('0x') || trimmed.startsWith('0X')
+        ? `0x${trimmed.slice(2)}`
+        : trimmed;
+    const parsed = BigInt(normalized);
+    return parsed >= 0n ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function parseHexBigInt(val?: string | number): bigint {
+  return parseBigIntQuantity(val) ?? 0n;
 }

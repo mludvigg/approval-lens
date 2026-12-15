@@ -1,4 +1,6 @@
-import type { InspectionRequest, RiskFinding } from './types';
+import { extractHostname } from './reputation';
+import { getSupportedNetwork } from './networks';
+import type { DecodedAction, InspectionRequest, RiskFinding } from './types';
 import { extractTypedDataPayload } from './decoders/typedData';
 
 export const SEPOLIA_POLICY: RiskFinding = {
@@ -62,4 +64,89 @@ export function withinSepoliaPolicy({ chainIdHex, method, params }: InspectionRe
       // A selected chain alone cannot bind a raw digest or personal message.
       return false;
   }
+}
+
+const VALUE_BEARING_TYPED_KINDS = new Set([
+  'EIP2612_PERMIT',
+  'PERMIT2_SINGLE',
+  'PERMIT2_BATCH',
+  'PERMIT2_TRANSFER_FROM',
+  'SEAPORT_ORDER',
+  'BLUR_ORDER',
+  'COW_ORDER',
+]);
+
+/**
+ * Evaluates Mainnet & L2 security policies without blocking valid real-world protocols or SIWE logins.
+ */
+export function evaluateMainnetPolicy(params: {
+  request: InspectionRequest;
+  decoded: DecodedAction;
+  activeChainId?: number;
+  explicitTxChainId?: number;
+  domainChainId?: number;
+}): RiskFinding[] {
+  const findings: RiskFinding[] = [];
+  const { request, decoded, activeChainId, explicitTxChainId, domainChainId } = params;
+
+  if (activeChainId !== undefined && !getSupportedNetwork(activeChainId)) {
+    findings.push({
+      id: 'UNVERIFIED_NETWORK',
+      severity: 'MEDIUM',
+      title: `Unlisted or experimental network (Chain ${activeChainId})`,
+      explanation: `Chain ${activeChainId} is outside Approval Lens's verified Mainnet/L2 registry (Ethereum, Base, Arbitrum, OP Mainnet, Polygon, Sepolia). Local contract reputation and default RPC enrichment are unavailable for this network.`,
+      source: 'browser_context',
+      details: { activeChainId },
+    });
+  }
+
+  if (
+    explicitTxChainId !== undefined &&
+    activeChainId !== undefined &&
+    explicitTxChainId !== activeChainId
+  ) {
+    findings.push({
+      id: 'TX_CHAIN_MISMATCH',
+      severity: 'HIGH',
+      title: 'Transaction chain ID does not match active wallet network',
+      explanation: `Your wallet is connected to chain ${activeChainId}, but the transaction specifies chainId ${explicitTxChainId}.`,
+      source: 'local_decoder',
+      details: { activeChainId, txChainId: explicitTxChainId },
+    });
+  }
+
+  if (
+    VALUE_BEARING_TYPED_KINDS.has(decoded.kind) &&
+    domainChainId === undefined &&
+    request.method.startsWith('eth_signTypedData')
+  ) {
+    findings.push({
+      id: 'EIP712_MISSING_CHAIN_ID',
+      severity: 'HIGH',
+      title: 'Off-chain permission signature omits domain chainId',
+      explanation:
+        'This EIP-712 token/order signature specifies no domain.chainId binding. Depending on the verifying contract, a signature without chainId can risk replay across forks or chains.',
+      source: 'local_decoder',
+    });
+  }
+
+  if (decoded.kind === 'PERSONAL_SIGN' && decoded.siweDetails?.domain) {
+    const originHost = extractHostname(request.origin);
+    const siweHost = decoded.siweDetails.domain.split(':')[0].toLowerCase();
+    if (originHost && siweHost && originHost !== siweHost) {
+      findings.push({
+        id: 'SIWE_DOMAIN_MISMATCH',
+        severity: 'HIGH',
+        title: `Sign-In domain mismatch (${decoded.siweDetails.domain} vs. ${originHost})`,
+        explanation: `Website ${originHost} asked you to sign a Sign-In with Ethereum (EIP-4361) login claiming to be ${decoded.siweDetails.domain}. Signing login challenges for another domain allows session hijacking.`,
+        source: 'browser_context',
+        details: {
+          originHost,
+          siweDomain: decoded.siweDetails.domain,
+        },
+      });
+    }
+  }
+
+  return findings;
 }

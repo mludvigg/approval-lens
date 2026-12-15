@@ -1,7 +1,9 @@
 node_modules/
 dist/
 dist-beta/
+dist-mainnet/
 release/
+release-mainnet/
 .DS_Store
 *.log
 coverage/

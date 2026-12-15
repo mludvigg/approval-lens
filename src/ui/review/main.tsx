@@ -22,7 +22,7 @@ import {
 import { checkMaliciousAddress, lookupKnownContract } from '../../core/reputation';
 import { buildSanitizedReport, renderHtmlReport } from '../../core/report';
 import type { ExtensionSettings, InspectionResult, UserDecision } from '../../core/types';
-import { RESTRICTED_BETA } from '../../shared/protocol';
+import { MAINNET_RELEASE, RESTRICTED_BETA } from '../../shared/protocol';
 import {
   CheckIcon,
   CopyIcon,
@@ -246,16 +246,26 @@ function ReviewApp() {
     }, 60);
   };
 
-  const confirmBetaOnboarding = async () => {
+  const confirmOnboarding = async () => {
     if (!onboardingChecked || acknowledgingBeta) return;
     setAcknowledgingBeta(true);
     try {
-      const resp = (await chrome.runtime.sendMessage({
-        type: 'ACKNOWLEDGE_BETA',
-        requestId: requestId || undefined,
-      })) as { ok?: boolean; settings?: ExtensionSettings } | undefined;
-      if (resp?.ok && resp.settings) {
-        setInspectionSettings(resp.settings);
+      if (RESTRICTED_BETA) {
+        const resp = (await chrome.runtime.sendMessage({
+          type: 'ACKNOWLEDGE_BETA',
+          requestId: requestId || undefined,
+        })) as { ok?: boolean; settings?: ExtensionSettings } | undefined;
+        if (resp?.ok && resp.settings) {
+          setInspectionSettings(resp.settings);
+        }
+      } else if (MAINNET_RELEASE) {
+        const resp = (await chrome.runtime.sendMessage({
+          type: 'UPDATE_SETTINGS',
+          settings: { mainnetOnboardingCompleted: true },
+        })) as { ok?: boolean; settings?: ExtensionSettings } | undefined;
+        if (resp?.ok && resp.settings) {
+          setInspectionSettings(resp.settings);
+        }
       }
     } finally {
       setAcknowledgingBeta(false);
@@ -369,25 +379,39 @@ function ReviewApp() {
 
   const requiresBetaOnboarding =
     RESTRICTED_BETA && !inspectionSettings?.betaAcknowledged;
-  if (requiresBetaOnboarding) {
+  const requiresMainnetOnboarding =
+    !RESTRICTED_BETA && MAINNET_RELEASE && !inspectionSettings?.mainnetOnboardingCompleted;
+  if (requiresBetaOnboarding || requiresMainnetOnboarding) {
     return (
       <main className="app-shell">
         <div className="inspection-sheet">
           {renderHeader()}
           <section className="onboarding-card" style={{ marginTop: 14 }}>
-            <span className="focal-eyebrow">{msg.betaOnboardingEyebrow}</span>
+            <span className="focal-eyebrow">
+              {requiresBetaOnboarding ? msg.betaOnboardingEyebrow : msg.mainnetOnboardingEyebrow}
+            </span>
             <h1 className="request-title-main" style={{ fontSize: 16, margin: 0 }}>
-              {msg.betaOnboardingTitle}
+              {requiresBetaOnboarding ? msg.betaOnboardingTitle : msg.mainnetOnboardingTitle}
             </h1>
-            <p className="onboarding-body">{msg.betaOnboardingBody}</p>
-            <p className="onboarding-scope">{msg.betaOnboardingScopeNote}</p>
+            <p className="onboarding-body">
+              {requiresBetaOnboarding ? msg.betaOnboardingBody : msg.mainnetOnboardingBody}
+            </p>
+            <p className="onboarding-scope">
+              {requiresBetaOnboarding
+                ? msg.betaOnboardingScopeNote
+                : msg.mainnetOnboardingScopeNote}
+            </p>
             <label className="onboarding-ack-box">
               <input
                 type="checkbox"
                 checked={onboardingChecked}
                 onChange={(e) => setOnboardingChecked(e.target.checked)}
               />
-              <span>{msg.betaOnboardingCheckbox}</span>
+              <span>
+                {requiresBetaOnboarding
+                  ? msg.betaOnboardingCheckbox
+                  : msg.mainnetOnboardingCheckbox}
+              </span>
             </label>
             <div className="btn-row">
               <button
@@ -402,7 +426,7 @@ function ReviewApp() {
                 type="button"
                 className="btn-allow-brand"
                 disabled={!onboardingChecked || acknowledgingBeta}
-                onClick={confirmBetaOnboarding}
+                onClick={confirmOnboarding}
               >
                 {msg.betaOnboardingContinue}
               </button>
@@ -413,7 +437,7 @@ function ReviewApp() {
     );
   }
 
-  const { request, decoded, limitations, onChain, networkLog } = result;
+  const { request, decoded, limitations, onChain, networkLog, gasEstimate } = result;
   const sortedFindings = sortFindingsBySeverity(result.findings);
   const riskCount = sortedFindings.filter((f) => f.severity !== 'INFO').length;
   const isUnderstood = result.verdict === 'UNDERSTOOD';
@@ -422,6 +446,27 @@ function ReviewApp() {
     !isPolicyBlocked &&
     (result.verdict === 'KNOWN_MALICIOUS' ||
       sortedFindings.some((f) => f.severity === 'CRITICAL'));
+
+  const gasSummaryText = (() => {
+    if (!gasEstimate || gasEstimate.status === 'not_applicable') return null;
+    if (gasEstimate.status === 'wallet_estimated') return msg.gasWalletEstimated;
+    if (gasEstimate.maxPossibleFeeWei) {
+      return msg.gasMaxCapValue(
+        formatTokenAmount(
+          gasEstimate.maxPossibleFeeWei,
+          18,
+          gasEstimate.nativeSymbol,
+          false,
+          false,
+          locale,
+        ),
+      );
+    }
+    if (gasEstimate.gasLimit) {
+      return msg.gasLimitOnlyValue(gasEstimate.gasLimit);
+    }
+    return msg.gasWalletEstimated;
+  })();
 
   const originHost = request.origin.replace(/^https?:\/\//, '');
   const reqHeader = getLocalizedRequestHeader(decoded, originHost, locale);
@@ -468,6 +513,17 @@ function ReviewApp() {
     Boolean(decoded.targetContract) &&
     Boolean(decoded.tokenAddress) &&
     decoded.targetContract!.toLowerCase() === decoded.tokenAddress!.toLowerCase();
+
+  const sameCounterpartyAndContract =
+    Boolean(counterpartyAddr) &&
+    Boolean(contractAddr) &&
+    counterpartyAddr!.toLowerCase() === contractAddr!.toLowerCase();
+
+  const sameNativeTargetAndRecipient =
+    decoded.kind === 'NATIVE_TRANSFER' &&
+    Boolean(decoded.targetContract) &&
+    Boolean(decoded.recipient) &&
+    decoded.targetContract!.toLowerCase() === decoded.recipient!.toLowerCase();
 
   // Distinguish configured external lookup paths vs. queries actually executed in this inspection
   const rpcConfigured = inspectionSettings?.rpcEnrichmentEnabled ?? onChain.rpcEnabled;
@@ -532,12 +588,26 @@ function ReviewApp() {
         <span className="kv-label">{msg.kvDecodedAbi}</span>
         <span className="kv-val mono">{decoded.functionName ?? decoded.kind}</span>
 
-        {decoded.targetContract && (
+        {decoded.targetContract && !sameNativeTargetAndRecipient && (
           <>
             <span className="kv-label">
               {sameTargetAndToken ? msg.kvTokenAndTarget : msg.kvTargetContract}
             </span>
             <span className="kv-val mono">{decoded.targetContract}</span>
+          </>
+        )}
+
+        {decoded.bytecodeBytes !== undefined && (
+          <>
+            <span className="kv-label">{msg.bytecodeSizeLabel}</span>
+            <span className="kv-val mono">{decoded.bytecodeBytes} bytes</span>
+          </>
+        )}
+
+        {gasSummaryText && (
+          <>
+            <span className="kv-label">{msg.gasFeeLabel}</span>
+            <span className="kv-val">{gasSummaryText}</span>
           </>
         )}
 
@@ -723,7 +793,7 @@ function ReviewApp() {
                   </div>
                 )}
 
-                {contractAddr && (
+                {contractAddr && !sameCounterpartyAndContract && (
                   <div className="detail-row">
                     <span className="detail-label">
                       {knownContract?.symbol || onChain.tokenSymbol
@@ -735,6 +805,13 @@ function ReviewApp() {
                       <SplitAddress address={contractAddr} />
                       <CopyButton text={contractAddr} title={msg.copyTitle(contractAddr)} />
                     </span>
+                  </div>
+                )}
+
+                {gasSummaryText && (
+                  <div className="detail-row">
+                    <span className="detail-label">{msg.gasFeeLabel}</span>
+                    <span className="detail-val">{gasSummaryText}</span>
                   </div>
                 )}
 

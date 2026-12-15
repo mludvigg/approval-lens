@@ -10,6 +10,7 @@ import type {
 } from '../core/types';
 import {
   INSPECTION_TTL_MS,
+  MAINNET_RELEASE,
   MAX_IPC_PAYLOAD_CHARS,
   RESTRICTED_BETA,
   type BackgroundMessage,
@@ -129,9 +130,12 @@ chrome.windows.onRemoved.addListener((closedWindowId) => {
 });
 
 chrome.runtime.onInstalled.addListener(() => {
-  console.info(
-    `[Approval Lens] Service worker ready (v0.5.0-rc.1${RESTRICTED_BETA ? ' · Sepolia Closed Beta' : ' · Dev'})`,
-  );
+  const modeTag = RESTRICTED_BETA
+    ? 'Sepolia Closed Beta'
+    : MAINNET_RELEASE
+      ? 'Mainnet RC'
+      : 'Dev';
+  console.info(`[Approval Lens] Service worker ready (v0.6.0-rc.1 · ${modeTag})`);
 });
 
 // Keep MV3 service worker alive while any isolated Review Popup Window is open
@@ -261,6 +265,7 @@ chrome.runtime.onMessage.addListener(
 
           const result = await analyzeRequest(request, {
             enforceSepoliaOnly: RESTRICTED_BETA,
+            mainnetPolicy: MAINNET_RELEASE,
             rpcEnrichmentEnabled: settings.rpcEnrichmentEnabled,
             abiLookupEnabled: settings.abiLookupEnabled,
             customRpcUrl: settings.customRpcUrl,
@@ -449,6 +454,16 @@ chrome.runtime.onMessage.addListener(
             sendResponse({
               ok: false,
               error: 'Disposable Sepolia test-wallet acknowledgment required.',
+            });
+            return;
+          }
+        }
+        if (MAINNET_RELEASE && normalizedDecision === 'ALLOW') {
+          const settings = await getSettings();
+          if (!settings.mainnetOnboardingCompleted) {
+            sendResponse({
+              ok: false,
+              error: 'Mainnet risk-scope onboarding acknowledgment required.',
             });
             return;
           }

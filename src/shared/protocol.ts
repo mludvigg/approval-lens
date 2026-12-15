@@ -1,7 +1,10 @@
 import type { InterceptedMethod, Locale, UserDecision } from '../core/types';
 
 declare const __SEPOLIA_BETA__: boolean;
+declare const __MAINNET_RELEASE__: boolean;
 export const RESTRICTED_BETA = typeof __SEPOLIA_BETA__ !== 'undefined' && __SEPOLIA_BETA__;
+export const MAINNET_RELEASE =
+  typeof __MAINNET_RELEASE__ !== 'undefined' && __MAINNET_RELEASE__;
 export const INSPECTION_TTL_MS = 5 * 60 * 1000;
 export const CHANNEL = 'APPROVAL_LENS_V1';
 export const BRIDGE_BOOT_ATTR = 'data-al-bridge-boot';
@@ -93,6 +96,7 @@ export type BackgroundMessage =
         abiLookupEnabled?: boolean;
         customRpcUrl?: string;
         locale?: Locale;
+        mainnetOnboardingCompleted?: boolean;
       };
     }
   | {

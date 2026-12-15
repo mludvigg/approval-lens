@@ -7,14 +7,16 @@ import { fileURLToPath } from 'node:url';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const rootDir = resolve(__dirname, '..');
 const mode = process.argv[2];
-if (!['--dev', '--beta'].includes(mode) || process.argv.length !== 3) {
-  throw new Error('Select an explicit --dev or --beta build.');
+if (!['--dev', '--beta', '--mainnet'].includes(mode) || process.argv.length !== 3) {
+  throw new Error('Select an explicit --dev, --beta, or --mainnet build.');
 }
 const restricted = mode === '--beta';
-const distDir = resolve(rootDir, restricted ? 'dist-beta' : 'dist');
+const mainnet = mode === '--mainnet';
+const distDir = resolve(rootDir, restricted ? 'dist-beta' : mainnet ? 'dist-mainnet' : 'dist');
 
 const defineProd = {
   __SEPOLIA_BETA__: JSON.stringify(restricted),
+  __MAINNET_RELEASE__: JSON.stringify(mainnet),
   'process.env.NODE_ENV': JSON.stringify('production'),
 };
 
@@ -129,9 +131,19 @@ async function main() {
 
   const manifestPath = resolve(distDir, 'manifest.json');
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
-  manifest.name += restricted ? ' — Sepolia Closed Beta' : ' — Development';
+  if (restricted) {
+    manifest.name = 'Approval Lens — Sepolia Closed Beta';
+    manifest.version = '0.5.0';
+    manifest.version_name = '0.5.0-rc.1';
+  } else if (mainnet) {
+    manifest.name = 'Approval Lens — Mainnet RC';
+    manifest.version = '0.6.0';
+    manifest.version_name = '0.6.0-rc.1';
+  } else {
+    manifest.name += ' — Development';
+    manifest.version_name += '-dev';
+  }
   manifest.action.default_title = manifest.name;
-  if (!restricted) manifest.version_name += '-dev';
   writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
   console.log('✓ Built', manifest.name, 'to', distDir);
 }

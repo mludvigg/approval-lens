@@ -4,7 +4,7 @@ import { buildPlainEnglishSummary } from '../../core/format';
 import { getMessages, isSupportedLocale, localizeRpcError } from '../../core/i18n';
 import { buildSanitizedReport, renderHtmlReport } from '../../core/report';
 import type { ExtensionSettings, HistoryRecord } from '../../core/types';
-import { RESTRICTED_BETA } from '../../shared/protocol';
+import { MAINNET_RELEASE, RESTRICTED_BETA } from '../../shared/protocol';
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -50,7 +50,7 @@ function PopupApp() {
     theme: 'light',
   });
   const [history, setHistory] = useState<HistoryRecord[]>([]);
-  const [stateLoaded, setStateLoaded] = useState(!RESTRICTED_BETA);
+  const [stateLoaded, setStateLoaded] = useState(!RESTRICTED_BETA && !MAINNET_RELEASE);
   const [onboardingChecked, setOnboardingChecked] = useState(false);
   const [acknowledgingBeta, setAcknowledgingBeta] = useState(false);
   const [rpcDraft, setRpcDraft] = useState('');
@@ -112,15 +112,19 @@ function PopupApp() {
     setHistory([]);
   };
 
-  const confirmBetaOnboarding = async () => {
+  const confirmOnboarding = async () => {
     if (!onboardingChecked || acknowledgingBeta) return;
     setAcknowledgingBeta(true);
     try {
-      const resp = (await chrome.runtime.sendMessage({
-        type: 'ACKNOWLEDGE_BETA',
-      })) as { ok?: boolean; settings?: ExtensionSettings } | undefined;
-      if (resp?.ok && resp.settings) {
-        setSettings(resp.settings);
+      if (RESTRICTED_BETA) {
+        const resp = (await chrome.runtime.sendMessage({
+          type: 'ACKNOWLEDGE_BETA',
+        })) as { ok?: boolean; settings?: ExtensionSettings } | undefined;
+        if (resp?.ok && resp.settings) {
+          setSettings(resp.settings);
+        }
+      } else if (MAINNET_RELEASE) {
+        await updateSettings({ mainnetOnboardingCompleted: true });
       }
     } finally {
       setAcknowledgingBeta(false);
@@ -128,9 +132,19 @@ function PopupApp() {
   };
 
   const requiresBetaOnboarding = RESTRICTED_BETA && stateLoaded && !settings.betaAcknowledged;
+  const requiresMainnetOnboarding =
+    !RESTRICTED_BETA && MAINNET_RELEASE && stateLoaded && !settings.mainnetOnboardingCompleted;
+  const requiresOnboarding = requiresBetaOnboarding || requiresMainnetOnboarding;
   const activeProtectionTitle = RESTRICTED_BETA
     ? msg.sepoliaProtectionEnabledTitle
-    : msg.protectionEnabledTitle;
+    : MAINNET_RELEASE
+      ? msg.mainnetProtectionEnabledTitle
+      : msg.protectionEnabledTitle;
+  const footerNoteText = RESTRICTED_BETA
+    ? msg.closedBetaNote
+    : MAINNET_RELEASE
+      ? msg.mainnetFooterNote
+      : 'v0.6.0-rc.1 · Dev Build';
 
   const hasExternalPaths = settings.rpcEnrichmentEnabled || settings.abiLookupEnabled;
   const themeSummaryLabel =
@@ -147,7 +161,7 @@ function PopupApp() {
           <OpticalCrestWordmark scale={0.78} />
         </div>
         <div className="header-controls">
-          {requiresBetaOnboarding ? null : view === 'home' ? (
+          {requiresOnboarding ? null : view === 'home' ? (
             <button
               type="button"
               className="nav-link-btn"
@@ -171,29 +185,41 @@ function PopupApp() {
         </div>
       </header>
 
-      {!stateLoaded ? null : requiresBetaOnboarding ? (
+      {!stateLoaded ? null : requiresOnboarding ? (
         <div className="popup-view-home">
           <section className="onboarding-card">
-            <span className="focal-eyebrow">{msg.betaOnboardingEyebrow}</span>
+            <span className="focal-eyebrow">
+              {requiresBetaOnboarding ? msg.betaOnboardingEyebrow : msg.mainnetOnboardingEyebrow}
+            </span>
             <h1 className="request-title-main" style={{ fontSize: 15.5, margin: 0 }}>
-              {msg.betaOnboardingTitle}
+              {requiresBetaOnboarding ? msg.betaOnboardingTitle : msg.mainnetOnboardingTitle}
             </h1>
-            <p className="onboarding-body">{msg.betaOnboardingBody}</p>
-            <p className="onboarding-scope">{msg.betaOnboardingScopeNote}</p>
+            <p className="onboarding-body">
+              {requiresBetaOnboarding ? msg.betaOnboardingBody : msg.mainnetOnboardingBody}
+            </p>
+            <p className="onboarding-scope">
+              {requiresBetaOnboarding
+                ? msg.betaOnboardingScopeNote
+                : msg.mainnetOnboardingScopeNote}
+            </p>
             <label className="onboarding-ack-box">
               <input
                 type="checkbox"
                 checked={onboardingChecked}
                 onChange={(e) => setOnboardingChecked(e.target.checked)}
               />
-              <span>{msg.betaOnboardingCheckbox}</span>
+              <span>
+                {requiresBetaOnboarding
+                  ? msg.betaOnboardingCheckbox
+                  : msg.mainnetOnboardingCheckbox}
+              </span>
             </label>
             <div className="btn-row btn-row-single">
               <button
                 type="button"
                 className="btn-allow-brand"
                 disabled={!onboardingChecked || acknowledgingBeta}
-                onClick={confirmBetaOnboarding}
+                onClick={confirmOnboarding}
               >
                 {msg.betaOnboardingContinue}
               </button>
@@ -330,7 +356,7 @@ function PopupApp() {
           </section>
 
           <footer className="popup-footer">
-            <span>{msg.closedBetaNote}</span>
+            <span>{footerNoteText}</span>
             <span>
               {themeSummaryLabel} · {locale === 'pt-BR' ? 'PT' : locale.toUpperCase()}
             </span>
@@ -390,7 +416,11 @@ function PopupApp() {
                   <input
                     className="input-text"
                     type="url"
-                    placeholder="https://ethereum-sepolia-rpc.publicnode.com"
+                    placeholder={
+                      RESTRICTED_BETA
+                        ? 'https://ethereum-sepolia-rpc.publicnode.com'
+                        : 'https://ethereum-rpc.publicnode.com'
+                    }
                     value={rpcDraft}
                     onChange={(e) => setRpcDraft(e.target.value)}
                   />

@@ -261,7 +261,7 @@ describe('Step 1 Security Hardening — Regression Suite', () => {
       });
 
       // User clicks "Proceed to wallet" in review.html after SW restart
-      const resolved = await swInstance2.resolveDecision('sw-restart-allow-1', 'ALLOW');
+      const resolved = await swInstance2.resolveDecision('sw-restart-allow-1', 'ALLOW', undefined, 12_000);
       expect(resolved?.windowId).toBe(777);
 
       const finalOutcome = await pendingDecisionPromise;
@@ -572,7 +572,7 @@ describe('Step 1 Security Hardening — Regression Suite', () => {
       });
 
       const waiter = store.waitInMemory('policy-locked-1');
-      await store.resolveDecision('policy-locked-1', 'ALLOW');
+      await store.resolveDecision('policy-locked-1', 'ALLOW', undefined, 2_000);
       const outcome = await waiter;
       expect(outcome.decision).toBe('BLOCK');
       expect(outcome.payloadHash).toBeUndefined();
@@ -667,5 +667,78 @@ describe('Step 1 Security Hardening — Regression Suite', () => {
       // Expired at +5m01s (301,000 ms)
       expect(await store.getPendingResult('expiring-req-1', 1_000 + 301_000)).toBeNull();
     });
+  });
+});
+
+describe('Restricted build boundaries', () => {
+  const restricted = { enforceSepoliaOnly: true };
+  const tx = { from: USER_ADDR, to: NEUTRAL_IMPL };
+  const auth = { address: NEUTRAL_IMPL, chainId: '0xaa36a7' };
+  const typed = { domain: { chainId: 11155111 }, message: {}, types: {
+    EIP712Domain: [{ name: 'chainId', type: 'uint256' }],
+  } };
+  const blocked = [
+    { ...buildReq('eth_sendTransaction', [tx]), chainIdHex: undefined },
+    buildReq('eth_sendTransaction', [tx], '0xaa36a7junk'),
+    buildReq('eth_sendTransaction', [{ ...tx, chainId: 1 }]),
+    buildReq('eth_sendTransaction', [{ ...tx, authorizationList: [auth, { ...auth, chainId: 0 }] }]),
+    buildReq('eth_sendTransaction', [{ ...tx, type: '0x4' }]),
+    buildReq('wallet_signAuthorization', [{ address: NEUTRAL_IMPL }]),
+    buildReq('eth_signAuthorization', [[auth, { ...auth, chainId: 1 }]]),
+    buildReq('wallet_sendCalls', [{ chainId: '0x1', calls: [tx] }]),
+    buildReq('wallet_sendCalls', [{ chainId: '0xaa36a7', calls: [{ ...tx, chainId: 1 }] }]),
+    buildReq('wallet_sendCalls', [{ chainId: '0xaa36a7', calls: [tx],
+      capabilities: { authorizationList: [{ ...auth, chainId: 1 }] } }]),
+    buildReq('eth_signTypedData_v4', [USER_ADDR, { ...typed, domain: {} }]),
+    buildReq('eth_signTypedData_v4', [USER_ADDR, { ...typed, types: { EIP712Domain: [] } }]),
+    buildReq('eth_sign', [USER_ADDR, '0x' + '01'.repeat(32)]),
+    buildReq('personal_sign', ['hello', USER_ADDR]),
+  ];
+  it.each(blocked)('rejects out-of-scope or unbound $method (%#) before enrichment', async (req) => {
+    let calls = 0;
+    const result = await analyzeRequest(req, { ...restricted, rpcEnrichmentEnabled: true,
+      abiLookupEnabled: true, fetchImpl: async () => { calls++; throw new Error('offline'); } });
+    expect(result.blockedByNetworkPolicy).toBe(true);
+    expect(calls).toBe(0);
+    const finding = result.findings.find(f => f.id === 'CLOSED_BETA_SEPOLIA_ONLY_POLICY')!;
+    expect(new Set((['en','pt-BR','es'] as const).map(l => localizeFinding(finding, l).title)).size).toBe(3);
+  });
+
+  it.each([
+    buildReq('eth_sendTransaction', [tx]),
+    buildReq('wallet_sendCalls', [{ chainId: '0xaa36a7', calls: [tx] }]),
+    buildReq('eth_signTypedData_v4', [USER_ADDR, JSON.stringify(typed)]),
+    buildReq('wallet_signAuthorization', [auth]),
+  ])('retains Sepolia analysis for $method', async (req) => {
+    const result = await analyzeRequest(req, restricted);
+    expect(result.blockedByNetworkPolicy).toBeFalsy();
+    if (req.method === 'wallet_signAuthorization') expect(result.verdict).toBe('HIGH_RISK');
+  });
+
+  it('rejects ambiguous review URLs and mismatched origins', () => {
+    const id = 'a'.repeat(32);
+    const origin = 'chrome-extension://' + id;
+    for (const url of ['/review.html?id=r&id=s','/other.html?id=r','/popup.html?id=r']) {
+      expect(isPrivilegedExtensionPageSender({ id, origin, url: origin + url }, id,
+        { requiredPath: '/review.html', requiredRequestId: 'r' })).toBe(false);
+    }
+    expect(isPrivilegedExtensionPageSender({ id, origin: 'https://example.org', url: origin + '/popup.html' }, id)).toBe(false);
+  });
+
+  it('blocks at the exact deadline on submit, recovery and pending reads', async () => {
+    const store = new PendingSessionStore(createMemorySessionStorage());
+    const result = await analyzeRequest(buildReq('eth_sendTransaction', [tx]));
+    const binding = { senderOrigin: result.request.origin, tabId: 42 };
+    for (const requestId of ['submit', 'recover', 'read']) {
+      await store.createPending({ ...binding, requestId, result, payloadHash: 'a'.repeat(64), nowMs: 1000 });
+    }
+    const pending = store.waitInMemory('submit');
+    await store.resolveDecision('submit', 'ALLOW', undefined, 301000);
+    expect((await pending).decision).toBe('BLOCK');
+    await store.resolveDecision('recover', 'ALLOW', undefined, 2000);
+    const recovered = await store.awaitDecision({ ...binding, requestId: 'recover', nowMs: 301000,
+      isWindowOpen: async () => true });
+    expect(recovered.decision).toBe('BLOCK');
+    expect(await store.getPendingResult('read', 301000)).toBeNull();
   });
 });

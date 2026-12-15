@@ -162,9 +162,11 @@ export interface InspectionRequest {
   /** Wallet name from EIP-6963 metadata if available (e.g., MetaMask, Rabby) */
   walletName?: string;
   chainIdHex?: string;
+  account?: string;
 }
 
 export interface InspectionResult {
+  blockedByNetworkPolicy?: boolean;
   request: InspectionRequest;
   verdict: Verdict;
   headline: string;
@@ -183,6 +185,7 @@ export interface ExtensionSettings {
   customRpcUrl: string;
   locale?: Locale;
   theme?: ThemePreference;
+  betaAcknowledged?: boolean;
 }
 
 export type UserDecision = 'ALLOW' | 'BLOCK';

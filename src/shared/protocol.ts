@@ -1,5 +1,8 @@
 import type { InterceptedMethod, Locale, UserDecision } from '../core/types';
 
+declare const __SEPOLIA_BETA__: boolean;
+export const RESTRICTED_BETA = typeof __SEPOLIA_BETA__ !== 'undefined' && __SEPOLIA_BETA__;
+export const INSPECTION_TTL_MS = 5 * 60 * 1000;
 export const CHANNEL = 'APPROVAL_LENS_V1';
 export const BRIDGE_BOOT_ATTR = 'data-al-bridge-boot';
 export const BRIDGE_INIT_TYPE = 'APPROVAL_LENS_PORT_INIT_V1';
@@ -25,12 +28,21 @@ export interface InpageInspectMessage {
   channel: typeof CHANNEL;
   direction: 'TO_CONTENT';
   type: 'INSPECT_REQUEST';
+  expiresAt: number;
   requestId: string;
   method: InterceptedMethod;
   params: unknown[];
   payloadHash: string;
   walletName?: string;
   chainIdHex?: string;
+  account?: string;
+}
+
+export interface InpageCancelMessage {
+  channel: typeof CHANNEL;
+  direction: 'TO_CONTENT';
+  type: 'CANCEL_INSPECTION';
+  requestId: string;
 }
 
 export interface ContentDecisionMessage {
@@ -44,14 +56,18 @@ export interface ContentDecisionMessage {
 }
 
 export type BackgroundMessage =
+  | { type: 'CANCEL_INSPECTION'; requestId: string }
+  | { type: 'ACKNOWLEDGE_BETA'; requestId?: string }
   | {
       type: 'INSPECT_REQUEST';
+      expiresAt: number;
       requestId: string;
       method: InterceptedMethod;
       params: unknown[];
       payloadHash: string;
       walletName?: string;
       chainIdHex?: string;
+      account?: string;
     }
   | {
       type: 'GET_PENDING_INSPECTION';

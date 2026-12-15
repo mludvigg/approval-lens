@@ -1,5 +1,6 @@
 import type { InspectionResult, InterceptedMethod, UserDecision } from '../core/types';
-import { hashRpcPayload } from '../shared/protocol';
+import { withinSepoliaPolicy } from '../core/networkPolicy';
+import { INSPECTION_TTL_MS, hashRpcPayload } from '../shared/protocol';
 
 export interface PopupStormLimiterOptions {
   maxConcurrentPerOrigin?: number;
@@ -127,13 +128,42 @@ export interface DecisionOutcome {
 }
 
 const PENDING_KEY_PREFIX = 'pending:';
-const SESSION_MAX_AGE_MS = 10 * 60 * 1000;
+const EXPIRED = 'Inspection expired. Start a new request.';
+
+function fresh(session: StoredPendingSession, now: number): boolean {
+  const age = now - session.createdAtMs;
+  return age >= 0 && age < INSPECTION_TTL_MS;
+}
+
+export function isPrivilegedExtensionPageSender(
+  sender: chrome.runtime.MessageSender,
+  extensionId: string,
+  options: { requiredPath?: string; requiredRequestId?: string } = {},
+): boolean {
+  const origin = 'chrome-extension://' + extensionId;
+  if (sender.id !== extensionId || sender.origin !== origin || !sender.url ||
+      (sender.frameId !== undefined && sender.frameId !== 0)) return false;
+  try {
+    const url = new URL(sender.url);
+    if (url.protocol !== 'chrome-extension:' || url.host !== extensionId ||
+        url.username || url.password || !['/popup.html', '/review.html'].includes(url.pathname)) return false;
+    if (options.requiredPath && url.pathname !== options.requiredPath) return false;
+    if (options.requiredRequestId !== undefined) {
+      const ids = url.searchParams.getAll('id');
+      return url.pathname === '/review.html' && ids.length === 1 &&
+        !!ids[0] && ids[0] === options.requiredRequestId;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export class PendingSessionStore {
   private readonly storage: SessionStorageLike;
   private readonly waiters = new Map<string, Array<(outcome: DecisionOutcome) => void>>();
 
-  constructor(storage: SessionStorageLike) {
+  constructor(storage: SessionStorageLike, private readonly restricted = false) {
     this.storage = storage;
   }
 
@@ -174,18 +204,38 @@ export class PendingSessionStore {
     return { stillPending: true };
   }
 
-  async getPendingResult(requestId: string): Promise<InspectionResult | null> {
-    const k = this.key(requestId);
-    const stored = await this.storage.get(k);
-    const session = stored[k] as StoredPendingSession | undefined;
-    if (!session || session.status !== 'PENDING') return null;
-    return session.result;
+  private policyBlocked(session: StoredPendingSession): boolean {
+    return !!session.result.blockedByNetworkPolicy ||
+      (this.restricted && !withinSepoliaPolicy(session.result.request));
   }
 
-  waitInMemory(requestId: string): Promise<DecisionOutcome> {
+  async pending(requestId: string, nowMs?: number): Promise<StoredPendingSession | null> {
+    const k = this.key(requestId);
+    const session = (await this.storage.get(k))[k] as StoredPendingSession | undefined;
+    if (!session || session.status !== 'PENDING') return null;
+    const now = nowMs ?? Date.now();
+    if (!fresh(session, now)) {
+      await this.resolveDecision(requestId, 'BLOCK', EXPIRED, now);
+      return null;
+    }
+    return session;
+  }
+
+  async getPendingResult(requestId: string, nowMs?: number): Promise<InspectionResult | null> {
+    return (await this.pending(requestId, nowMs))?.result ?? null;
+  }
+
+  waitInMemory(requestId: string, remainingMs = INSPECTION_TTL_MS): Promise<DecisionOutcome> {
     return new Promise<DecisionOutcome>((resolve) => {
       const list = this.waiters.get(requestId) ?? [];
-      list.push(resolve);
+      const timer = setTimeout(() => {
+        void this.resolveDecision(requestId, 'BLOCK', EXPIRED)
+          .finally(() => resolve({ decision: 'BLOCK', reason: EXPIRED }));
+      }, Math.max(0, remainingMs));
+      list.push(outcome => {
+        clearTimeout(timer);
+        resolve(outcome);
+      });
       this.waiters.set(requestId, list);
     });
   }
@@ -216,7 +266,6 @@ export class PendingSessionStore {
     if (
       session.senderOrigin !== params.senderOrigin ||
       (session.tabId !== undefined &&
-        params.tabId !== undefined &&
         session.tabId !== params.tabId)
     ) {
       return {
@@ -226,7 +275,7 @@ export class PendingSessionStore {
     }
 
     const now = params.nowMs ?? Date.now();
-    if (now - session.createdAtMs > SESSION_MAX_AGE_MS) {
+    if (!fresh(session, now)) {
       await this.storage.remove(k).catch(() => {});
       return {
         decision: 'BLOCK',
@@ -235,7 +284,8 @@ export class PendingSessionStore {
     }
 
     if (session.status === 'RESOLVED' && session.decision) {
-      await this.storage.remove(k).catch(() => {});
+      await this.storage.remove(k);
+      if (this.policyBlocked(session)) return { decision: 'BLOCK', reason: 'Sepolia only.' };
       return {
         decision: session.decision,
         reason: session.reason,
@@ -245,7 +295,7 @@ export class PendingSessionStore {
 
     // Register in-memory waiter BEFORE async isWindowOpen check so a concurrent
     // SUBMIT_DECISION arriving mid-check can never miss the waiter!
-    const waiterPromise = this.waitInMemory(params.requestId);
+    const waiterPromise = this.waitInMemory(params.requestId, session.createdAtMs + INSPECTION_TTL_MS - now);
 
     // Verify the isolated review popup window is still alive (handles window closure while SW was stopped)
     if (session.windowId !== undefined) {
@@ -255,6 +305,7 @@ export class PendingSessionStore {
           params.requestId,
           'BLOCK',
           'Review window closed without approval (fail-closed).',
+          params.nowMs,
         );
         await this.storage.remove(k).catch(() => {});
         return waiterPromise;
@@ -268,7 +319,9 @@ export class PendingSessionStore {
     requestId: string,
     decision: UserDecision,
     customReason?: string,
+    nowMs?: number,
   ): Promise<{
+    decision: UserDecision;
     result: InspectionResult;
     windowId?: number;
     payloadHash: string;
@@ -284,10 +337,18 @@ export class PendingSessionStore {
         result: session.result,
         windowId: session.windowId,
         payloadHash: session.payloadHash,
+        decision: session.decision ?? 'BLOCK',
         alreadyResolved: true,
       };
     }
 
+    if (!fresh(session, nowMs ?? Date.now())) {
+      decision = 'BLOCK';
+      customReason = EXPIRED;
+    } else if (this.policyBlocked(session)) {
+      decision = 'BLOCK';
+      customReason = 'Closed beta only supports Sepolia requests.';
+    }
     const reason =
       customReason ?? (decision === 'ALLOW' ? undefined : 'Blocked by user in Approval Lens.');
     const outcome: DecisionOutcome = {
@@ -320,14 +381,55 @@ export class PendingSessionStore {
       result: session.result,
       windowId: session.windowId,
       payloadHash: session.payloadHash,
+      decision,
       alreadyResolved: false,
     };
   }
 
-  async handleWindowRemoved(closedWindowId: number): Promise<Array<{
+  async cancelPending(params: {
     requestId: string;
-    result: InspectionResult;
-  }>> {
+    senderOrigin: string;
+    tabId?: number;
+    reason?: string;
+    nowMs?: number;
+  }): Promise<{
+    cancelled: boolean;
+    result?: InspectionResult;
+    windowId?: number;
+  }> {
+    const k = this.key(params.requestId);
+    const session = (await this.storage.get(k))[k] as StoredPendingSession | undefined;
+    if (!session || session.status !== 'PENDING') {
+      return { cancelled: false };
+    }
+    if (
+      session.senderOrigin !== params.senderOrigin ||
+      (session.tabId !== undefined && session.tabId !== params.tabId)
+    ) {
+      return { cancelled: false };
+    }
+    const res = await this.resolveDecision(
+      params.requestId,
+      'BLOCK',
+      params.reason ?? 'Review interrupted because wallet context changed (fail-closed).',
+      params.nowMs,
+    );
+    return {
+      cancelled: Boolean(res && !res.alreadyResolved),
+      result: res?.result,
+      windowId: res?.windowId,
+    };
+  }
+
+  async handleWindowRemoved(
+    closedWindowId: number,
+    nowMs?: number,
+  ): Promise<
+    Array<{
+      requestId: string;
+      result: InspectionResult;
+    }>
+  > {
     const all = await this.storage.getAll();
     const closed: Array<{ requestId: string; result: InspectionResult }> = [];
 
@@ -340,6 +442,7 @@ export class PendingSessionStore {
           requestId,
           'BLOCK',
           'Review window closed without approval (fail-closed).',
+          nowMs,
         );
         if (res && !res.alreadyResolved) {
           closed.push({ requestId, result: res.result });

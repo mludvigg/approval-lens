@@ -72,8 +72,21 @@ export interface UiMessages {
   loadingInspection: string;
   expiredTitle: string;
   expiredDesc: string;
+  interruptedTitle: string;
+  interruptedDesc: string;
+  closeWindowBtn: string;
   requestReviewLabel: string;
   quickPrefsTitle: string;
+
+  // Closed Beta Onboarding & Restricted Sepolia Policy
+  sepoliaProtectionEnabledTitle: string;
+  betaOnboardingEyebrow: string;
+  betaOnboardingTitle: string;
+  betaOnboardingBody: string;
+  betaOnboardingScopeNote: string;
+  betaOnboardingCheckbox: string;
+  betaOnboardingContinue: string;
+  sepoliaPolicyAlert: string;
 
   // Control Center & Settings Sub-view
   settingsNav: string;
@@ -217,8 +230,25 @@ const MESSAGES: Record<Locale, UiMessages> = {
     loadingInspection: 'Inspecting wallet request…',
     expiredTitle: 'No active inspection found',
     expiredDesc: 'This inspection has already completed or expired (fail-closed protection).',
+    interruptedTitle: 'Review interrupted',
+    interruptedDesc:
+      'The active wallet account, network, or connection changed while this review was open. The request was blocked automatically — start a new request.',
+    closeWindowBtn: 'Close window',
     requestReviewLabel: 'Request review',
     quickPrefsTitle: 'Language & appearance',
+
+    sepoliaProtectionEnabledTitle: 'Sepolia protection enabled',
+    betaOnboardingEyebrow: 'CLOSED BETA · SEPOLIA TESTNET ONLY',
+    betaOnboardingTitle: 'Use disposable Sepolia test wallets only',
+    betaOnboardingBody:
+      'This closed-beta release candidate inspects supported wallet requests on Ethereum Sepolia (chainId 11155111) only. Non-Sepolia networks and unbound raw signatures are blocked automatically.',
+    betaOnboardingScopeNote:
+      'Approval Lens performs permission and signature analysis only — no full EVM state simulation is performed, and absence of warnings never guarantees a contract is safe.',
+    betaOnboardingCheckbox:
+      'I confirm I am using a disposable Sepolia test wallet with no real funds.',
+    betaOnboardingContinue: 'Continue',
+    sepoliaPolicyAlert:
+      'Blocked by Sepolia Closed Beta policy: both the active wallet network and the signed request must be verifiably bound to Sepolia (chainId 11155111).',
 
     settingsNav: 'Settings',
     backNav: 'Back',
@@ -376,8 +406,25 @@ const MESSAGES: Record<Locale, UiMessages> = {
     loadingInspection: 'Inspecionando solicitação…',
     expiredTitle: 'Nenhuma inspeção ativa encontrada',
     expiredDesc: 'Esta inspeção já foi concluída ou expirou (proteção fail-closed).',
+    interruptedTitle: 'Revisão interrompida (review interrupted)',
+    interruptedDesc:
+      'A conta ativa, a rede ou a conexão da carteira mudou durante esta revisão. A solicitação foi bloqueada automaticamente — inicie uma nova solicitação.',
+    closeWindowBtn: 'Fechar janela',
     requestReviewLabel: 'Revisão',
     quickPrefsTitle: 'Idioma e aparência',
+
+    sepoliaProtectionEnabledTitle: 'Proteção Sepolia ativa',
+    betaOnboardingEyebrow: 'CLOSED BETA · APENAS REDE DE TESTES SEPOLIA',
+    betaOnboardingTitle: 'Use apenas carteiras de teste descartáveis na Sepolia',
+    betaOnboardingBody:
+      'Este release candidate do Closed Beta analisa apenas solicitações compatíveis vinculadas à rede Ethereum Sepolia (chainId 11155111). Outras redes e assinaturas sem vínculo de rede são bloqueadas automaticamente.',
+    betaOnboardingScopeNote:
+      'O Approval Lens analisa permissões e assinaturas sem simulação completa da EVM; a ausência de alertas nunca garante que um contrato seja seguro.',
+    betaOnboardingCheckbox:
+      'Confirmo que estou usando uma carteira descartável na Sepolia (disposable Sepolia test wallet) sem fundos reais.',
+    betaOnboardingContinue: 'Continue',
+    sepoliaPolicyAlert:
+      'Bloqueado pela política do Closed Beta Sepolia: tanto a rede ativa da carteira quanto a solicitação devem estar comprovadamente vinculadas à Sepolia (chainId 11155111).',
 
     settingsNav: 'Ajustes',
     backNav: 'Voltar',
@@ -535,8 +582,25 @@ const MESSAGES: Record<Locale, UiMessages> = {
     loadingInspection: 'Inspeccionando solicitud…',
     expiredTitle: 'No se encontró ninguna inspección activa',
     expiredDesc: 'Esta inspección ya finalizó o expiró (protección fail-closed).',
+    interruptedTitle: 'Revisión interrumpida (review interrupted)',
+    interruptedDesc:
+      'La cuenta activa, la red o la conexión de la billetera cambió mientras esta revisión estaba abierta. La solicitud se bloqueó automáticamente — inicia una nueva solicitud.',
+    closeWindowBtn: 'Cerrar ventana',
     requestReviewLabel: 'Revisión',
     quickPrefsTitle: 'Idioma y apariencia',
+
+    sepoliaProtectionEnabledTitle: 'Protección Sepolia activa',
+    betaOnboardingEyebrow: 'CLOSED BETA · SOLO RED DE PRUEBA SEPOLIA',
+    betaOnboardingTitle: 'Usa únicamente billeteras desechables de prueba en Sepolia',
+    betaOnboardingBody:
+      'Este release candidate de Closed Beta inspecciona únicamente solicitudes compatibles vinculadas a Ethereum Sepolia (chainId 11155111). Otras redes y firmas sin vínculo de red se bloquean automáticamente.',
+    betaOnboardingScopeNote:
+      'Approval Lens analiza permisos y firmas sin simulación completa de EVM; la ausencia de alertas nunca garantiza que un contrato sea seguro.',
+    betaOnboardingCheckbox:
+      'Confirmo que uso una billetera desechable en Sepolia (disposable Sepolia test wallet) sin fondos reales.',
+    betaOnboardingContinue: 'Continue',
+    sepoliaPolicyAlert:
+      'Bloqueado por la política de Closed Beta en Sepolia: tanto la red activa de la billetera como la solicitud deben estar vinculadas verificablemente a Sepolia (chainId 11155111).',
 
     settingsNav: 'Ajustes',
     backNav: 'Volver',
@@ -1037,6 +1101,14 @@ export function localizeFinding(
 ): { title: string; explanation: string } {
   if (locale === 'en') {
     return { title: finding.title, explanation: finding.explanation };
+  }
+
+  if (finding.id === 'CLOSED_BETA_SEPOLIA_ONLY_POLICY') {
+    return locale === 'pt-BR'
+      ? { title: 'Fora do escopo do beta Sepolia',
+          explanation: 'Solicitação bloqueada. A carteira e a solicitação devem estar vinculadas à Sepolia. Outras redes e assinaturas sem rede definida não são compatíveis. A restrição vale apenas para solicitações interceptadas pelo Approval Lens.' }
+      : { title: 'Fuera del alcance de la beta de Sepolia',
+          explanation: 'Solicitud bloqueada. La cartera y la solicitud deben estar vinculadas a Sepolia. No se admiten otras redes ni firmas sin red definida. La restricción solo se aplica a solicitudes interceptadas por Approval Lens.' };
   }
 
   const d = finding.details ?? {};

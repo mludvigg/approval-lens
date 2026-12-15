@@ -507,6 +507,9 @@ export function extractDisplayAccount(
       return param;
     }
   }
+  if (request.account && /^0x[0-9a-fA-F]{40}$/.test(request.account)) {
+    return request.account;
+  }
   return undefined;
 }
 

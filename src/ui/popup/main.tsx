@@ -4,6 +4,7 @@ import { buildPlainEnglishSummary } from '../../core/format';
 import { getMessages, isSupportedLocale } from '../../core/i18n';
 import { buildSanitizedReport, renderHtmlReport } from '../../core/report';
 import type { ExtensionSettings, HistoryRecord } from '../../core/types';
+import { RESTRICTED_BETA } from '../../shared/protocol';
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -49,6 +50,9 @@ function PopupApp() {
     theme: 'light',
   });
   const [history, setHistory] = useState<HistoryRecord[]>([]);
+  const [stateLoaded, setStateLoaded] = useState(!RESTRICTED_BETA);
+  const [onboardingChecked, setOnboardingChecked] = useState(false);
+  const [acknowledgingBeta, setAcknowledgingBeta] = useState(false);
   const [rpcDraft, setRpcDraft] = useState('');
   const [savedNotice, setSavedNotice] = useState(false);
   const [rpcError, setRpcError] = useState<string | null>(null);
@@ -70,7 +74,8 @@ function PopupApp() {
         if (resp?.history) {
           setHistory(resp.history);
         }
-      });
+      })
+      .finally(() => setStateLoaded(true));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -107,6 +112,26 @@ function PopupApp() {
     setHistory([]);
   };
 
+  const confirmBetaOnboarding = async () => {
+    if (!onboardingChecked || acknowledgingBeta) return;
+    setAcknowledgingBeta(true);
+    try {
+      const resp = (await chrome.runtime.sendMessage({
+        type: 'ACKNOWLEDGE_BETA',
+      })) as { ok?: boolean; settings?: ExtensionSettings } | undefined;
+      if (resp?.ok && resp.settings) {
+        setSettings(resp.settings);
+      }
+    } finally {
+      setAcknowledgingBeta(false);
+    }
+  };
+
+  const requiresBetaOnboarding = RESTRICTED_BETA && stateLoaded && !settings.betaAcknowledged;
+  const activeProtectionTitle = RESTRICTED_BETA
+    ? msg.sepoliaProtectionEnabledTitle
+    : msg.protectionEnabledTitle;
+
   const hasExternalPaths = settings.rpcEnrichmentEnabled || settings.abiLookupEnabled;
   const themeSummaryLabel =
     preference === 'system'
@@ -122,7 +147,7 @@ function PopupApp() {
           <OpticalCrestWordmark scale={0.78} />
         </div>
         <div className="header-controls">
-          {view === 'home' ? (
+          {requiresBetaOnboarding ? null : view === 'home' ? (
             <button
               type="button"
               className="nav-link-btn"
@@ -146,7 +171,36 @@ function PopupApp() {
         </div>
       </header>
 
-      {view === 'home' ? (
+      {!stateLoaded ? null : requiresBetaOnboarding ? (
+        <div className="popup-view-home">
+          <section className="onboarding-card">
+            <span className="focal-eyebrow">{msg.betaOnboardingEyebrow}</span>
+            <h1 className="request-title-main" style={{ fontSize: 15.5, margin: 0 }}>
+              {msg.betaOnboardingTitle}
+            </h1>
+            <p className="onboarding-body">{msg.betaOnboardingBody}</p>
+            <p className="onboarding-scope">{msg.betaOnboardingScopeNote}</p>
+            <label className="onboarding-ack-box">
+              <input
+                type="checkbox"
+                checked={onboardingChecked}
+                onChange={(e) => setOnboardingChecked(e.target.checked)}
+              />
+              <span>{msg.betaOnboardingCheckbox}</span>
+            </label>
+            <div className="btn-row btn-row-single">
+              <button
+                type="button"
+                className="btn-allow-brand"
+                disabled={!onboardingChecked || acknowledgingBeta}
+                onClick={confirmBetaOnboarding}
+              >
+                {msg.betaOnboardingContinue}
+              </button>
+            </div>
+          </section>
+        </div>
+      ) : view === 'home' ? (
         <div className="popup-view-home">
           {/* 1. Operational Protection Status */}
           <section className="protection-status-row">
@@ -156,7 +210,7 @@ function PopupApp() {
               </span>
               <div>
                 <div className="protection-title">
-                  {settings.enabled ? msg.protectionEnabledTitle : msg.protectionPausedTitle}
+                  {settings.enabled ? activeProtectionTitle : msg.protectionPausedTitle}
                 </div>
                 <div className="protection-sub">
                   {settings.enabled ? msg.protectionEnabledSub : msg.protectionPausedSub}

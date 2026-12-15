@@ -21,6 +21,7 @@ import {
   lookupKnownContract,
   lookupWrongChainContract,
 } from './reputation';
+import { withinSepoliaPolicy, SEPOLIA_POLICY } from './networkPolicy';
 import { fetchOnChainContext } from './rpc';
 import type {
   DecodedAction,
@@ -31,6 +32,7 @@ import type {
 } from './types';
 
 export interface AnalyzeOptions {
+  enforceSepoliaOnly?: boolean;
   rpcEnrichmentEnabled?: boolean;
   abiLookupEnabled?: boolean;
   customRpcUrl?: string;
@@ -81,6 +83,17 @@ export async function analyzeRequest(
   ];
 
   const activeChainId = parseChainIdHex(request.chainIdHex);
+
+  if (options.enforceSepoliaOnly && !withinSepoliaPolicy(request)) {
+    return {
+      request, blockedByNetworkPolicy: true, verdict: 'HIGH_RISK',
+      headline: SEPOLIA_POLICY.title,
+      decoded: { kind: 'UNKNOWN_CALLDATA', summary: SEPOLIA_POLICY.explanation },
+      findings: [SEPOLIA_POLICY], limitations, networkLog: [],
+      onChain: { rpcEnabled: false, chainId: activeChainId },
+      reputationVersion: getReputationVersion(),
+    };
+  }
 
   // 1. Decode payload according to RPC method
   let decoded: DecodedAction;

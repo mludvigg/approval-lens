@@ -6,6 +6,7 @@ import {
   MAX_IPC_PAYLOAD_CHARS,
   type BackgroundMessage,
   type ContentDecisionMessage,
+  type InpageCancelMessage,
   type InpageInspectMessage,
 } from '../shared/protocol';
 import type { UserDecision } from '../core/types';
@@ -106,19 +107,32 @@ function initPrivateMessageChannelBridge(): void {
   };
 
   contentPort.onmessage = (event: MessageEvent) => {
-    const data = event.data as Partial<InpageInspectMessage> | null;
-    if (
-      !data ||
-      data.channel !== CHANNEL ||
-      data.direction !== 'TO_CONTENT' ||
-      data.type !== 'INSPECT_REQUEST'
-    ) {
+    const data = event.data as Partial<InpageInspectMessage | InpageCancelMessage> | null;
+    if (!data || data.channel !== CHANNEL || data.direction !== 'TO_CONTENT') {
+      return;
+    }
+
+    if (data.type === 'CANCEL_INSPECTION') {
+      if (typeof data.requestId === 'string' && /^[0-9a-f]{16,64}$/i.test(data.requestId)) {
+        void chrome.runtime
+          .sendMessage({
+            type: 'CANCEL_INSPECTION',
+            requestId: data.requestId,
+          } satisfies BackgroundMessage)
+          .catch(() => {});
+      }
+      return;
+    }
+
+    if (data.type !== 'INSPECT_REQUEST') {
       return;
     }
 
     if (
       typeof data.requestId !== 'string' ||
       !/^[0-9a-f]{16,64}$/i.test(data.requestId) ||
+      typeof data.expiresAt !== 'number' ||
+      !Number.isFinite(data.expiresAt) ||
       !isInterceptedMethod(data.method) ||
       !Array.isArray(data.params) ||
       typeof data.payloadHash !== 'string' ||
@@ -148,12 +162,17 @@ function initPrivateMessageChannelBridge(): void {
 
     const bgMessage: Extract<BackgroundMessage, { type: 'INSPECT_REQUEST' }> = {
       type: 'INSPECT_REQUEST',
+      expiresAt: data.expiresAt,
       requestId,
       method: data.method,
       params: data.params,
       payloadHash: data.payloadHash,
       walletName: typeof data.walletName === 'string' ? data.walletName.slice(0, 64) : undefined,
       chainIdHex: typeof data.chainIdHex === 'string' ? data.chainIdHex.slice(0, 20) : undefined,
+      account:
+        typeof data.account === 'string' && /^0x[0-9a-fA-F]{40}$/.test(data.account)
+          ? data.account.toLowerCase()
+          : undefined,
     };
 
     void requestBackgroundDecisionWithRecovery(bgMessage).then((response) => {

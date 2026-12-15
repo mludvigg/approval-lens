@@ -8,8 +8,14 @@ import type {
   InspectionResult,
   UserDecision,
 } from '../core/types';
-import { MAX_IPC_PAYLOAD_CHARS, type BackgroundMessage } from '../shared/protocol';
 import {
+  INSPECTION_TTL_MS,
+  MAX_IPC_PAYLOAD_CHARS,
+  RESTRICTED_BETA,
+  type BackgroundMessage,
+} from '../shared/protocol';
+import {
+  isPrivilegedExtensionPageSender,
   PendingSessionStore,
   PopupStormLimiter,
   verifyBridgePayloadHash,
@@ -18,6 +24,7 @@ import {
 
 const SETTINGS_KEY = 'approvalLensSettings';
 const HISTORY_KEY = 'approvalLensHistory';
+const INTERRUPTED_PREFIX = 'interrupted:';
 const MAX_HISTORY = 30;
 const MAX_ABI_CACHE = 100;
 
@@ -45,7 +52,8 @@ const stormLimiter = new PopupStormLimiter({
   windowMs: 5_000,
 });
 
-const sessionStore = new PendingSessionStore(chromeSessionAdapter);
+const sessionStore = new PendingSessionStore(chromeSessionAdapter, RESTRICTED_BETA);
+const activeReviewPorts = new Set<chrome.runtime.Port>();
 
 async function getSettings(): Promise<ExtensionSettings> {
   const stored = await chrome.storage.local.get(SETTINGS_KEY);
@@ -121,12 +129,18 @@ chrome.windows.onRemoved.addListener((closedWindowId) => {
 });
 
 chrome.runtime.onInstalled.addListener(() => {
-  console.info('[Approval Lens] Service worker ready (v0.5.0-beta)');
+  console.info(
+    `[Approval Lens] Service worker ready (v0.5.0-rc.1${RESTRICTED_BETA ? ' · Sepolia Closed Beta' : ' · Dev'})`,
+  );
 });
 
 // Keep MV3 service worker alive while any isolated Review Popup Window is open
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== 'approval-lens-review-keepalive') return;
+  activeReviewPorts.add(port);
+  port.onDisconnect.addListener(() => {
+    activeReviewPorts.delete(port);
+  });
   port.onMessage.addListener((msg: unknown) => {
     if (msg && typeof msg === 'object' && (msg as { type?: string }).type === 'PING') {
       port.postMessage({ type: 'PONG', ts: Date.now() });
@@ -196,6 +210,21 @@ chrome.runtime.onMessage.addListener(
             return;
           }
 
+          const now = Date.now();
+          const requestedExpiresAt =
+            typeof message.expiresAt === 'number' && Number.isFinite(message.expiresAt)
+              ? message.expiresAt
+              : now + INSPECTION_TTL_MS;
+          const effectiveExpiresAt = Math.min(now + INSPECTION_TTL_MS, requestedExpiresAt);
+          if (effectiveExpiresAt <= now) {
+            sendResponse({
+              status: 'DECIDED',
+              decision: 'BLOCK',
+              reason: 'Inspection expired. Start a new request.',
+            });
+            return;
+          }
+
           const settings = await getSettings();
           if (!settings.enabled) {
             sendResponse({
@@ -222,6 +251,7 @@ chrome.runtime.onMessage.addListener(
                 : undefined,
             walletName: message.walletName,
             chainIdHex: message.chainIdHex,
+            account: message.account,
           };
 
           if (abiSessionCache.size > MAX_ABI_CACHE) {
@@ -230,21 +260,27 @@ chrome.runtime.onMessage.addListener(
           }
 
           const result = await analyzeRequest(request, {
+            enforceSepoliaOnly: RESTRICTED_BETA,
             rpcEnrichmentEnabled: settings.rpcEnrichmentEnabled,
             abiLookupEnabled: settings.abiLookupEnabled,
             customRpcUrl: settings.customRpcUrl,
             abiCache: abiSessionCache,
           });
 
+          const createdAtMs = effectiveExpiresAt - INSPECTION_TTL_MS;
           await sessionStore.createPending({
             requestId: request.requestId,
             result,
             payloadHash: hashCheck.verifiedHash,
             senderOrigin: verifiedOrigin,
             tabId: sender.tab?.id,
+            nowMs: createdAtMs,
           });
 
-          const decisionPromise = sessionStore.waitInMemory(request.requestId);
+          const decisionPromise = sessionStore.waitInMemory(
+            request.requestId,
+            effectiveExpiresAt - Date.now(),
+          );
 
           const reviewUrl = chrome.runtime.getURL(
             `review.html?id=${encodeURIComponent(request.requestId)}`,
@@ -313,23 +349,93 @@ chrome.runtime.onMessage.addListener(
       return true;
     }
 
+    if (message.type === 'CANCEL_INSPECTION') {
+      const verifiedOrigin =
+        sender.origin || parseOriginSafe(sender.url) || 'unknown-origin';
+      void (async () => {
+        const cancelled = await sessionStore.cancelPending({
+          requestId: message.requestId,
+          senderOrigin: verifiedOrigin,
+          tabId: sender.tab?.id,
+          reason:
+            'Review interrupted because wallet account, network, or connection changed.',
+        });
+        if (cancelled.cancelled) {
+          stormLimiter.release(message.requestId);
+          await chrome.storage.session
+            .set({ [`${INTERRUPTED_PREFIX}${message.requestId}`]: true })
+            .catch(() => {});
+          for (const port of activeReviewPorts) {
+            try {
+              port.postMessage({
+                type: 'INSPECTION_INTERRUPTED',
+                requestId: message.requestId,
+              });
+            } catch {
+              // Ignore disconnected ports
+            }
+          }
+          if (cancelled.result) {
+            await recordHistoryEntry(message.requestId, cancelled.result, 'BLOCK');
+          }
+        }
+        sendResponse({ ok: cancelled.cancelled });
+      })();
+      return true;
+    }
+
     if (message.type === 'GET_PENDING_INSPECTION') {
-      if (sender.id !== chrome.runtime.id) {
+      if (
+        !isPrivilegedExtensionPageSender(sender, chrome.runtime.id, {
+          requiredPath: '/review.html',
+          requiredRequestId: message.requestId,
+        })
+      ) {
         sendResponse({ result: null });
         return false;
       }
+      const interruptedKey = `${INTERRUPTED_PREFIX}${message.requestId}`;
       void Promise.all([
         sessionStore.getPendingResult(message.requestId),
         getSettings(),
-      ]).then(([result, settings]) => {
-        sendResponse({ result, settings });
+        chrome.storage.session.get(interruptedKey),
+      ]).then(([result, settings, interruptedStored]) => {
+        sendResponse({
+          result,
+          settings,
+          interrupted: Boolean(interruptedStored[interruptedKey]),
+        });
+      });
+      return true;
+    }
+
+    if (message.type === 'ACKNOWLEDGE_BETA') {
+      if (
+        !isPrivilegedExtensionPageSender(
+          sender,
+          chrome.runtime.id,
+          message.requestId !== undefined
+            ? { requiredPath: '/review.html', requiredRequestId: message.requestId }
+            : undefined,
+        )
+      ) {
+        sendResponse({ ok: false, error: 'Unauthorized sender' });
+        return false;
+      }
+      void saveSettings({ betaAcknowledged: true }).then((res) => {
+        sendResponse(res);
       });
       return true;
     }
 
     if (message.type === 'SUBMIT_DECISION') {
-      // Strictly accept user decisions ONLY from our own chrome-extension:// pages (review.html)
-      if (sender.id !== chrome.runtime.id || sender.tab !== undefined && !sender.url?.startsWith(`chrome-extension://${chrome.runtime.id}/`)) {
+      // Strictly accept user decisions ONLY from the matching review.html?id=<requestId> extension page
+      if (
+        !isPrivilegedExtensionPageSender(sender, chrome.runtime.id, {
+          requiredPath: '/review.html',
+          requiredRequestId: message.requestId,
+        })
+      ) {
         sendResponse({ ok: false, error: 'Unauthorized sender' });
         return false;
       }
@@ -337,24 +443,44 @@ chrome.runtime.onMessage.addListener(
         message.decision === 'ALLOW' ? 'ALLOW' : 'BLOCK';
 
       void (async () => {
+        if (RESTRICTED_BETA && normalizedDecision === 'ALLOW') {
+          const settings = await getSettings();
+          if (!settings.betaAcknowledged) {
+            sendResponse({
+              ok: false,
+              error: 'Disposable Sepolia test-wallet acknowledgment required.',
+            });
+            return;
+          }
+        }
+
         const resolved = await sessionStore.resolveDecision(
           message.requestId,
           normalizedDecision,
         );
         stormLimiter.release(message.requestId);
         if (resolved && !resolved.alreadyResolved) {
-          await recordHistoryEntry(message.requestId, resolved.result, normalizedDecision);
+          await recordHistoryEntry(
+            message.requestId,
+            resolved.result,
+            resolved.decision,
+          );
           if (resolved.windowId !== undefined) {
-            chrome.windows.remove(resolved.windowId).catch(() => {});
+            const winId = resolved.windowId;
+            setTimeout(() => {
+              chrome.windows.remove(winId).catch(() => {});
+            }, 60);
           }
         }
-        sendResponse({ ok: Boolean(resolved) });
+        sendResponse({
+          ok: Boolean(resolved && resolved.decision === normalizedDecision),
+        });
       })();
       return true;
     }
 
     if (message.type === 'GET_STATE') {
-      if (sender.id !== chrome.runtime.id) {
+      if (!isPrivilegedExtensionPageSender(sender, chrome.runtime.id)) {
         sendResponse({});
         return false;
       }
@@ -365,7 +491,7 @@ chrome.runtime.onMessage.addListener(
     }
 
     if (message.type === 'UPDATE_SETTINGS') {
-      if (sender.id !== chrome.runtime.id) {
+      if (!isPrivilegedExtensionPageSender(sender, chrome.runtime.id)) {
         sendResponse({ ok: false });
         return false;
       }
@@ -376,7 +502,7 @@ chrome.runtime.onMessage.addListener(
     }
 
     if (message.type === 'CLEAR_HISTORY') {
-      if (sender.id !== chrome.runtime.id) {
+      if (!isPrivilegedExtensionPageSender(sender, chrome.runtime.id)) {
         sendResponse({ ok: false });
         return false;
       }

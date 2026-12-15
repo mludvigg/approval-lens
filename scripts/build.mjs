@@ -1,14 +1,20 @@
 import { build } from 'vite';
 import react from '@vitejs/plugin-react';
-import { cpSync, existsSync, mkdirSync, rmSync } from 'node:fs';
+import { readFileSync, writeFileSync, cpSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const rootDir = resolve(__dirname, '..');
-const distDir = resolve(rootDir, 'dist');
+const mode = process.argv[2];
+if (!['--dev', '--beta'].includes(mode) || process.argv.length !== 3) {
+  throw new Error('Select an explicit --dev or --beta build.');
+}
+const restricted = mode === '--beta';
+const distDir = resolve(rootDir, restricted ? 'dist-beta' : 'dist');
 
 const defineProd = {
+  __SEPOLIA_BETA__: JSON.stringify(restricted),
   'process.env.NODE_ENV': JSON.stringify('production'),
 };
 
@@ -22,6 +28,7 @@ async function main() {
   await build({
     root: resolve(rootDir, 'src/ui'),
     base: './',
+    envFile: false,
     define: defineProd,
     plugins: [react()],
     build: {
@@ -41,6 +48,7 @@ async function main() {
   // 2. Build Background Service Worker (ES module)
   await build({
     root: rootDir,
+    envFile: false,
     define: defineProd,
     build: {
       outDir: distDir,
@@ -63,6 +71,7 @@ async function main() {
   // 3. Build Isolated Content Script (self-contained IIFE)
   await build({
     root: rootDir,
+    envFile: false,
     define: defineProd,
     build: {
       outDir: distDir,
@@ -86,6 +95,7 @@ async function main() {
   // 4. Build MAIN-world Inpage Interception Script (self-contained IIFE)
   await build({
     root: rootDir,
+    envFile: false,
     define: defineProd,
     build: {
       outDir: distDir,
@@ -109,7 +119,13 @@ async function main() {
   // 5. Copy static public assets (manifest.json + icons)
   cpSync(resolve(rootDir, 'public'), distDir, { recursive: true });
 
-  console.log('✓ Approval Lens built to dist/');
+  const manifestPath = resolve(distDir, 'manifest.json');
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  manifest.name += restricted ? ' — Sepolia Closed Beta' : ' — Development';
+  manifest.action.default_title = manifest.name;
+  if (!restricted) manifest.version_name += '-dev';
+  writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
+  console.log('✓ Built', manifest.name, 'to', distDir);
 }
 
 main().catch((err) => {

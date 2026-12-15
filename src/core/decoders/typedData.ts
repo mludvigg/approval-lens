@@ -36,7 +36,7 @@ function parseBigIntSafe(value: unknown): bigint | null {
   return null;
 }
 
-function extractTypedDataPayload(params: unknown[]): ParsedTypedData | null {
+export function extractTypedDataPayload(params: unknown[]): ParsedTypedData | null {
   // Standard eth_signTypedData_v4 params: [signerAddress, jsonStringOrObject]
   // Some legacy dApps pass [jsonStringOrObject, signerAddress]
   for (const candidate of params) {

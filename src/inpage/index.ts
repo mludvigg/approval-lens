@@ -4,9 +4,11 @@ import {
   CHANNEL,
   deepFreeze,
   hashRpcPayload,
+  INSPECTION_TTL_MS,
   isInterceptedMethod,
   safeClone,
   type ContentDecisionMessage,
+  type InpageCancelMessage,
   type InpageInspectMessage,
 } from '../shared/protocol';
 import type { InterceptedMethod, UserDecision } from '../core/types';
@@ -45,6 +47,10 @@ interface EIP1193Provider {
   isMetaMask?: boolean;
   isRabby?: boolean;
   providers?: EIP1193Provider[];
+  on?: (event: string, listener: (...args: unknown[]) => void) => unknown;
+  addListener?: (event: string, listener: (...args: unknown[]) => void) => unknown;
+  removeListener?: (event: string, listener: (...args: unknown[]) => void) => unknown;
+  off?: (event: string, listener: (...args: unknown[]) => void) => unknown;
   [key: string]: unknown;
 }
 
@@ -52,9 +58,10 @@ interface PendingResolver {
   expectedPayloadHash: string;
   resolve: (decision: { decision: UserDecision; reason?: string }) => void;
   timer: number;
+  cleanup: () => void;
 }
 
-const REQUEST_TIMEOUT_MS = 5 * 60 * 1000;
+const REQUEST_TIMEOUT_MS = INSPECTION_TTL_MS;
 const BRIDGE_PAIR_TIMEOUT_MS = 2_000;
 
 const pendingRequests = new SafeMap<string, PendingResolver>();
@@ -115,6 +122,7 @@ function handlePrivatePortMessage(event: MessageEvent): void {
   if (!pending) return;
 
   safeClearTimeout(pending.timer);
+  pending.cleanup();
   pendingRequests.delete(data.requestId);
 
   if (data.decision === 'ALLOW') {
@@ -211,11 +219,57 @@ function waitForPrivateBridgePort(): Promise<MessagePort | null> {
   });
 }
 
+function subscribeWalletInterruptEvents(
+  provider: EIP1193Provider,
+  onInterrupt: () => void,
+): () => void {
+  const events = ['accountsChanged', 'chainChanged', 'disconnect'] as const;
+  const attach =
+    typeof provider.on === 'function'
+      ? provider.on.bind(provider)
+      : typeof provider.addListener === 'function'
+        ? provider.addListener.bind(provider)
+        : null;
+  if (!attach) return () => {};
+
+  const detach =
+    typeof provider.removeListener === 'function'
+      ? provider.removeListener.bind(provider)
+      : typeof provider.off === 'function'
+        ? provider.off.bind(provider)
+        : null;
+
+  const listener = () => {
+    onInterrupt();
+  };
+
+  for (let i = 0; i < events.length; i += 1) {
+    try {
+      attach(events[i], listener);
+    } catch {
+      // Ignore provider event registration errors
+    }
+  }
+
+  return () => {
+    if (!detach) return;
+    for (let i = 0; i < events.length; i += 1) {
+      try {
+        detach(events[i], listener);
+      } catch {
+        // Ignore
+      }
+    }
+  };
+}
+
 async function requestInspection(
+  provider: EIP1193Provider,
   method: InterceptedMethod,
   frozenParams: unknown[],
   walletName: string,
   chainIdHex?: string,
+  account?: string,
 ): Promise<{ decision: UserDecision; reason?: string }> {
   const port = await waitForPrivateBridgePort();
   if (!port) {
@@ -227,35 +281,67 @@ async function requestInspection(
 
   const requestId = generateRequestId();
   const payloadHash = await hashRpcPayload(method, frozenParams);
+  const expiresAt = Date.now() + REQUEST_TIMEOUT_MS;
 
   return new SafePromise((resolve) => {
+    let cleanupEvents = () => {};
     const timer = safeSetTimeout(() => {
+      cleanupEvents();
       pendingRequests.delete(requestId);
       resolve({ decision: 'BLOCK', reason: 'Approval Lens inspection timed out (fail-closed).' });
     }, REQUEST_TIMEOUT_MS);
+
+    cleanupEvents = subscribeWalletInterruptEvents(provider, () => {
+      const pending = pendingRequests.get(requestId);
+      if (!pending) return;
+      safeClearTimeout(pending.timer);
+      pending.cleanup();
+      pendingRequests.delete(requestId);
+
+      const cancelMsg: InpageCancelMessage = {
+        channel: CHANNEL,
+        direction: 'TO_CONTENT',
+        type: 'CANCEL_INSPECTION',
+        requestId,
+      };
+      try {
+        safePortPostMessage.call(port, cancelMsg);
+      } catch {
+        // Ignore bridge post errors on cancellation
+      }
+
+      pending.resolve({
+        decision: 'BLOCK',
+        reason: 'Review interrupted because wallet account, network, or connection changed.',
+      });
+    });
 
     pendingRequests.set(requestId, {
       expectedPayloadHash: payloadHash,
       resolve,
       timer,
+      cleanup: cleanupEvents,
     });
 
     const message: InpageInspectMessage = {
       channel: CHANNEL,
       direction: 'TO_CONTENT',
       type: 'INSPECT_REQUEST',
+      expiresAt,
       requestId,
       method,
       params: frozenParams,
       payloadHash,
       walletName,
       chainIdHex,
+      account,
     };
 
     try {
       safePortPostMessage.call(port, message);
     } catch {
       safeClearTimeout(timer);
+      cleanupEvents();
       pendingRequests.delete(requestId);
       resolve({
         decision: 'BLOCK',
@@ -266,16 +352,47 @@ async function requestInspection(
 }
 
 async function resolveChainId(provider: EIP1193Provider): Promise<string | undefined> {
+  try {
+    const cid = await provider.request({ method: 'eth_chainId' });
+    if (typeof cid === 'string' && cid.length > 0) return cid;
+  } catch {
+    // Fallback to provider.chainId property
+  }
   if (typeof provider.chainId === 'string' && provider.chainId.startsWith('0x')) {
     return provider.chainId;
   }
+  return undefined;
+}
+
+async function resolveActiveAccount(provider: EIP1193Provider): Promise<string | undefined> {
   try {
-    const cid = await provider.request({ method: 'eth_chainId' });
-    if (typeof cid === 'string') return cid;
+    const accounts = await provider.request({ method: 'eth_accounts' });
+    if (
+      safeIsArray(accounts) &&
+      typeof accounts[0] === 'string' &&
+      /^0x[0-9a-fA-F]{40}$/.test(accounts[0])
+    ) {
+      return accounts[0].toLowerCase();
+    }
   } catch {
     // Non-fatal
   }
   return undefined;
+}
+
+async function verifyPreHandoffContext(
+  provider: EIP1193Provider,
+  expectedChainIdHex?: string,
+  expectedAccount?: string,
+): Promise<boolean> {
+  const [currentChainIdHex, currentAccount] = await SafePromise.all([
+    resolveChainId(provider),
+    resolveActiveAccount(provider),
+  ]);
+  return (
+    (expectedChainIdHex ?? '').toLowerCase() === (currentChainIdHex ?? '').toLowerCase() &&
+    (expectedAccount ?? '').toLowerCase() === (currentAccount ?? '').toLowerCase()
+  );
 }
 
 /**
@@ -324,17 +441,28 @@ function wrapProvider(provider: EIP1193Provider, explicitWalletName?: string): E
 
           // TOCTOU mitigation: deep-clone & freeze params BEFORE inspection
           const frozenParams = deepFreeze(safeClone(normalizeParams(args.params)));
-          const chainIdHex = await resolveChainId(target);
+          const [chainIdHex, account] = await SafePromise.all([
+            resolveChainId(target),
+            resolveActiveAccount(target),
+          ]);
 
           const outcome = await requestInspection(
+            target,
             args.method,
             frozenParams,
             walletName,
             chainIdHex,
+            account,
           );
 
           if (outcome.decision !== 'ALLOW') {
             throw createBlockedError(outcome.reason);
+          }
+
+          if (!(await verifyPreHandoffContext(target, chainIdHex, account))) {
+            throw createBlockedError(
+              'Wallet account or network changed before handoff (fail-closed).',
+            );
           }
 
           // Forward the exact frozen snapshot the user reviewed
@@ -370,19 +498,30 @@ function wrapProvider(provider: EIP1193Provider, explicitWalletName?: string): E
           }
 
           const frozenParams = deepFreeze(safeClone(normalizeParams(payload.params)));
-          void resolveChainId(target).then((chainIdHex) =>
-            requestInspection(
-              payload.method as InterceptedMethod,
-              frozenParams,
-              walletName,
-              chainIdHex,
-            ).then((outcome) => {
-              if (outcome.decision !== 'ALLOW') {
-                cb(createBlockedError(outcome.reason));
-                return;
-              }
-              target.sendAsync!({ ...payload, params: safeClone(frozenParams) }, cb);
-            }),
+          void SafePromise.all([resolveChainId(target), resolveActiveAccount(target)]).then(
+            ([chainIdHex, account]) =>
+              requestInspection(
+                target,
+                payload.method as InterceptedMethod,
+                frozenParams,
+                walletName,
+                chainIdHex,
+                account,
+              ).then(async (outcome) => {
+                if (outcome.decision !== 'ALLOW') {
+                  cb(createBlockedError(outcome.reason));
+                  return;
+                }
+                if (!(await verifyPreHandoffContext(target, chainIdHex, account))) {
+                  cb(
+                    createBlockedError(
+                      'Wallet account or network changed before handoff (fail-closed).',
+                    ),
+                  );
+                  return;
+                }
+                target.sendAsync!({ ...payload, params: safeClone(frozenParams) }, cb);
+              }),
           );
         };
       }

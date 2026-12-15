@@ -1,11 +1,13 @@
 {
   "name": "approval-lens",
-  "version": "0.5.0-beta",
+  "version": "0.5.0-rc.1",
   "private": true,
   "type": "module",
   "description": "Local-first Chrome MV3 extension that inspects and explains Web3 approvals and signatures before you sign.",
   "scripts": {
-    "build": "node scripts/build.mjs",
+    "build": "npm run build:dev && npm run build:beta",
+    "build:dev": "node scripts/build.mjs --dev",
+    "build:beta": "node scripts/build.mjs --beta",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",

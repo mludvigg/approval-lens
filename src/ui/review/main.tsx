@@ -21,6 +21,7 @@ import {
 import { checkMaliciousAddress, lookupKnownContract } from '../../core/reputation';
 import { buildSanitizedReport, renderHtmlReport } from '../../core/report';
 import type { ExtensionSettings, InspectionResult, UserDecision } from '../../core/types';
+import { RESTRICTED_BETA } from '../../shared/protocol';
 import {
   CheckIcon,
   CopyIcon,
@@ -102,6 +103,9 @@ function ReviewApp() {
 
   const [result, setResult] = useState<InspectionResult | null>(null);
   const [inspectionSettings, setInspectionSettings] = useState<ExtensionSettings | null>(null);
+  const [interrupted, setInterrupted] = useState(false);
+  const [onboardingChecked, setOnboardingChecked] = useState(false);
+  const [acknowledgingBeta, setAcknowledgingBeta] = useState(false);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [acknowledgedDanger, setAcknowledgedDanger] = useState(false);
@@ -150,6 +154,17 @@ function ReviewApp() {
       if (disposed) return;
       try {
         port = chrome.runtime.connect({ name: 'approval-lens-review-keepalive' });
+        port.onMessage.addListener((incoming: unknown) => {
+          if (
+            incoming &&
+            typeof incoming === 'object' &&
+            (incoming as { type?: string; requestId?: string }).type ===
+              'INSPECTION_INTERRUPTED' &&
+            (incoming as { requestId?: string }).requestId === requestId
+          ) {
+            setInterrupted(true);
+          }
+        });
         port.onDisconnect.addListener(() => {
           port = null;
           if (!disposed) {
@@ -175,10 +190,17 @@ function ReviewApp() {
       .then(
         (
           resp:
-            | { result?: InspectionResult | null; settings?: ExtensionSettings }
+            | {
+                result?: InspectionResult | null;
+                settings?: ExtensionSettings;
+                interrupted?: boolean;
+              }
             | undefined,
         ) => {
           setResult(resp?.result ?? null);
+          if (resp?.interrupted) {
+            setInterrupted(true);
+          }
           if (resp?.settings) {
             setInspectionSettings(resp.settings);
             if (isThemePreference(resp.settings.theme)) {
@@ -208,12 +230,35 @@ function ReviewApp() {
   const submitDecision = async (decision: UserDecision) => {
     if (!requestId || submitting) return;
     setSubmitting(true);
-    await chrome.runtime.sendMessage({
+    const resp = (await chrome.runtime.sendMessage({
       type: 'SUBMIT_DECISION',
       requestId,
       decision,
-    });
-    window.close();
+    })) as { ok?: boolean } | undefined;
+    if (decision === 'ALLOW' && resp?.ok === false) {
+      setSubmitting(false);
+      setResult(null);
+      return;
+    }
+    setTimeout(() => {
+      window.close();
+    }, 60);
+  };
+
+  const confirmBetaOnboarding = async () => {
+    if (!onboardingChecked || acknowledgingBeta) return;
+    setAcknowledgingBeta(true);
+    try {
+      const resp = (await chrome.runtime.sendMessage({
+        type: 'ACKNOWLEDGE_BETA',
+        requestId: requestId || undefined,
+      })) as { ok?: boolean; settings?: ExtensionSettings } | undefined;
+      if (resp?.ok && resp.settings) {
+        setInspectionSettings(resp.settings);
+      }
+    } finally {
+      setAcknowledgingBeta(false);
+    }
   };
 
   const renderHeader = () => (
@@ -267,18 +312,100 @@ function ReviewApp() {
     );
   }
 
+  if (interrupted) {
+    return (
+      <main className="app-shell">
+        <div className="inspection-sheet">
+          {renderHeader()}
+          <section className="decision-card" role="alert" style={{ marginTop: 16 }}>
+            <h1 className="request-title-main" style={{ fontSize: 16 }}>
+              {msg.interruptedTitle}
+            </h1>
+            <p className="muted" style={{ margin: 0 }}>
+              {msg.interruptedDesc}
+            </p>
+            <div className="btn-row btn-row-single" style={{ marginTop: 6 }}>
+              <button
+                type="button"
+                className="btn-block-calm"
+                onClick={() => window.close()}
+              >
+                {msg.closeWindowBtn}
+              </button>
+            </div>
+          </section>
+        </div>
+      </main>
+    );
+  }
+
   if (!result) {
     return (
       <main className="app-shell">
         <div className="inspection-sheet">
           {renderHeader()}
-          <section className="decision-card" style={{ marginTop: 16 }}>
+          <section className="decision-card" role="alert" style={{ marginTop: 16 }}>
             <h1 className="request-title-main" style={{ fontSize: 16 }}>
               {msg.expiredTitle}
             </h1>
             <p className="muted" style={{ margin: 0 }}>
               {msg.expiredDesc}
             </p>
+            <div className="btn-row btn-row-single" style={{ marginTop: 6 }}>
+              <button
+                type="button"
+                className="btn-block-calm"
+                onClick={() => window.close()}
+              >
+                {msg.closeWindowBtn}
+              </button>
+            </div>
+          </section>
+        </div>
+      </main>
+    );
+  }
+
+  const requiresBetaOnboarding =
+    RESTRICTED_BETA && !inspectionSettings?.betaAcknowledged;
+  if (requiresBetaOnboarding) {
+    return (
+      <main className="app-shell">
+        <div className="inspection-sheet">
+          {renderHeader()}
+          <section className="onboarding-card" style={{ marginTop: 14 }}>
+            <span className="focal-eyebrow">{msg.betaOnboardingEyebrow}</span>
+            <h1 className="request-title-main" style={{ fontSize: 16, margin: 0 }}>
+              {msg.betaOnboardingTitle}
+            </h1>
+            <p className="onboarding-body">{msg.betaOnboardingBody}</p>
+            <p className="onboarding-scope">{msg.betaOnboardingScopeNote}</p>
+            <label className="onboarding-ack-box">
+              <input
+                type="checkbox"
+                checked={onboardingChecked}
+                onChange={(e) => setOnboardingChecked(e.target.checked)}
+              />
+              <span>{msg.betaOnboardingCheckbox}</span>
+            </label>
+            <div className="btn-row">
+              <button
+                type="button"
+                className="btn-block-calm"
+                disabled={submitting}
+                onClick={() => submitDecision('BLOCK')}
+              >
+                {msg.blockRequestCalm}
+              </button>
+              <button
+                type="button"
+                className="btn-allow-brand"
+                disabled={!onboardingChecked || acknowledgingBeta}
+                onClick={confirmBetaOnboarding}
+              >
+                {msg.betaOnboardingContinue}
+              </button>
+            </div>
           </section>
         </div>
       </main>
@@ -289,9 +416,11 @@ function ReviewApp() {
   const sortedFindings = sortFindingsBySeverity(result.findings);
   const riskCount = sortedFindings.filter((f) => f.severity !== 'INFO').length;
   const isUnderstood = result.verdict === 'UNDERSTOOD';
+  const isPolicyBlocked = Boolean(result.blockedByNetworkPolicy);
   const requiresDangerAck =
-    result.verdict === 'KNOWN_MALICIOUS' ||
-    sortedFindings.some((f) => f.severity === 'CRITICAL');
+    !isPolicyBlocked &&
+    (result.verdict === 'KNOWN_MALICIOUS' ||
+      sortedFindings.some((f) => f.severity === 'CRITICAL'));
 
   const originHost = request.origin.replace(/^https?:\/\//, '');
   const reqHeader = getLocalizedRequestHeader(decoded, originHost, locale);
@@ -827,33 +956,43 @@ function ReviewApp() {
 
         {/* Level 6: Finding-Accurate Critical Acknowledgment & Decision Footer */}
         <footer className="actions-bar">
-          {requiresDangerAck && (
-            <label className="ack-box">
-              <input
-                type="checkbox"
-                checked={acknowledgedDanger}
-                onChange={(e) => setAcknowledgedDanger(e.target.checked)}
-              />
-              <span>{ackCopy}</span>
-            </label>
+          {isPolicyBlocked ? (
+            <div className="policy-alert-banner" role="alert">
+              {msg.sepoliaPolicyAlert}
+            </div>
+          ) : (
+            requiresDangerAck && (
+              <label className="ack-box">
+                <input
+                  type="checkbox"
+                  checked={acknowledgedDanger}
+                  onChange={(e) => setAcknowledgedDanger(e.target.checked)}
+                />
+                <span>{ackCopy}</span>
+              </label>
+            )
           )}
-          <div className="btn-row">
+          <div className={`btn-row ${isPolicyBlocked ? 'btn-row-single' : ''}`}>
             <button
               type="button"
-              className={isUnderstood ? 'btn-block-calm' : 'btn-block-danger'}
+              className={isUnderstood && !isPolicyBlocked ? 'btn-block-calm' : 'btn-block-danger'}
               disabled={submitting}
               onClick={() => submitDecision('BLOCK')}
             >
-              {isUnderstood ? msg.blockRequestCalm : msg.blockRequestRecommended}
+              {isUnderstood && !isPolicyBlocked
+                ? msg.blockRequestCalm
+                : msg.blockRequestRecommended}
             </button>
-            <button
-              type="button"
-              className={isUnderstood ? 'btn-allow-brand' : 'btn-allow-cautious'}
-              disabled={submitting || (requiresDangerAck && !acknowledgedDanger)}
-              onClick={() => submitDecision('ALLOW')}
-            >
-              {msg.proceedToWallet}
-            </button>
+            {!isPolicyBlocked && (
+              <button
+                type="button"
+                className={isUnderstood ? 'btn-allow-brand' : 'btn-allow-cautious'}
+                disabled={submitting || (requiresDangerAck && !acknowledgedDanger)}
+                onClick={() => submitDecision('ALLOW')}
+              >
+                {msg.proceedToWallet}
+              </button>
+            )}
           </div>
         </footer>
       </div>

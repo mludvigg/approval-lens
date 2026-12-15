@@ -8,6 +8,8 @@
     "build": "npm run build:dev && npm run build:beta",
     "build:dev": "node scripts/build.mjs --dev",
     "build:beta": "node scripts/build.mjs --beta",
+    "package:beta": "node scripts/package-beta.mjs",
+    "verify:beta": "node scripts/verify-packaged-beta.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",

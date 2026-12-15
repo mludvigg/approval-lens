@@ -37,7 +37,7 @@
   --surface-subtle: #f4efe6;
 
   --text: #25221d; /* Espresso — 14.83:1 on Porcelain */
-  --muted: #746d63; /* Warm Stone — 4.78:1 AA on Porcelain */
+  --muted: #6b6359; /* Warm Stone — 5.54:1 AA on Porcelain, 5.17:1 AA on Subtle #F4EFE6 */
   --muted-on-pod: #675e53; /* Deep Stone — 5.21:1 AA on Oat #EEE8DC */
 
   --divider: rgba(37, 34, 29, 0.10);

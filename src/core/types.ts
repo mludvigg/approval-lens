@@ -34,7 +34,7 @@ export interface NetworkLogEntry {
   timestamp: string;
   target: string;
   purpose: string;
-  status: 'ok' | 'error' | 'skipped';
+  status: 'ok' | 'error' | 'skipped' | 'cached';
   detail?: string;
 }
 

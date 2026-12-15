@@ -62,4 +62,118 @@ describe('Sanitized Report Generation & XSS Escaping', () => {
     expect(html).not.toContain('SECRET123');
     expect(html).toContain('Approval Lens — Sanitized Inspection Report');
   });
+
+  it('redacts active account across decodedArgs, rawPreview, self-transfers, and embedded URL tokens while preserving counterparty addresses', async () => {
+    const activeWallet = '0x1111111111111111111111111111111111111111';
+    const siweText =
+      'app.example.org wants you to sign in with your Ethereum account:\n' +
+      activeWallet +
+      '\n\nURI: https://app.example.org/auth/callback?secret_nonce=998877#session';
+    const hexMsg =
+      '0x' +
+      Array.from(new TextEncoder().encode(siweText), (b) => b.toString(16).padStart(2, '0')).join(
+        '',
+      );
+
+    const siweRes = await analyzeRequest({
+      requestId: 'redact-siwe-1',
+      createdAt: '2026-12-15T00:00:00.000Z',
+      method: 'personal_sign',
+      params: [hexMsg, activeWallet],
+      payloadHash: '1111'.repeat(16),
+      origin: 'https://app.example.org/login?jwt=SUPER_SECRET',
+      account: activeWallet,
+    });
+
+    const siweReport = buildSanitizedReport(siweRes, 'BLOCK');
+    const serialized = JSON.stringify(siweReport);
+    expect(serialized).not.toContain(activeWallet);
+    expect(serialized).not.toContain('998877');
+    expect(serialized).not.toContain('SUPER_SECRET');
+    expect(siweReport.decoded.rawPreview).toContain('0x1111...1111 (redacted)');
+
+    // Third-party spender & token contract MUST remain intact for security triage
+    const spender = '0xbad0000000000000000000000000000000000bad';
+    const selfTx = await analyzeRequest({
+      requestId: 'redact-tx-2',
+      createdAt: '2026-12-15T00:00:00.000Z',
+      method: 'eth_sendTransaction',
+      params: [{ from: activeWallet, to: spender, value: '0x100' }],
+      payloadHash: '2222'.repeat(16),
+      origin: 'https://app.example.org',
+      account: activeWallet,
+    });
+    const txReport = buildSanitizedReport(selfTx, 'BLOCK');
+    expect(txReport.decoded.recipient?.toLowerCase()).toBe(spender);
+    expect(JSON.stringify(txReport)).not.toContain(activeWallet);
+  });
+});
+
+describe('Truthful External Query Accounting (Session ABI Cache vs. Network Calls)', () => {
+  it('does not count Sourcify session-cache hits or locally rejected custom RPC URLs as executed network queries', async () => {
+    const { countExecutedExternalQueries } = await import('../src/core/abiLookup');
+    const { encodeFunctionData, parseAbi } = await import('viem');
+
+    const customAbi = parseAbi(['function depositStake(uint256 poolId)']);
+    const calldata = encodeFunctionData({
+      abi: customAbi,
+      functionName: 'depositStake',
+      args: [7n],
+    });
+
+    const abiCache = new Map();
+    let networkCalls = 0;
+    const mockFetch: typeof fetch = async () => {
+      networkCalls += 1;
+      return new Response(
+        JSON.stringify({
+          abi: customAbi,
+          match: 'exact_match',
+          compilation: { name: 'StakingPool' },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    };
+
+    const req = {
+      requestId: 'cache-count-1',
+      createdAt: '2026-12-15T00:00:00.000Z',
+      method: 'eth_sendTransaction' as const,
+      params: [{ to: '0x2222222222222222222222222222222222222222', data: calldata }],
+      payloadHash: '3333'.repeat(16),
+      origin: 'https://staking.example.org',
+      chainIdHex: '0xaa36a7',
+    };
+
+    // 1. Cold cache: 1 real Sourcify query executed
+    const first = await analyzeRequest(req, {
+      abiLookupEnabled: true,
+      abiCache,
+      fetchImpl: mockFetch,
+    });
+    expect(networkCalls).toBe(1);
+    expect(countExecutedExternalQueries(first.networkLog)).toBe(1);
+
+    // 2. Warm cache: 0 new network calls -> countExecutedExternalQueries MUST be 0
+    const second = await analyzeRequest(req, {
+      abiLookupEnabled: true,
+      abiCache,
+      fetchImpl: mockFetch,
+    });
+    expect(networkCalls).toBe(1);
+    expect(second.networkLog.some((e) => e.status === 'cached')).toBe(true);
+    expect(countExecutedExternalQueries(second.networkLog)).toBe(0);
+
+    // 3. Locally rejected unsafe custom RPC URL (http://) with no fallback chain -> 0 network calls
+    const rejectedRpc = await analyzeRequest(
+      { ...req, chainIdHex: '0x999999' },
+      {
+        rpcEnrichmentEnabled: true,
+        customRpcUrl: 'http://127.0.0.1:8545',
+        fetchImpl: mockFetch,
+      },
+    );
+    expect(networkCalls).toBe(1);
+    expect(countExecutedExternalQueries(rejectedRpc.networkLog)).toBe(0);
+  });
 });

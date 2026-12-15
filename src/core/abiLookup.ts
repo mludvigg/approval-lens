@@ -5,6 +5,28 @@ import type { DecodedArgEntry, NetworkLogEntry } from './types';
 
 const MAX_ABI_RESPONSE_CHARS = 524_288; // 512 KB hard cap
 
+const LOCAL_LOG_TARGETS = new Set([
+  'local-only',
+  'session-cache',
+  'none',
+  'custom-rpc-rejected',
+]);
+
+/**
+ * Counts only actual outbound network queries executed during an inspection,
+ * excluding skipped local-only entries, in-memory session-cache hits, and
+ * locally rejected custom RPC URLs.
+ */
+export function countExecutedExternalQueries(
+  networkLog: readonly NetworkLogEntry[],
+): number {
+  return networkLog.filter(
+    (entry) =>
+      (entry.status === 'ok' || entry.status === 'error') &&
+      !LOCAL_LOG_TARGETS.has(entry.target),
+  ).length;
+}
+
 export interface AbiLookupOutcome {
   source: 'sourcify' | 'fourbyte';
   abiSource: 'sourcify_exact' | 'sourcify_partial' | 'fourbyte_unverified';
@@ -211,8 +233,8 @@ export async function lookupAbiAndDecode(
         networkLog.push({
           timestamp: new Date().toISOString(),
           target: 'session-cache',
-          purpose: `Reused cached Sourcify lookup for ${addr.slice(0, 10)}…`,
-          status: 'ok',
+          purpose: `Reused cached Sourcify lookup for ${addr.slice(0, 10)}… (0 network bytes)`,
+          status: 'cached',
         });
       } else {
         const url = `https://sourcify.dev/server/v2/contract/${params.chainId}/${addr}?fields=abi`;
@@ -269,6 +291,12 @@ export async function lookupAbiAndDecode(
     if (params.cache?.has(cacheKey)) {
       const cached = params.cache.get(cacheKey);
       matchedSig = typeof cached === 'string' ? cached : null;
+      networkLog.push({
+        timestamp: new Date().toISOString(),
+        target: 'session-cache',
+        purpose: `Reused cached 4-byte selector lookup (${selector}, 0 network bytes)`,
+        status: 'cached',
+      });
     } else {
       const url = `https://api.4byte.sourcify.dev/signature-database/v1/lookup?function=${selector}&filter=true`;
       const { json } = await fetchJsonWithTimeout(

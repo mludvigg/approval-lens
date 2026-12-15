@@ -136,3 +136,113 @@ test('rechecks a silently changed account before wallet handoff', async () => {
   expect(await outcome).toBe('4001');
   expect(await page.evaluate(() => window.fixture.forwarded)).toBe(0);
 });
+
+test('verifies WCAG AA contrast, keyboard navigation, reduced-motion, and localized error/expired states', async () => {
+  const popup = await context.newPage();
+  await popup.goto(base + '/popup.html');
+  await expect(popup.getByRole('checkbox')).toBeVisible();
+
+  // 1. Keyboard-only onboarding navigation & focus-visible outline
+  await popup.keyboard.press('Tab');
+  const focusOutline = await popup.evaluate(() => {
+    const el = document.activeElement;
+    return el ? getComputedStyle(el).outlineStyle : 'none';
+  });
+  expect(focusOutline).not.toBe('none');
+  await popup.keyboard.press('Space');
+  await popup.keyboard.press('Tab');
+  await popup.keyboard.press('Enter');
+  await expect(popup.locator('.protection-title')).toContainText('Sepolia');
+
+  // 2. Open an active review window and verify WCAG 2.2 AA contrast (>= 4.5:1) in Warm Oat Light & Nocturne Dark
+  const { review, outcome } = await start();
+  await review.setViewportSize({ width: 520, height: 760 });
+  await review.getByRole('button', { name: 'Technical evidence' }).click();
+
+  const checkContrast = async (targetPage: Page) =>
+    targetPage.evaluate(() => {
+      function parseRgb(str: string): [number, number, number, number] {
+        const m = str.match(/rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\)/);
+        if (!m) return [0, 0, 0, 0];
+        return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])];
+      }
+      function effectiveBg(el: Element | null): [number, number, number] {
+        let cur: Element | null = el;
+        while (cur) {
+          const [r, g, b, a] = parseRgb(getComputedStyle(cur).backgroundColor);
+          if (a >= 0.95) return [r, g, b];
+          cur = cur.parentElement;
+        }
+        const [r, g, b] = parseRgb(getComputedStyle(document.body).backgroundColor);
+        return [r, g, b];
+      }
+      function lum([r, g, b]: [number, number, number]): number {
+        const lin = [r, g, b].map((v) => {
+          const s = v / 255;
+          return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+      }
+      function ratio(fg: [number, number, number], bg: [number, number, number]): number {
+        const l1 = Math.max(lum(fg), lum(bg));
+        const l2 = Math.min(lum(fg), lum(bg));
+        return (l1 + 0.05) / (l2 + 0.05);
+      }
+
+      const selectors = [
+        '.request-title-main',
+        '.impact-body',
+        '.scope-disclosure-line',
+        '.privacy-exec-note',
+        '.forensic-ledger .kv-label',
+        '.forensic-ledger .kv-val',
+        '.forensic-ledger .list-plain li',
+      ];
+      const violations: string[] = [];
+      for (const sel of selectors) {
+        for (const node of Array.from(document.querySelectorAll(sel))) {
+          const rect = node.getBoundingClientRect();
+          if (rect.width === 0 || rect.height === 0) continue;
+          const [r, g, b] = parseRgb(getComputedStyle(node).color);
+          const bg = effectiveBg(node);
+          const cr = ratio([r, g, b], bg);
+          if (cr < 4.5) {
+            violations.push(`${sel}: ${cr.toFixed(2)}:1`);
+          }
+        }
+      }
+      return violations;
+    });
+
+  expect(await checkContrast(review)).toEqual([]);
+
+  // Switch to Nocturne Dark via quick preferences popover, test Escape close, and re-verify AA contrast
+  await review.getByRole('button', { name: /Language & appearance/i }).click();
+  await review.getByRole('button', { name: 'Dark', exact: true }).click();
+  await review.keyboard.press('Escape');
+  await expect(review.getByRole('dialog')).toHaveCount(0);
+  expect(await checkContrast(review)).toEqual([]);
+
+  // 3. Reduced motion collapses CSS transition durations
+  await review.emulateMedia({ reducedMotion: 'reduce' });
+  const drawerTransitionSec = await review.evaluate(() => {
+    const el = document.querySelector('.drawer-grid');
+    return el ? Number.parseFloat(getComputedStyle(el).transitionDuration) : 1;
+  });
+  expect(drawerTransitionSec).toBeLessThanOrEqual(0.001);
+
+  // 4. Switch language to PT-BR & ES and verify interrupted alert localization, then expired view
+  await review.getByRole('button', { name: /Language & appearance/i }).click();
+  await review.getByRole('button', { name: 'PT', exact: true }).click();
+  await review.keyboard.press('Escape');
+  await page.evaluate(() => window.fixture.change('chainChanged'));
+  await expect(review.getByRole('alert')).toContainText('Revisão interrompida');
+  expect(await outcome).toBe('4001');
+
+  const expiredPage = await context.newPage();
+  await expiredPage.goto(base + '/review.html?id=nonexistent');
+  await expect(expiredPage.getByRole('alert')).toContainText('Nenhuma inspeção ativa');
+  await expiredPage.getByRole('button', { name: /Idioma e aparência/i }).click();
+  await expiredPage.getByRole('button', { name: 'ES', exact: true }).click();
+  await expect(expiredPage.getByRole('alert')).toContainText('No se encontró ninguna inspección activa');
+});

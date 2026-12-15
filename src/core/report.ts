@@ -1,4 +1,11 @@
-import type { InspectionResult, UserDecision } from './types';
+import { extractDisplayAccount } from './format';
+import type {
+  DecodedAction,
+  InspectionResult,
+  NetworkLogEntry,
+  RiskFinding,
+  UserDecision,
+} from './types';
 
 export interface SanitizedReport {
   schema: 'approval-lens-report/v1';
@@ -21,6 +28,9 @@ export interface SanitizedReport {
   redactionNotice: string;
 }
 
+const EVM_ADDRESS_GLOBAL_RE = /0x[0-9a-fA-F]{40}/g;
+const URL_IN_TEXT_RE = /https?:\/\/[^\s"'<>]+/g;
+
 function redactAddress(addr?: string): string | undefined {
   if (!addr || !/^0x[0-9a-fA-F]{40}$/.test(addr)) return addr;
   return `${addr.slice(0, 6)}...${addr.slice(-4)} (redacted)`;
@@ -34,14 +44,127 @@ function sanitizeOrigin(urlOrOrigin: string): string {
   }
 }
 
+function scrubUrlsAndSensitiveAddresses(
+  text: string,
+  sensitiveLowerAddrs: ReadonlySet<string>,
+): string {
+  const withoutUrlSecrets = text.replace(URL_IN_TEXT_RE, (rawUrl) => {
+    try {
+      return new URL(rawUrl).origin;
+    } catch {
+      return rawUrl.split('?')[0].split('#')[0];
+    }
+  });
+
+  if (sensitiveLowerAddrs.size === 0) return withoutUrlSecrets;
+  return withoutUrlSecrets.replace(EVM_ADDRESS_GLOBAL_RE, (matched) =>
+    sensitiveLowerAddrs.has(matched.toLowerCase())
+      ? `${matched.slice(0, 6)}...${matched.slice(-4)} (redacted)`
+      : matched,
+  );
+}
+
+function redactIfSensitiveAddress(
+  addr: string | undefined,
+  sensitiveLowerAddrs: ReadonlySet<string>,
+): string | undefined {
+  if (!addr) return addr;
+  if (/^0x[0-9a-fA-F]{40}$/.test(addr) && sensitiveLowerAddrs.has(addr.toLowerCase())) {
+    return redactAddress(addr);
+  }
+  return scrubUrlsAndSensitiveAddresses(addr, sensitiveLowerAddrs);
+}
+
+function sanitizeDecodedAction(
+  decoded: DecodedAction,
+  sensitiveLowerAddrs: ReadonlySet<string>,
+): DecodedAction {
+  return {
+    ...decoded,
+    summary: scrubUrlsAndSensitiveAddresses(decoded.summary, sensitiveLowerAddrs),
+    owner: decoded.owner
+      ? redactAddress(decoded.owner)
+      : undefined,
+    recipient: redactIfSensitiveAddress(decoded.recipient, sensitiveLowerAddrs),
+    rawPreview: decoded.rawPreview
+      ? scrubUrlsAndSensitiveAddresses(decoded.rawPreview, sensitiveLowerAddrs)
+      : undefined,
+    decodedArgs: decoded.decodedArgs?.map((arg) => ({
+      ...arg,
+      value: scrubUrlsAndSensitiveAddresses(arg.value, sensitiveLowerAddrs),
+    })),
+    subActions: decoded.subActions?.map((sub) =>
+      sanitizeDecodedAction(sub, sensitiveLowerAddrs),
+    ),
+    seaportDetails: decoded.seaportDetails
+      ? {
+          ...decoded.seaportDetails,
+          recipients: decoded.seaportDetails.recipients.map(
+            (r) => redactIfSensitiveAddress(r, sensitiveLowerAddrs) ?? r,
+          ),
+        }
+      : undefined,
+    cowOrderDetails: decoded.cowOrderDetails
+      ? {
+          ...decoded.cowOrderDetails,
+          receiver: redactIfSensitiveAddress(
+            decoded.cowOrderDetails.receiver,
+            sensitiveLowerAddrs,
+          ),
+        }
+      : undefined,
+  };
+}
+
+function sanitizeFindings(
+  findings: readonly RiskFinding[],
+  sensitiveLowerAddrs: ReadonlySet<string>,
+): RiskFinding[] {
+  return findings.map((f) => ({
+    ...f,
+    title: scrubUrlsAndSensitiveAddresses(f.title, sensitiveLowerAddrs),
+    explanation: scrubUrlsAndSensitiveAddresses(f.explanation, sensitiveLowerAddrs),
+    details: f.details
+      ? Object.fromEntries(
+          Object.entries(f.details).map(([k, v]) => [
+            k,
+            typeof v === 'string'
+              ? scrubUrlsAndSensitiveAddresses(v, sensitiveLowerAddrs)
+              : v,
+          ]),
+        )
+      : undefined,
+  }));
+}
+
+function sanitizeNetworkLog(
+  entries: readonly NetworkLogEntry[],
+  sensitiveLowerAddrs: ReadonlySet<string>,
+): NetworkLogEntry[] {
+  return entries.map((entry) => ({
+    ...entry,
+    purpose: scrubUrlsAndSensitiveAddresses(entry.purpose, sensitiveLowerAddrs),
+    detail: entry.detail
+      ? scrubUrlsAndSensitiveAddresses(entry.detail, sensitiveLowerAddrs)
+      : undefined,
+  }));
+}
+
 export function buildSanitizedReport(
   result: InspectionResult,
   decision?: UserDecision,
 ): SanitizedReport {
-  const sanitizedDecoded = {
-    ...result.decoded,
-    owner: redactAddress(result.decoded.owner),
-  };
+  const sensitiveLowerAddrs = new Set<string>();
+  const candidates = [
+    result.request.account,
+    result.decoded.owner,
+    extractDisplayAccount(result.request, result.decoded),
+  ];
+  for (const addr of candidates) {
+    if (addr && /^0x[0-9a-fA-F]{40}$/.test(addr)) {
+      sensitiveLowerAddrs.add(addr.toLowerCase());
+    }
+  }
 
   return {
     schema: 'approval-lens-report/v1',
@@ -49,7 +172,7 @@ export function buildSanitizedReport(
     reputationVersion: result.reputationVersion,
     decision,
     verdict: result.verdict,
-    headline: result.headline,
+    headline: scrubUrlsAndSensitiveAddresses(result.headline, sensitiveLowerAddrs),
     origin: sanitizeOrigin(result.request.origin),
     topLevelOrigin: result.request.topLevelOrigin
       ? sanitizeOrigin(result.request.topLevelOrigin)
@@ -58,13 +181,13 @@ export function buildSanitizedReport(
     method: result.request.method,
     chainIdHex: result.request.chainIdHex,
     payloadHash: result.request.payloadHash,
-    decoded: sanitizedDecoded,
-    findings: result.findings,
+    decoded: sanitizeDecodedAction(result.decoded, sensitiveLowerAddrs),
+    findings: sanitizeFindings(result.findings, sensitiveLowerAddrs),
     limitations: result.limitations,
     onChain: result.onChain,
-    networkLog: result.networkLog,
+    networkLog: sanitizeNetworkLog(result.networkLog, sensitiveLowerAddrs),
     redactionNotice:
-      'User wallet address (owner) redacted and URL query/fragment parameters stripped by default.',
+      'Active wallet/owner address occurrences redacted across decoded fields and URL paths/queries/fragments stripped. Target contracts, spenders, amounts, and payload SHA-256 are retained for security triage — verify personal message previews before sharing externally.',
   };
 }
 

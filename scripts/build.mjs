@@ -28,6 +28,7 @@ async function main() {
   await build({
     root: resolve(rootDir, 'src/ui'),
     base: './',
+    publicDir: false,
     envFile: false,
     define: defineProd,
     plugins: [react()],
@@ -48,6 +49,7 @@ async function main() {
   // 2. Build Background Service Worker (ES module)
   await build({
     root: rootDir,
+    publicDir: false,
     envFile: false,
     define: defineProd,
     build: {
@@ -71,6 +73,7 @@ async function main() {
   // 3. Build Isolated Content Script (self-contained IIFE)
   await build({
     root: rootDir,
+    publicDir: false,
     envFile: false,
     define: defineProd,
     build: {
@@ -95,6 +98,7 @@ async function main() {
   // 4. Build MAIN-world Inpage Interception Script (self-contained IIFE)
   await build({
     root: rootDir,
+    publicDir: false,
     envFile: false,
     define: defineProd,
     build: {
@@ -116,8 +120,12 @@ async function main() {
     logLevel: 'warn',
   });
 
-  // 5. Copy static public assets (manifest.json + icons)
-  cpSync(resolve(rootDir, 'public'), distDir, { recursive: true });
+  // 5. Copy static public assets (manifest.json + approved Optical O / wordmark icons, excluding retired assets & OS metadata)
+  cpSync(resolve(rootDir, 'public'), distDir, {
+    recursive: true,
+    filter: (src) =>
+      !src.endsWith('.DS_Store') && !src.endsWith('optical-crest-brandmark.svg'),
+  });
 
   const manifestPath = resolve(distDir, 'manifest.json');
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));

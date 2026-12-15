@@ -138,6 +138,9 @@ export interface UiMessages {
   tokenContractLabel: string;
   interactingWithLabel: string;
   deadlineLabel: string;
+  ethAttachedLabel: string;
+  minReceivedLabel: string;
+  zeroOutputFlag: string;
   orderBalanceLabel: string;
   seaportZeroBadge: (offerCount: number) => string;
   seaportPaidBadge: (offerCount: number, receiveCount: number) => string;
@@ -305,6 +308,9 @@ const MESSAGES: Record<Locale, UiMessages> = {
     tokenContractLabel: 'Token contract',
     interactingWithLabel: 'Target contract',
     deadlineLabel: 'Deadline / Expiry',
+    ethAttachedLabel: 'ETH attached',
+    minReceivedLabel: 'Min. received',
+    zeroOutputFlag: '0 output',
     orderBalanceLabel: 'Order balance',
     seaportZeroBadge: (offer) => `You give ${offer} · Receive 0`,
     seaportPaidBadge: (offer, rec) => `Offer ${offer} · Receive ${rec}`,
@@ -406,7 +412,7 @@ const MESSAGES: Record<Locale, UiMessages> = {
     loadingInspection: 'Inspecionando solicitação…',
     expiredTitle: 'Nenhuma inspeção ativa encontrada',
     expiredDesc: 'Esta inspeção já foi concluída ou expirou (proteção fail-closed).',
-    interruptedTitle: 'Revisão interrompida (review interrupted)',
+    interruptedTitle: 'Revisão interrompida',
     interruptedDesc:
       'A conta ativa, a rede ou a conexão da carteira mudou durante esta revisão. A solicitação foi bloqueada automaticamente — inicie uma nova solicitação.',
     closeWindowBtn: 'Fechar janela',
@@ -421,8 +427,8 @@ const MESSAGES: Record<Locale, UiMessages> = {
     betaOnboardingScopeNote:
       'O Approval Lens analisa permissões e assinaturas sem simulação completa da EVM; a ausência de alertas nunca garante que um contrato seja seguro.',
     betaOnboardingCheckbox:
-      'Confirmo que estou usando uma carteira descartável na Sepolia (disposable Sepolia test wallet) sem fundos reais.',
-    betaOnboardingContinue: 'Continue',
+      'Confirmo que estou usando uma carteira de teste descartável na Sepolia sem fundos reais.',
+    betaOnboardingContinue: 'Continuar',
     sepoliaPolicyAlert:
       'Bloqueado pela política do Closed Beta Sepolia: tanto a rede ativa da carteira quanto a solicitação devem estar comprovadamente vinculadas à Sepolia (chainId 11155111).',
 
@@ -481,6 +487,9 @@ const MESSAGES: Record<Locale, UiMessages> = {
     tokenContractLabel: 'Contrato do token',
     interactingWithLabel: 'Contrato alvo',
     deadlineLabel: 'Prazo / Expiração',
+    ethAttachedLabel: 'ETH anexado',
+    minReceivedLabel: 'Mín. recebido',
+    zeroOutputFlag: '0 de retorno',
     orderBalanceLabel: 'Balanço da ordem',
     seaportZeroBadge: (offer) => `Você entrega ${offer} · Recebe 0`,
     seaportPaidBadge: (offer, rec) => `Oferta ${offer} · Recebe ${rec}`,
@@ -582,7 +591,7 @@ const MESSAGES: Record<Locale, UiMessages> = {
     loadingInspection: 'Inspeccionando solicitud…',
     expiredTitle: 'No se encontró ninguna inspección activa',
     expiredDesc: 'Esta inspección ya finalizó o expiró (protección fail-closed).',
-    interruptedTitle: 'Revisión interrumpida (review interrupted)',
+    interruptedTitle: 'Revisión interrumpida',
     interruptedDesc:
       'La cuenta activa, la red o la conexión de la billetera cambió mientras esta revisión estaba abierta. La solicitud se bloqueó automáticamente — inicia una nueva solicitud.',
     closeWindowBtn: 'Cerrar ventana',
@@ -597,8 +606,8 @@ const MESSAGES: Record<Locale, UiMessages> = {
     betaOnboardingScopeNote:
       'Approval Lens analiza permisos y firmas sin simulación completa de EVM; la ausencia de alertas nunca garantiza que un contrato sea seguro.',
     betaOnboardingCheckbox:
-      'Confirmo que uso una billetera desechable en Sepolia (disposable Sepolia test wallet) sin fondos reales.',
-    betaOnboardingContinue: 'Continue',
+      'Confirmo que uso una billetera de prueba desechable en Sepolia sin fondos reales.',
+    betaOnboardingContinue: 'Continuar',
     sepoliaPolicyAlert:
       'Bloqueado por la política de Closed Beta en Sepolia: tanto la red activa de la billetera como la solicitud deben estar vinculadas verificablemente a Sepolia (chainId 11155111).',
 
@@ -657,6 +666,9 @@ const MESSAGES: Record<Locale, UiMessages> = {
     tokenContractLabel: 'Contrato del token',
     interactingWithLabel: 'Contrato destino',
     deadlineLabel: 'Vencimiento / Expiración',
+    ethAttachedLabel: 'ETH adjunto',
+    minReceivedLabel: 'Mín. recibido',
+    zeroOutputFlag: '0 retorno',
     orderBalanceLabel: 'Balance de la orden',
     seaportZeroBadge: (offer) => `Entregas ${offer} · Recibes 0`,
     seaportPaidBadge: (offer, rec) => `Ofreces ${offer} · Recibes ${rec}`,
@@ -1618,4 +1630,35 @@ export function getLocalizedAckCopy(result: InspectionResult, locale: Locale = '
     return 'I understand eth_sign signs an unformatted 32-byte hash whose actual effect cannot be determined and could authorize arbitrary actions.';
   }
   return 'I understand this request triggered a critical security finding whose safety cannot be guaranteed, and I choose to proceed.';
+}
+
+export function localizeRpcError(error: string, locale: Locale = 'en'): string {
+  if (locale === 'en' || !error) return error;
+
+  if (error.includes('must use HTTPS')) {
+    return locale === 'pt-BR'
+      ? 'A URL RPC personalizada deve usar HTTPS (https://) para evitar interceptação MITM.'
+      : 'La URL RPC personalizada debe usar HTTPS (https://) para evitar suplantación MITM.';
+  }
+  if (error.includes('embedded credentials')) {
+    return locale === 'pt-BR'
+      ? 'A URL RPC personalizada não pode conter credenciais embutidas.'
+      : 'La URL RPC personalizada no debe contener credenciales incrustadas.';
+  }
+  if (error.includes('localhost')) {
+    return locale === 'pt-BR'
+      ? 'A URL RPC personalizada não pode apontar para localhost.'
+      : 'La URL RPC personalizada no puede apuntar a localhost.';
+  }
+  if (error.includes('loopback, link-local, metadata, or private IP')) {
+    return locale === 'pt-BR'
+      ? 'A URL RPC personalizada não pode apontar para IPs privados, loopback, link-local ou metadados.'
+      : 'La URL RPC personalizada no puede apuntar a rangos IP privados, loopback, link-local o metadatos.';
+  }
+  if (error.includes('malformed') || error.includes('invalid') || error.includes('Invalid')) {
+    return locale === 'pt-BR'
+      ? 'A URL RPC personalizada é inválida.'
+      : 'La URL RPC personalizada no es válida.';
+  }
+  return error;
 }

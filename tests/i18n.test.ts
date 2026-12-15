@@ -239,4 +239,31 @@ describe('Approval Lens v0.5.0-rc — Optical Precision review helpers', () => {
       '0 external queries executed in this review',
     );
   });
+
+  it('localizes onboarding, expiration, interrupted, Sepolia policy, and custom-RPC error states across en, pt-BR, and es', async () => {
+    const { localizeRpcError } = await import('../src/core/i18n');
+
+    for (const locale of ['en', 'pt-BR', 'es'] as const) {
+      const m = getMessages(locale);
+      expect(m.betaOnboardingTitle.length).toBeGreaterThan(10);
+      expect(m.betaOnboardingCheckbox.toLowerCase()).toContain('sepolia');
+      expect(m.betaOnboardingContinue.length).toBeGreaterThan(4);
+      expect(m.expiredTitle.length).toBeGreaterThan(8);
+      expect(m.interruptedTitle.length).toBeGreaterThan(8);
+      expect(m.sepoliaPolicyAlert).toContain('Sepolia');
+      expect(m.ethAttachedLabel.length).toBeGreaterThan(3);
+      expect(m.minReceivedLabel.length).toBeGreaterThan(3);
+    }
+
+    expect(getMessages('pt-BR').interruptedTitle).toBe('Revisão interrompida');
+    expect(getMessages('es').interruptedTitle).toBe('Revisión interrumpida');
+    expect(getMessages('pt-BR').betaOnboardingContinue).toBe('Continuar');
+    expect(getMessages('es').betaOnboardingContinue).toBe('Continuar');
+
+    const httpsErr = 'Custom RPC URL must use HTTPS (https://) to prevent MITM spoofing.';
+    expect(localizeRpcError(httpsErr, 'pt-BR')).toContain('HTTPS');
+    expect(localizeRpcError(httpsErr, 'es')).toContain('HTTPS');
+    expect(localizeRpcError(httpsErr, 'pt-BR')).not.toBe(httpsErr);
+    expect(localizeRpcError(httpsErr, 'es')).not.toBe(httpsErr);
+  });
 });

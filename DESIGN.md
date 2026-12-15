@@ -44,7 +44,7 @@ Warm Oat Light is the default first-run appearance (`Light`, `Dark`, and `System
 | `--surface-pod` | `#EEE8DC` | **Oat** — Single focal measure / privacy mode pod | `12.99:1` with `--text` |
 | `--surface` | `#FFFFFF` | **White** — Elevated buttons, inputs, popovers | `15.90:1` with `--text` |
 | `--text` | `#25221D` | **Espresso** — Primary ink | AAA across all light surfaces |
-| `--muted` | `#746D63` | **Warm Stone** — Secondary ink on Porcelain/White | `4.78:1` AA on `#FAF7F2` |
+| `--muted` | `#6B6359` | **Warm Stone** — Secondary ink on Porcelain/Subtle/White | `5.54:1` AA on `#FAF7F2`, `5.17:1` AA on `#F4EFE6` |
 | `--muted-on-pod` | `#675E53` | **Deep Stone** — Secondary ink inside Oat `#EEE8DC` pods | `5.21:1` AA on `#EEE8DC` *(replaces `#746D63` `4.19:1`)* |
 | `--brand-graphic` | `#BF7957` | **Warm Bronze** — Original wordmark & `Optical O` graphic | `3.23:1` non-text graphic contrast |
 | `--brand-link` | `#854C32` | **Burnished Bronze** — Interactive text links & `:focus-visible` | `6.39:1` AA on Porcelain, `5.59:1` AA on Oat |

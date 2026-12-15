@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { countExecutedExternalQueries } from '../../core/abiLookup';
 import {
   buildPlainEnglishSummary,
   extractDisplayAccount,
@@ -473,7 +474,7 @@ function ReviewApp() {
   const abiConfigured =
     inspectionSettings?.abiLookupEnabled ??
     Boolean(decoded.abiSource && decoded.abiSource !== 'local');
-  const executedQueryCount = networkLog.filter((entry) => entry.status !== 'skipped').length;
+  const executedQueryCount = countExecutedExternalQueries(networkLog);
   const privacyExecutedLine = msg.privacyExecutedSummary(
     executedQueryCount,
     rpcConfigured,
@@ -784,17 +785,17 @@ function ReviewApp() {
 
                 {nativeValueHuman && decoded.kind !== 'NATIVE_TRANSFER' && (
                   <div className="detail-row">
-                    <span className="detail-label">ETH attached</span>
+                    <span className="detail-label">{msg.ethAttachedLabel}</span>
                     <span className="detail-val">{nativeValueHuman}</span>
                   </div>
                 )}
 
                 {decoded.cowOrderDetails && cowBuyHuman && (
                   <div className="detail-row">
-                    <span className="detail-label">Min. received</span>
+                    <span className="detail-label">{msg.minReceivedLabel}</span>
                     <span className="detail-val">
                       {decoded.cowOrderDetails.zeroBuyAmount ? (
-                        <span className="inline-flag">0 output</span>
+                        <span className="inline-flag">{msg.zeroOutputFlag}</span>
                       ) : (
                         <>
                           <span>{cowBuyHuman}</span>

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { buildPlainEnglishSummary } from '../../core/format';
-import { getMessages, isSupportedLocale } from '../../core/i18n';
+import { getMessages, isSupportedLocale, localizeRpcError } from '../../core/i18n';
 import { buildSanitizedReport, renderHtmlReport } from '../../core/report';
 import type { ExtensionSettings, HistoryRecord } from '../../core/types';
 import { RESTRICTED_BETA } from '../../shared/protocol';
@@ -420,7 +420,11 @@ function PopupApp() {
             </label>
           </div>
 
-          {rpcError && <div className="settings-feedback error">{rpcError}</div>}
+          {rpcError && (
+            <div className="settings-feedback error" role="alert">
+              {localizeRpcError(rpcError, locale)}
+            </div>
+          )}
           {savedNotice && (
             <div className="settings-feedback saved">{msg.settingsUpdated}</div>
           )}

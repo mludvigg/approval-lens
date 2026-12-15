@@ -465,12 +465,15 @@ chrome.runtime.onMessage.addListener(
             resolved.result,
             resolved.decision,
           );
-          if (resolved.windowId !== undefined) {
-            const winId = resolved.windowId;
-            setTimeout(() => {
-              chrome.windows.remove(winId).catch(() => {});
-            }, 60);
-          }
+        }
+        const winIdToClose = resolved?.windowId ?? sender.tab?.windowId;
+        if (
+          winIdToClose !== undefined &&
+          (normalizedDecision === 'BLOCK' || Boolean(resolved && !resolved.alreadyResolved))
+        ) {
+          setTimeout(() => {
+            chrome.windows.remove(winIdToClose).catch(() => {});
+          }, 60);
         }
         sendResponse({
           ok: Boolean(resolved && resolved.decision === normalizedDecision),

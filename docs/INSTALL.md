@@ -6,10 +6,10 @@
 
 ## 1. Verify the Release Candidate Archive
 
-Before unpacking, verify that your `approval-lens-v0.5.0-rc.1.zip` archive (`218,018` bytes) matches the expected SHA-256 digest:
+Before unpacking, verify that your `approval-lens-v0.5.0-rc.1.zip` archive (`218,025` bytes) matches the expected SHA-256 digest:
 
 ```text
-9203ad8db67ad715de36272be55f866fa622ac665d35781687b7d6a84e326be7  approval-lens-v0.5.0-rc.1.zip
+eca2527be417d16b9965efb2c484e253381f56b9c99613ff7e16d518bd9f9b09  approval-lens-v0.5.0-rc.1.zip
 ```
 
 ### macOS / Linux

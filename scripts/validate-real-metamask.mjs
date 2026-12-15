@@ -36,7 +36,7 @@ import { sepolia } from 'viem/chains';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
-const DIST_PATH = path.join(ROOT, 'dist');
+const RELEASE_DIR = path.join(ROOT, 'release');
 const DEFAULT_MM_DIR = path.join(ROOT, '.cache', 'metamask-13.60.0');
 const DEFAULT_MM_ZIP = path.join(ROOT, '.cache', 'metamask-13.60.0.zip');
 const TEST_LAB_HTML_PATH = path.join(ROOT, 'test-lab', 'index.html');
@@ -433,26 +433,28 @@ function inspectPlaywrightTraceArchive(traceZipPath, approvalLensExtId, metamask
 
 function renderValidationReportMarkdown(ev) {
   const rel = (p) => (p.startsWith('agents-results/') ? `../../${p}` : p);
-  return `# Approval Lens — Real MetaMask (\`v${ev.metamaskVersion}\`) Integration & Sepolia Validation Report
+  return `# Approval Lens — Real MetaMask (\`v${ev.metamaskVersion}\`) Packaged RC Acceptance Report
 
 > **Run ID:** \`${ev.runId}\` · **Executed At:** \`${ev.completedAt}\`
-> **Co-Loaded Extensions:** Approval Lens \`v${ev.approvalLensVersion}\` (\`chrome-extension://${ev.approvalLensExtId}\`) + Official MetaMask \`v${ev.metamaskVersion}\` (\`chrome-extension://${ev.metamaskExtId}\`)
-> **Extension Load Order Tested:** \`MetaMask FIRST, Approval Lens SECOND\` *(strictest \`document_start\` contention path)*
+> **Packaged Release Candidate:** \`${ev.packagedArchive.filename}\` (\`${ev.packagedArchive.bytes}\` bytes · SHA-256: \`${ev.packagedArchive.sha256}\` · Source Commit: \`${ev.packagedArchive.sourceCommit}\`)
+> **Co-Loaded Extensions:** \`${ev.approvalLensName}\` \`v${ev.approvalLensVersion}\` (\`chrome-extension://${ev.approvalLensExtId}\`) + Official MetaMask \`v${ev.metamaskVersion}\` (\`chrome-extension://${ev.metamaskExtId}\`)
+> **Extension Load Order Tested:** \`MetaMask FIRST, Approval Lens Packaged RC SECOND\` *(strictest \`document_start\` contention path)*
 > **Wallet Isolation:** Disposable Sepolia-only test wallet (\`${ev.disposableWalletAddress}\`) · \`0\` personal wallets · \`0\` LLM prompts · Artifact secret scan: **\`CLEAN (${ev.secretHygiene.scannedFileCount} files + trace.zip verified)\`**
 
 ---
 
 ## 1. Self-Reported Test Claims vs. Independently Verified Evidence
 
-Per strict engineering validation standards, the table below separates what the runner's DOM/JS assertions observed from **independent external evidence** (direct MetaMask \`ApprovalController\` \`notification.html\` probes, Chromium target lifecycle events, binary \`trace.zip\` archive inspection, and live JSON-RPC queries against \`${ev.sepoliaRpcUrl}\`):
+Per strict engineering validation standards, the table below separates what the runner's DOM/JS assertions observed from **independent external evidence** (packaged ZIP SHA-256 verification, direct MetaMask \`ApprovalController\` \`notification.html\` probes, Chromium target lifecycle events, binary \`trace.zip\` archive inspection, and live JSON-RPC queries against \`${ev.sepoliaRpcUrl}\`):
 
 | Validation Dimension | Automated Test Observation (DOM / EIP-1193 Return) | Independent External Verification (Trace / MetaMask \`notification.html\` Probe / On-Chain Sepolia RPC) |
 |---|---|---|
-| **1. Co-Loading & LavaMoat Compatibility** | Both extensions initialized in isolated Chrome profile; Test Lab discovered \`MetaMask (EIP-6963)\`. | Chromium registered both MV3 service workers (\`${ev.approvalLensExtId}\` & \`${ev.metamaskExtId}\`) simultaneously with \`${ev.pageErrors.length}\` page errors. Official MetaMask release zip SHA-256: \`${ev.metamaskZipSha256?.slice(0, 16) ?? 'local'}…\`. |
-| **2. Provider Communication & Sepolia Switch** | \`eth_requestAccounts\` returned \`${ev.disposableWalletAddress}\`; \`eth_chainId\` switched to \`0xaa36a7\` (\`11155111\`) without triggering Approval Lens. | MetaMask \`notification.html\` rendered Connect approval directly (\`0\` Approval Lens popups on non-signing RPCs). Screenshot: [01-connected-sepolia.png](${rel(ev.screenshots.connected)}). |
-| **3. Harmless Tx (\`0.00001 SepoliaETH\`) -> \`ALLOW\` -> Real MetaMask Broadcast** | Approval Lens intercepted as \`UNDERSTOOD\` (\`0.00001 ETH\`); clicking *Proceed to wallet* forwarded to MetaMask; clicking *Confirm* returned tx hash \`${ev.harmlessTx.txHash}\`. | **1. Pre-Allow MetaMask Probe:** While Approval Lens held the tx, \`notification.html\` had \`hasPendingApproval = ${ev.harmlessTx.metamaskPendingWhileApprovalLensHolding}\` (\`${ev.harmlessTx.metamaskPreAllowProbeReason}\`).<br>**2. Independent Sepolia RPC \`eth_getTransactionReceipt\`:**<br>• Block: **\`#${ev.harmlessTx.blockNumber}\`** · Status: **\`${ev.harmlessTx.receiptStatus}\`** · Gas Used: \`${ev.harmlessTx.gasUsed}\`<br>• From: \`${ev.harmlessTx.from}\` → To: \`${ev.harmlessTx.to}\`<br>• On-chain sender nonce advanced **\`${ev.baseline.preNonce} → ${ev.harmlessTx.postNonce}\`**<br>• [Live Sepolia Etherscan Receipt](${ev.harmlessTx.explorerUrl})<br>• Screenshots: [Approval Lens](${rel(ev.screenshots.harmlessApprovalLens)}) · [Real MetaMask Confirm](${rel(ev.screenshots.harmlessMetaMask)}) |
-| **4. High-Risk Drainer (\`SepoliaUSDC.approve(0xbad0…0bad, MAX_UINT256)\`) -> \`BLOCK\`** | Approval Lens intercepted as \`KNOWN_MALICIOUS\` (scoped to Sepolia \`USDC\`) with \`Proceed\` button disabled behind \`CRITICAL\` checkbox; clicking *Block* rejected dApp call with EIP-1193 code \`4001\`. | **3 Independent Proofs Wallet Was Never Reached:**<br>1. **MetaMask \`ApprovalController\` Probe:** Direct inspection of \`notification.html\` post-block confirmed **\`hasPendingApproval = ${ev.blockedAttack.metamaskHasPendingApprovalAfterBlock}\`** (\`${ev.blockedAttack.metamaskPostBlockProbeReason}\`, \`${ev.blockedAttack.unsolicitedMetaMaskTargetsOpened}\` popup windows spawned).<br>2. **On-Chain Nonce:** Queried live on Sepolia → remained **\`${ev.blockedAttack.postBlockNonce}\`** (\`0\` new transactions signed/broadcast).<br>3. **On-Chain \`SepoliaUSDC.allowance\`:** Queried live at \`${SEPOLIA_USDC}\` → remained **\`${ev.blockedAttack.onChainAllowanceAfter}\`**.<br>• Screenshots: [Approval Lens Locked](${rel(ev.screenshots.attackApprovalLens)}) · [dApp 4001 Rejected](${rel(ev.screenshots.attackBlockedDapp)}) · [MetaMask Idle After Block](${rel(ev.screenshots.metamaskIdleAfterBlock)}) |
-| **5. Reproducible Trace & Credential Hygiene** | Ephemeral onboarding & disposable key import completed *before* \`context.tracing.start()\`. | \`trace.zip\` (\`${Math.round(ev.traceAudit.traceSizeBytes / 1024)} KB\`, SHA-256 \`${ev.traceAudit.traceSha256?.slice(0, 16)}…\`) independently parsed: \`${ev.traceAudit.approvalLensReviewTraceReferences}\` Approval Lens review trace refs, \`${ev.traceAudit.metamaskNotificationTraceReferences}\` MetaMask notification trace refs, **\`0\` secret bytes leaked**. |
+| **1. Packaged RC Co-Loading & First-Run Onboarding** | Unzipped \`${ev.packagedArchive.filename}\` co-loaded alongside MetaMask in a fresh Chrome profile; Warm Oat Light (\`data-theme="${ev.onboardingAndUi.initialTheme}"\`) onboarding gated \`Continue\` until disposable-Sepolia checkbox was checked, then displayed \`${ev.onboardingAndUi.postOnboardingTitle}\`; \`Settings ›\` toggled RPC/Sourcify & Nocturne Dark cleanly. | Archive SHA-256 verified against \`release/SHA256SUMS.txt\` before unpack; Chromium registered both MV3 service workers (\`${ev.approvalLensExtId}\` & \`${ev.metamaskExtId}\`) with \`${ev.pageErrors.length}\` page errors. Screenshots: [00-rc-onboarding-popup.png](${rel(ev.screenshots.onboardingPopup)}) · [00b-rc-control-center.png](${rel(ev.screenshots.controlCenterPopup)}). |
+| **2. Provider Communication & Sepolia Switch** | Test Lab discovered \`MetaMask (EIP-6963)\`; \`eth_requestAccounts\` returned \`${ev.disposableWalletAddress}\`; \`eth_chainId\` switched to \`0xaa36a7\` (\`11155111\`) without triggering Approval Lens. | MetaMask \`notification.html\` rendered Connect approval directly (\`0\` Approval Lens popups on non-signing RPCs). Screenshot: [01-connected-sepolia.png](${rel(ev.screenshots.connected)}). |
+| **3. Harmless Tx (\`0.00001 SepoliaETH\`) -> \`ALLOW\` -> Real MetaMask Broadcast** | Approval Lens intercepted as \`UNDERSTOOD\` (\`0.00001 ETH\`) in Optical Precision UI; clicking *Proceed to wallet* forwarded to MetaMask; clicking *Confirm* returned tx hash \`${ev.harmlessTx.txHash}\`. | **1. Pre-Allow MetaMask Probe:** While Approval Lens held the tx, \`notification.html\` had \`hasPendingApproval = ${ev.harmlessTx.metamaskPendingWhileApprovalLensHolding}\` (\`${ev.harmlessTx.metamaskPreAllowProbeReason}\`).<br>**2. Independent Sepolia RPC \`eth_getTransactionReceipt\`:**<br>• Block: **\`#${ev.harmlessTx.blockNumber}\`** · Status: **\`${ev.harmlessTx.receiptStatus}\`** · Gas Used: \`${ev.harmlessTx.gasUsed}\`<br>• From: \`${ev.harmlessTx.from}\` → To: \`${ev.harmlessTx.to}\`<br>• On-chain sender nonce advanced **\`${ev.baseline.preNonce} → ${ev.harmlessTx.postNonce}\`**<br>• [Live Sepolia Etherscan Receipt](${ev.harmlessTx.explorerUrl})<br>• Screenshots: [Approval Lens](${rel(ev.screenshots.harmlessApprovalLens)}) · [Real MetaMask Confirm](${rel(ev.screenshots.harmlessMetaMask)}) |
+| **4. High-Risk Drainer (\`SepoliaUSDC.approve(0xbad0…0bad, MAX_UINT256)\`) -> \`BLOCK\`** | Approval Lens intercepted as \`KNOWN_MALICIOUS\` (scoped to Sepolia \`USDC\`) with \`Proceed to wallet\` disabled behind \`CRITICAL\` checkbox; clicking *Block request (Recommended)* rejected dApp call with EIP-1193 code \`4001\`. | **3 Independent Proofs Wallet Was Never Reached:**<br>1. **MetaMask \`ApprovalController\` Probe:** Direct inspection of \`notification.html\` post-block confirmed **\`hasPendingApproval = ${ev.blockedAttack.metamaskHasPendingApprovalAfterBlock}\`** (\`${ev.blockedAttack.metamaskPostBlockProbeReason}\`, \`${ev.blockedAttack.unsolicitedMetaMaskTargetsOpened}\` popup windows spawned).<br>2. **On-Chain Nonce:** Queried live on Sepolia → remained **\`${ev.blockedAttack.postBlockNonce}\`** (\`0\` new transactions signed/broadcast).<br>3. **On-Chain \`SepoliaUSDC.allowance\`:** Queried live at \`${SEPOLIA_USDC}\` → remained **\`${ev.blockedAttack.onChainAllowanceAfter}\`**.<br>• Screenshots: [Approval Lens Locked](${rel(ev.screenshots.attackApprovalLens)}) · [dApp 4001 Rejected](${rel(ev.screenshots.attackBlockedDapp)}) · [MetaMask Idle After Block](${rel(ev.screenshots.metamaskIdleAfterBlock)}) |
+| **5. Restricted-Network Policy Enforcement (Mainnet \`0x1\` & Cross-Chain \`EIP-712\`)** | Cross-chain Mainnet \`Permit\` (\`domain.chainId = 1\` on Sepolia) AND active Ethereum Mainnet (\`0x1\`) \`eth_sendTransaction\` both triggered \`CLOSED_BETA_SEPOLIA_ONLY_POLICY\` alert with \`Proceed to wallet\` button omitted (\`count = ${ev.restrictedNetworkPolicy.proceedButtonCount}\`) and rejected with \`4001\`. | Direct MetaMask \`notification.html\` probe after both policy blocks confirmed **\`hasPendingApproval = ${ev.restrictedNetworkPolicy.metamaskHasPendingApproval}\`** (\`${ev.restrictedNetworkPolicy.unsolicitedMetaMaskTargetsOpened}\` MetaMask popups spawned). Screenshot: [07-rc-restricted-network-blocked.png](${rel(ev.screenshots.restrictedNetworkBlocked)}). |
+| **6. Reproducible Trace & Credential Hygiene** | Ephemeral MetaMask onboarding & disposable key import completed *before* \`context.tracing.start()\`. | \`trace.zip\` (\`${Math.round(ev.traceAudit.traceSizeBytes / 1024)} KB\`, SHA-256 \`${ev.traceAudit.traceSha256?.slice(0, 16)}…\`) independently parsed: \`${ev.traceAudit.approvalLensReviewTraceReferences}\` Approval Lens review trace refs, \`${ev.traceAudit.metamaskNotificationTraceReferences}\` MetaMask notification trace refs, **\`0\` secret bytes leaked**. |
 
 ---
 
@@ -465,13 +467,16 @@ Per strict engineering validation standards, the table below separates what the 
 * **Structured JSON Evidence Ledger:** [validation-evidence.json](../../agents-results/real-metamask/validation-evidence.json)
 * **Live Sepolia Etherscan Transaction:** [${ev.harmlessTx.txHash}](${ev.harmlessTx.explorerUrl})
 * **Step-by-Step Screenshots:**
-  1. [01-connected-sepolia.png](${rel(ev.screenshots.connected)}) — Real MetaMask connected via EIP-6963 on Sepolia (\`0xaa36a7\`)
-  2. [02-harmless-tx-approval-lens.png](${rel(ev.screenshots.harmlessApprovalLens)}) — Approval Lens intercepting harmless \`0.00001 ETH\` transfer *before* MetaMask receives it
-  3. [03-harmless-tx-metamask-confirm.png](${rel(ev.screenshots.harmlessMetaMask)}) — Real MetaMask \`notification.html\` confirmation UI after clicking *Proceed to wallet*
-  4. [04-harmless-tx-confirmed-dapp.png](${rel(ev.screenshots.harmlessConfirmedDapp)}) — dApp receiving confirmed Sepolia transaction hash from MetaMask
-  5. [05-high-risk-approval-lens-locked.png](${rel(ev.screenshots.attackApprovalLens)}) — Approval Lens locking malicious unlimited \`Sepolia USDC\` approval (\`Proceed\` disabled)
-  6. [06-high-risk-blocked-dapp.png](${rel(ev.screenshots.attackBlockedDapp)}) — dApp rejected (\`4001\`) with \`0\` MetaMask approvals queued
-  7. [06b-metamask-idle-after-block.png](${rel(ev.screenshots.metamaskIdleAfterBlock)}) — Direct MetaMask \`notification.html\` probe post-block showing idle wallet state (\`0\` pending approvals)
+  1. [00-rc-onboarding-popup.png](${rel(ev.screenshots.onboardingPopup)}) — First-run disposable Sepolia test-wallet onboarding in Warm Oat Daytime
+  2. [00b-rc-control-center.png](${rel(ev.screenshots.controlCenterPopup)}) — Optical Precision Control Center (\`Sepolia protection enabled\`) after onboarding & \`Settings ›\` configuration
+  3. [01-connected-sepolia.png](${rel(ev.screenshots.connected)}) — Real MetaMask connected via EIP-6963 on Sepolia (\`0xaa36a7\`)
+  4. [02-harmless-tx-approval-lens.png](${rel(ev.screenshots.harmlessApprovalLens)}) — Approval Lens intercepting harmless \`0.00001 ETH\` transfer *before* MetaMask receives it
+  5. [03-harmless-tx-metamask-confirm.png](${rel(ev.screenshots.harmlessMetaMask)}) — Real MetaMask \`notification.html\` confirmation UI after clicking *Proceed to wallet*
+  6. [04-harmless-tx-confirmed-dapp.png](${rel(ev.screenshots.harmlessConfirmedDapp)}) — dApp receiving confirmed Sepolia transaction hash from MetaMask
+  7. [05-high-risk-approval-lens-locked.png](${rel(ev.screenshots.attackApprovalLens)}) — Approval Lens locking malicious unlimited \`Sepolia USDC\` approval (\`Proceed to wallet\` disabled)
+  8. [06-high-risk-blocked-dapp.png](${rel(ev.screenshots.attackBlockedDapp)}) — dApp rejected (\`4001\`) with \`0\` MetaMask approvals queued
+  9. [06b-metamask-idle-after-block.png](${rel(ev.screenshots.metamaskIdleAfterBlock)}) — Direct MetaMask \`notification.html\` probe post-block showing idle wallet state (\`0\` pending approvals)
+  10. [07-rc-restricted-network-blocked.png](${rel(ev.screenshots.restrictedNetworkBlocked)}) — Non-Sepolia request hard-blocked by Closed Beta policy (\`Proceed to wallet\` omitted)
 `;
 }
 
@@ -480,9 +485,28 @@ async function main() {
   const mmPathArg = args.find((a) => a.startsWith('--metamask-path='))?.split('=')[1];
   const metamaskDir = mmPathArg ? path.resolve(mmPathArg) : DEFAULT_MM_DIR;
 
-  if (!existsSync(path.join(DIST_PATH, 'manifest.json'))) {
-    throw new Error('Missing built Approval Lens in dist/. Run `npm run build` first.');
+  const pkgJson = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  const rcZipFilename = `approval-lens-v${pkgJson.version}.zip`;
+  const rcZipPath = path.join(RELEASE_DIR, rcZipFilename);
+  const rcSumsPath = path.join(RELEASE_DIR, 'SHA256SUMS.txt');
+
+  if (!existsSync(rcZipPath) || !existsSync(rcSumsPath)) {
+    throw new Error(
+      `Missing packaged release archive at ${rcZipPath}. Run \`npm run package:beta\` first.`,
+    );
   }
+  const rcZipSha256 = sha256File(rcZipPath);
+  const expectedSumsLine = readFileSync(rcSumsPath, 'utf8').trim();
+  if (expectedSumsLine !== `${rcZipSha256}  ${rcZipFilename}`) {
+    throw new Error(
+      `Packaged RC SHA-256 mismatch against SHA256SUMS.txt: "${expectedSumsLine}" vs "${rcZipSha256}"`,
+    );
+  }
+  const sourceCommit = execFileSync('git', ['rev-parse', 'HEAD'], {
+    cwd: ROOT,
+    encoding: 'utf8',
+  }).trim();
+
   if (!existsSync(path.join(metamaskDir, 'manifest.json'))) {
     throw new Error(
       `Missing unpacked MetaMask extension at ${metamaskDir}. Download official release zip into .cache/metamask-13.60.0 first.`,
@@ -538,8 +562,15 @@ async function main() {
     );
   }
 
+  const unpackedRcDir = mkdtempSync(path.join(os.tmpdir(), 'approval-lens-rc-pkg-'));
+  execFileSync('unzip', ['-q', rcZipPath, '-d', unpackedRcDir]);
+
   const mmManifest = JSON.parse(readFileSync(path.join(metamaskDir, 'manifest.json'), 'utf8'));
-  const alManifest = JSON.parse(readFileSync(path.join(DIST_PATH, 'manifest.json'), 'utf8'));
+  const alManifest = JSON.parse(readFileSync(path.join(unpackedRcDir, 'manifest.json'), 'utf8'));
+  if (alManifest.name !== 'Approval Lens — Sepolia Closed Beta') {
+    rmSync(unpackedRcDir, { recursive: true, force: true });
+    throw new Error(`Expected packaged Closed Beta manifest, got "${alManifest.name}"`);
+  }
 
   await mkdir(SCREENSHOT_DIR, { recursive: true });
 
@@ -549,17 +580,18 @@ async function main() {
 
   try {
     console.log(
-      '\n[real-metamask] Step 1/5: Co-loading Real MetaMask + Approval Lens in isolated Chrome profile…',
+      '\n[real-metamask] Step 1/6: Co-loading Real MetaMask + Packaged Approval Lens RC in isolated Chrome profile…',
     );
+    console.log(`  • Packaged RC: ${rcZipFilename} (SHA-256: ${rcZipSha256})`);
     console.log(
-      `  • Load Order: MetaMask v${mmManifest.version} FIRST, Approval Lens v${alManifest.version_name || alManifest.version} SECOND`,
+      `  • Load Order: MetaMask v${mmManifest.version} FIRST, ${alManifest.name} v${alManifest.version_name || alManifest.version} SECOND`,
     );
     console.log(
       `  • Disposable Sepolia Wallet: ${disposableAccount.address} (Balance: ${formatEther(preBalanceWei)} SepoliaETH, Nonce: ${preNonce})`,
     );
 
-    // Load MetaMask FIRST, Approval Lens SECOND to test the strictest document_start race condition
-    const extList = [metamaskDir, DIST_PATH].join(',');
+    // Load MetaMask FIRST, unpacked Release Candidate ZIP SECOND to test the strictest document_start race condition
+    const extList = [metamaskDir, unpackedRcDir].join(',');
     context = await chromium.launchPersistentContext(userDataDir, {
       channel: 'chromium',
       headless: false,
@@ -627,21 +659,47 @@ async function main() {
     await mmHome.goto(`chrome-extension://${metamaskExtId}/home.html#/`);
     await mmHome.getByTestId('account-menu-icon').waitFor({ state: 'visible', timeout: 15_000 });
     await sleep(800);
-    // Dismiss optional MetaMask "What's New" / announcement modal if rendered on first launch
-    for (const closeSel of [
-      '[data-testid="popover-close"]',
-      '[data-testid="whats-new-popup-close"]',
-      'button[aria-label="Close"]',
-    ]) {
-      const closeBtn = mmHome.locator(closeSel).first();
-      if (await closeBtn.isVisible().catch(() => false)) {
-        await closeBtn.click().catch(() => {});
-        await sleep(300);
+    // Dismiss optional MetaMask "What's New" / announcement modal (even if it arrives asynchronously)
+    const dismissMetaMaskPopovers = async () => {
+      for (const closeSel of [
+        '[data-testid="popover-close"]',
+        '[data-testid="whats-new-popup-close"]',
+        '[data-testid*="close"]',
+        'button[aria-label="Close"]',
+        '[role="dialog"] header button',
+        'div.flex.items-center.justify-between.p-4 button',
+      ]) {
+        const closeBtn = mmHome.locator(closeSel).first();
+        if (await closeBtn.isVisible().catch(() => false)) {
+          await closeBtn.click().catch(() => {});
+          await sleep(250);
+        }
+      }
+      const dismissRoleBtn = mmHome
+        .getByRole('button', { name: MM_DISMISS_INTERSTITIAL_RE })
+        .first();
+      if (await dismissRoleBtn.isVisible().catch(() => false)) {
+        await dismissRoleBtn.click().catch(() => {});
+        await sleep(250);
+      }
+      await mmHome.keyboard.press('Escape').catch(() => {});
+      await mmHome.mouse.click(6, 6).catch(() => {});
+      await sleep(250);
+    };
+
+    let accountMenuOpened = false;
+    for (let attempt = 0; attempt < 5 && !accountMenuOpened; attempt += 1) {
+      await dismissMetaMaskPopovers();
+      try {
+        await mmHome.getByTestId('account-menu-icon').click({ timeout: 3_000 });
+        accountMenuOpened = true;
+      } catch {
+        await dismissMetaMaskPopovers();
       }
     }
-    await mmHome.keyboard.press('Escape').catch(() => {});
-    await sleep(300);
-    await mmHome.getByTestId('account-menu-icon').click({ timeout: 15_000 });
+    if (!accountMenuOpened) {
+      await mmHome.getByTestId('account-menu-icon').click({ force: true, timeout: 5_000 });
+    }
     await mmHome.getByTestId('account-list-add-wallet-button').click({ timeout: 10_000 });
     await mmHome.getByTestId('choose-wallet-type-import-account').click({ timeout: 10_000 });
     await mmHome.locator('#private-key-box').fill(rawPk);
@@ -651,16 +709,56 @@ async function main() {
     await mmHome.goto(`chrome-extension://${metamaskExtId}/home.html#/`);
     await sleep(1_200);
 
-    // Enable live Sepolia RPC enrichment + Sourcify v2 ABI lookup in Approval Lens
+    // NOW start Playwright tracing & independent target lifecycle logger (0 secrets can ever enter trace.zip!)
+    await context.tracing.start({ screenshots: true, snapshots: true, sources: false });
+
+    // Validate First-Run Onboarding + Redesigned Optical Precision UI & Settings sub-view
     const alPopup = await context.newPage();
+    await alPopup.setViewportSize({ width: 380, height: 520 });
     await alPopup.goto(`chrome-extension://${approvalLensExtId}/popup.html`);
+    const onboardingContinueBtn = alPopup.getByRole('button', { name: 'Continue', exact: true });
+    await onboardingContinueBtn.waitFor({ state: 'visible', timeout: 10_000 });
+    const initialTheme =
+      (await alPopup.evaluate(() => document.documentElement.getAttribute('data-theme'))) ||
+      'unknown';
+    if (initialTheme !== 'light') {
+      throw new Error(`Expected Warm Oat Light default theme on first run, got ${initialTheme}`);
+    }
+    if (!(await onboardingContinueBtn.isDisabled())) {
+      throw new Error('Onboarding Continue button must be disabled before checkbox acknowledgment!');
+    }
+
+    const shotOnboardingRel = 'agents-results/real-metamask/screenshots/00-rc-onboarding-popup.png';
+    await alPopup.screenshot({ path: path.join(ROOT, shotOnboardingRel) });
+
+    await alPopup.getByRole('checkbox', { name: /disposable Sepolia/i }).check();
+    await onboardingContinueBtn.click();
+    await alPopup.locator('.protection-title').waitFor({ state: 'visible', timeout: 10_000 });
+    const postOnboardingTitle = (await alPopup.locator('.protection-title').textContent())?.trim() || '';
+    if (!postOnboardingTitle.includes('Sepolia')) {
+      throw new Error(`Expected Sepolia protection title after onboarding, got "${postOnboardingTitle}"`);
+    }
+
+    // Open redesigned Settings › slide view, test Nocturne Dark -> Warm Oat Light switch, and enable Sepolia RPC + Sourcify
+    await alPopup.getByRole('button', { name: /Settings/i }).click();
+    await alPopup.getByRole('button', { name: 'Dark', exact: true }).click();
+    const darkTheme = await alPopup.evaluate(() =>
+      document.documentElement.getAttribute('data-theme'),
+    );
+    if (darkTheme !== 'dark') {
+      throw new Error(`Expected Nocturne dark theme toggle, got ${darkTheme}`);
+    }
+    await alPopup.getByRole('button', { name: 'Light', exact: true }).click();
     await alPopup.locator('label.toggle-row').nth(1).click();
     await alPopup.locator('label.toggle-row').nth(2).click();
     await sleep(300);
-    await alPopup.close();
+    await alPopup.getByRole('button', { name: /Back/i }).click();
+    await alPopup.locator('.protection-title').waitFor({ state: 'visible' });
 
-    // NOW start Playwright tracing & independent target lifecycle logger (0 secrets can ever enter trace.zip!)
-    await context.tracing.start({ screenshots: true, snapshots: true, sources: false });
+    const shotControlCenterRel =
+      'agents-results/real-metamask/screenshots/00b-rc-control-center.png';
+    await alPopup.screenshot({ path: path.join(ROOT, shotControlCenterRel) });
+    await alPopup.close();
 
     const browserTargetLog = [];
     context.on('page', (p) => {
@@ -825,7 +923,7 @@ async function main() {
 
     const shotHarmlessAlRel =
       'agents-results/real-metamask/screenshots/02-harmless-tx-approval-lens.png';
-    await alHarmlessReview.screenshot({ path: path.join(ROOT, shotHarmlessAlRel) });
+    await alHarmlessReview.screenshot({ path: path.join(ROOT, shotHarmlessAlRel), fullPage: true });
 
     // Click "Proceed to wallet" -> Approval Lens forwards to MetaMask -> Confirm in `notification.html`
     await clickReviewDecisionSafely(alHarmlessReview, /Proceed to wallet/i);
@@ -964,9 +1062,176 @@ async function main() {
       `  ✓ Verified BLOCK: MetaMask pendingApproval=${mmPostBlockProbe.hasPendingApproval} (${mmPostBlockProbe.reason}), on-chain nonce unchanged (${postBlockNonce}), Sepolia USDC drainer allowance = ${postBlockAllowance}n`,
     );
 
-    // ━━━ STEP 5: Stop Trace, Audit Trace Archive & Verify Zero Secret Leakage ━━━
+    // ━━━ STEP 5: Restricted-Network Policy Validation Alongside Real MetaMask ━━━
     console.log(
-      '[real-metamask] Step 5/5: Saving trace.zip, auditing trace events, and scanning artifacts for secret hygiene…',
+      '[real-metamask] Step 5/6: Validating Sepolia-only Closed Beta policy enforcement (cross-chain Mainnet Permit & active Mainnet 0x1)…',
+    );
+    const logIdxBeforeCrossChain = browserTargetLog.length;
+
+    // 5a. Cross-chain Mainnet EIP-2612 Permit (domain.chainId = 1 while MetaMask is on Sepolia 0xaa36a7)
+    const knownBeforeCrossChain = new Set(context.pages());
+    const crossChainPermitPromise = dappPage.evaluate(async (owner) => {
+      try {
+        await window.ethereum.request({
+          method: 'eth_signTypedData_v4',
+          params: [
+            owner,
+            JSON.stringify({
+              types: {
+                EIP712Domain: [
+                  { name: 'name', type: 'string' },
+                  { name: 'chainId', type: 'uint256' },
+                  { name: 'verifyingContract', type: 'address' },
+                ],
+                Permit: [
+                  { name: 'owner', type: 'address' },
+                  { name: 'spender', type: 'address' },
+                  { name: 'value', type: 'uint256' },
+                  { name: 'nonce', type: 'uint256' },
+                  { name: 'deadline', type: 'uint256' },
+                ],
+              },
+              primaryType: 'Permit',
+              domain: {
+                name: 'USD Coin',
+                chainId: 1,
+                verifyingContract: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',
+              },
+              message: {
+                owner,
+                spender: '0x2222222222222222222222222222222222222222',
+                value: '1000000',
+                nonce: '0',
+                deadline: '1999999999',
+              },
+            }),
+          ],
+        });
+        return 0;
+      } catch (err) {
+        return err && typeof err.code === 'number' ? err.code : -1;
+      }
+    }, disposableAccount.address);
+
+    const crossChainReview = await waitForApprovalLensReviewPage(
+      context,
+      approvalLensExtId,
+      knownBeforeCrossChain,
+    );
+    await crossChainReview.waitForLoadState('domcontentloaded');
+    await crossChainReview.getByRole('alert').waitFor({ state: 'visible', timeout: 10_000 });
+    const crossChainAlert = (await crossChainReview.getByRole('alert').textContent()) || '';
+    if (!crossChainAlert.includes('Sepolia')) {
+      throw new Error(`Expected Sepolia policy alert on cross-chain Permit, got "${crossChainAlert}"`);
+    }
+    const crossChainProceedCount = await crossChainReview
+      .getByRole('button', { name: /Proceed to wallet/i })
+      .count();
+    if (crossChainProceedCount !== 0) {
+      throw new Error('Proceed to wallet must NOT render on policy-blocked cross-chain Permit!');
+    }
+    await clickReviewDecisionSafely(crossChainReview, /Block request/i);
+    const crossChainErrCode = await crossChainPermitPromise;
+    if (crossChainErrCode !== 4001) {
+      throw new Error(`Expected 4001 on cross-chain Permit block, got ${crossChainErrCode}`);
+    }
+    const unsolicitedCrossChainMm = countTargetsMatching(
+      `${metamaskExtId}/notification.html`,
+      logIdxBeforeCrossChain,
+    );
+
+    // 5b. Switch real MetaMask active chain to Ethereum Mainnet (0x1) & trigger a 0-ETH self-tx -> verify hard policy block
+    const switchMainnetReq = dappPage.evaluate(() =>
+      window.ethereum.request({
+        method: 'wallet_switchEthereumChain',
+        params: [{ chainId: '0x1' }],
+      }),
+    );
+    const switchMainnetQuick = await Promise.race([
+      switchMainnetReq.then(() => 'SWITCHED'),
+      sleep(2_000).then(() => 'NEEDS_APPROVAL'),
+    ]);
+    if (switchMainnetQuick === 'NEEDS_APPROVAL') {
+      await approvePendingMetaMaskRequest(context, metamaskExtId, 'wallet_switchEthereumChain_0x1', {
+        rpcPromise: switchMainnetReq,
+      });
+    }
+    await switchMainnetReq;
+    await sleep(1_200);
+
+    const logIdxBeforeMainnetTx = browserTargetLog.length;
+    const knownBeforeMainnetBlock = new Set(context.pages());
+    const mainnetTxPromise = dappPage.evaluate(async (addr) => {
+      try {
+        await window.ethereum.request({
+          method: 'eth_sendTransaction',
+          params: [{ from: addr, to: addr, value: '0x0' }],
+        });
+        return 0;
+      } catch (err) {
+        return err && typeof err.code === 'number' ? err.code : -1;
+      }
+    }, disposableAccount.address);
+
+    const mainnetBlockReview = await waitForApprovalLensReviewPage(
+      context,
+      approvalLensExtId,
+      knownBeforeMainnetBlock,
+    );
+    await mainnetBlockReview.waitForLoadState('domcontentloaded');
+    await mainnetBlockReview.getByRole('alert').waitFor({ state: 'visible', timeout: 10_000 });
+    const mainnetAlertText = (await mainnetBlockReview.getByRole('alert').textContent()) || '';
+    const mainnetProceedCount = await mainnetBlockReview
+      .getByRole('button', { name: /Proceed to wallet/i })
+      .count();
+    if (!mainnetAlertText.includes('Sepolia') || mainnetProceedCount !== 0) {
+      throw new Error(
+        `Mainnet 0x1 policy lock failed: alert="${mainnetAlertText}", proceedCount=${mainnetProceedCount}`,
+      );
+    }
+
+    const shotRestrictedRel =
+      'agents-results/real-metamask/screenshots/07-rc-restricted-network-blocked.png';
+    await mainnetBlockReview.screenshot({ path: path.join(ROOT, shotRestrictedRel), fullPage: true });
+
+    await clickReviewDecisionSafely(mainnetBlockReview, /Block request/i);
+    const mainnetErrCode = await mainnetTxPromise;
+    if (mainnetErrCode !== 4001) {
+      throw new Error(`Expected 4001 on blocked Mainnet 0x1 tx, got ${mainnetErrCode}`);
+    }
+
+    const unsolicitedMmPopupsDuringPolicy =
+      unsolicitedCrossChainMm +
+      countTargetsMatching(`${metamaskExtId}/notification.html`, logIdxBeforeMainnetTx);
+    if (unsolicitedMmPopupsDuringPolicy !== 0) {
+      throw new Error(
+        `SECURITY FAILURE: MetaMask opened ${unsolicitedMmPopupsDuringPolicy} notification popup(s) on policy-blocked requests!`,
+      );
+    }
+    const mmPostPolicyProbe = await inspectMetaMaskPendingApproval(context, metamaskExtId, {
+      settleMs: 1_500,
+    });
+    if (mmPostPolicyProbe.hasPendingApproval) {
+      throw new Error('SECURITY FAILURE: MetaMask received a non-Sepolia request despite RC policy lock!');
+    }
+
+    // Restore MetaMask active network back to Sepolia (0xaa36a7)
+    await dappPage
+      .evaluate(() =>
+        window.ethereum.request({
+          method: 'wallet_switchEthereumChain',
+          params: [{ chainId: '0xaa36a7' }],
+        }),
+      )
+      .catch(() => {});
+
+    console.log(
+      `  ✓ Verified Sepolia-only RC policy: cross-chain Permit & Mainnet 0x1 tx both hard-blocked (4001, proceedButtons=0, MetaMask pendingApproval=false)`,
+    );
+
+    // ━━━ STEP 6: Stop Trace, Audit Trace Archive & Verify Zero Secret Leakage ━━━
+    console.log(
+      '[real-metamask] Step 6/6: Saving trace.zip, auditing trace events, and scanning artifacts for secret hygiene…',
     );
     await context.tracing.stop({ path: TRACE_ZIP_PATH });
 
@@ -977,18 +1242,32 @@ async function main() {
     );
 
     const evidence = {
-      runId: `real-mm-${Date.now()}`,
+      runId: `real-mm-rc-${Date.now()}`,
       completedAt: new Date().toISOString(),
+      packagedArchive: {
+        filename: rcZipFilename,
+        bytes: statSync(rcZipPath).size,
+        sha256: rcZipSha256,
+        sourceCommit,
+      },
+      approvalLensName: alManifest.name,
       approvalLensVersion: alManifest.version_name || alManifest.version,
       approvalLensExtId,
       metamaskVersion: mmManifest.version,
       metamaskExtId,
       metamaskZipSha256: sha256File(DEFAULT_MM_ZIP),
-      extensionLoadOrder: ['MetaMask', 'ApprovalLens'],
+      extensionLoadOrder: ['MetaMask', 'ApprovalLensPackagedRC'],
       sepoliaRpcUrl,
       chainId: SEPOLIA_CHAIN_ID,
       disposableWalletAddress: disposableAccount.address,
       pageErrors,
+      onboardingAndUi: {
+        initialTheme,
+        continueInitiallyDisabled: true,
+        postOnboardingTitle,
+        nocturneThemeToggleVerified: true,
+        settingsSubViewConfigured: true,
+      },
       baseline: {
         preNonce,
         preBalanceEth: formatEther(preBalanceWei),
@@ -1020,9 +1299,18 @@ async function main() {
         postBlockNonce,
         onChainAllowanceAfter: postBlockAllowance.toString(),
       },
+      restrictedNetworkPolicy: {
+        crossChainPermitRejected4001: crossChainErrCode === 4001,
+        mainnet0x1TxRejected4001: mainnetErrCode === 4001,
+        proceedButtonCount: mainnetProceedCount,
+        unsolicitedMetaMaskTargetsOpened: unsolicitedMmPopupsDuringPolicy,
+        metamaskHasPendingApproval: mmPostPolicyProbe.hasPendingApproval,
+      },
       traceAudit,
       browserTargetLog,
       screenshots: {
+        onboardingPopup: shotOnboardingRel,
+        controlCenterPopup: shotControlCenterRel,
         connected: shotConnectedRel,
         harmlessApprovalLens: shotHarmlessAlRel,
         harmlessMetaMask: shotHarmlessMmRel,
@@ -1030,6 +1318,7 @@ async function main() {
         attackApprovalLens: shotAttackAlRel,
         attackBlockedDapp: shotAttackDappRel,
         metamaskIdleAfterBlock: shotMmIdleAfterBlockRel,
+        restrictedNetworkBlocked: shotRestrictedRel,
       },
       secretHygiene: { scannedFileCount: 0, clean: false },
     };
@@ -1056,6 +1345,7 @@ async function main() {
     await context?.close().catch(() => {});
     await labServer.close().catch(() => {});
     rmSync(userDataDir, { recursive: true, force: true });
+    rmSync(unpackedRcDir, { recursive: true, force: true });
   }
 }
 

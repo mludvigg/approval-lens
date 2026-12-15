@@ -1,5 +1,6 @@
 import { lookupAbiAndDecode, type CachedAbiEntry } from './abiLookup';
 import {
+  decodeDirectAuthorization,
   decodeTransaction,
   decodeWalletSendCalls,
   shortAddr,
@@ -95,6 +96,11 @@ export async function analyzeRequest(
       domainChainId = parseChainIdHex(batchOut.batchChainIdHex);
     }
   } else if (
+    request.method === 'wallet_signAuthorization' ||
+    request.method === 'eth_signAuthorization'
+  ) {
+    decoded = decodeDirectAuthorization(request.params);
+  } else if (
     request.method === 'eth_signTypedData_v4' ||
     request.method === 'eth_signTypedData_v3' ||
     request.method === 'eth_signTypedData'
@@ -175,6 +181,10 @@ export async function analyzeRequest(
       { role: sameTokenAndTarget ? 'token' : 'token', address: act.tokenAddress },
       { role: 'buy token', address: act.cowOrderDetails?.buyToken },
       { role: 'target contract', address: act.targetContract },
+      ...(act.eip7702Details?.delegates ?? []).map((addr) => ({
+        role: 'delegated EOA implementation',
+        address: addr,
+      })),
     ];
     for (const { role, address } of candidates) {
       if (!address) continue;
@@ -234,6 +244,36 @@ export async function analyzeRequest(
       isMulticall && act !== decoded
         ? ' This permission was discovered nested inside a multicall batch.'
         : '';
+
+    if (act.kind === 'EIP7702_AUTHORIZATION') {
+      const delegateList = act.eip7702Details?.delegates ?? [];
+      const primaryDelegate = delegateList[0] ?? act.targetContract;
+      findings.push({
+        id: 'EIP7702_EOA_DELEGATION',
+        severity: 'CRITICAL',
+        title: 'EIP-7702 EOA wallet code delegation requested',
+        explanation: `This request delegates smart-contract execution authority directly onto your EOA wallet (${primaryDelegate ? shortAddr(primaryDelegate) : 'unspecified implementation'}). A malicious or compromised implementation can sweep all ETH, ERC-20 tokens, and NFTs from your wallet.${nestedNote}`,
+        source: 'local_decoder',
+        details: {
+          delegate: primaryDelegate ?? null,
+          count: act.eip7702Details?.authorizationCount ?? 1,
+        },
+      });
+
+      if (act.eip7702Details?.hasCrossChainWildcard) {
+        findings.push({
+          id: 'EIP7702_CROSS_CHAIN_ZERO_ID',
+          severity: 'CRITICAL',
+          title: 'Cross-chain wildcard EIP-7702 delegation (chainId = 0)',
+          explanation:
+            'This EIP-7702 authorization specifies chainId 0, making your signed EOA code delegation valid and replayable across EVERY EVM network simultaneously (Ethereum Mainnet, Base, Arbitrum, Optimism, Polygon, and testnets).',
+          source: 'local_decoder',
+          details: {
+            delegate: primaryDelegate ?? null,
+          },
+        });
+      }
+    }
 
     if (act.kind === 'RAW_ETH_SIGN') {
       findings.push({
@@ -423,8 +463,8 @@ export async function analyzeRequest(
       findings.push({
         id: 'OPAQUE_CALLDATA',
         severity: 'MEDIUM',
-        title: 'Calldata could not be decoded locally',
-        explanation: `Function selector ${act.selector ?? '(none)'} is not in Approval Lens's verified ABI set. Approval Lens refuses to guess what this contract call will do.${nestedNote}`,
+        title: 'No verified ABI matched function selector',
+        explanation: `Selector ${act.selector ?? '(none)'} did not match any verified ABI definition. Approval Lens refuses to guess unverified contract logic.${nestedNote}`,
         source: 'local_decoder',
         details: { selector: act.selector ?? null },
       });
@@ -472,13 +512,14 @@ export async function analyzeRequest(
     onChain.chainId = reputationChainId;
   }
 
-  // Fallback to known local token metadata (0 network calls, strictly chain-scoped) when RPC metadata is absent
+  // Pin verified local token metadata (strictly chain-scoped) so an untrusted/compromised custom RPC
+  // cannot spoof decimals or symbol on locally verified contracts (e.g. spoofing Mainnet USDC decimals=36).
   const knownToken = lookupKnownContract(primaryToken ?? primaryTarget, reputationChainId);
   if (knownToken) {
-    if (!onChain.tokenSymbol && knownToken.symbol) {
+    if (knownToken.symbol) {
       onChain.tokenSymbol = knownToken.symbol;
     }
-    if (onChain.tokenDecimals === undefined && knownToken.decimals !== undefined) {
+    if (knownToken.decimals !== undefined) {
       onChain.tokenDecimals = knownToken.decimals;
     }
   }
@@ -506,7 +547,9 @@ export async function analyzeRequest(
 
   if (!options.rpcEnrichmentEnabled) {
     limitations.push(
-      'Local-only mode active: on-chain token metadata, existing allowance, EOA/contract checks, and EIP-1967 proxy resolution were not fetched.',
+      options.abiLookupEnabled
+        ? 'On-chain RPC reads disabled: token metadata, existing allowance, EOA/contract checks, and EIP-1967 proxy resolution were not fetched via RPC (Sourcify/4byte ABI lookup enabled).'
+        : 'Local-only mode active: on-chain token metadata, existing allowance, EOA/contract checks, and EIP-1967 proxy resolution were not fetched.',
     );
   } else {
     if (onChain.spenderIsContract === false) {

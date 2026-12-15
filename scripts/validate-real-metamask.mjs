@@ -625,6 +625,22 @@ async function main() {
 
     // Navigate to MetaMask home & import disposable Sepolia private key locally (zero tracing active!)
     await mmHome.goto(`chrome-extension://${metamaskExtId}/home.html#/`);
+    await mmHome.getByTestId('account-menu-icon').waitFor({ state: 'visible', timeout: 15_000 });
+    await sleep(800);
+    // Dismiss optional MetaMask "What's New" / announcement modal if rendered on first launch
+    for (const closeSel of [
+      '[data-testid="popover-close"]',
+      '[data-testid="whats-new-popup-close"]',
+      'button[aria-label="Close"]',
+    ]) {
+      const closeBtn = mmHome.locator(closeSel).first();
+      if (await closeBtn.isVisible().catch(() => false)) {
+        await closeBtn.click().catch(() => {});
+        await sleep(300);
+      }
+    }
+    await mmHome.keyboard.press('Escape').catch(() => {});
+    await sleep(300);
     await mmHome.getByTestId('account-menu-icon').click({ timeout: 15_000 });
     await mmHome.getByTestId('account-list-add-wallet-button').click({ timeout: 10_000 });
     await mmHome.getByTestId('choose-wallet-type-import-account').click({ timeout: 10_000 });
@@ -833,10 +849,20 @@ async function main() {
       hash: txHash,
       timeout: 90_000,
     });
-    const postHarmlessNonce = await publicClient.getTransactionCount({
-      address: disposableAccount.address,
-      blockTag: 'latest',
-    });
+    let postHarmlessNonce = preNonce;
+    for (let poll = 0; poll < 8; poll += 1) {
+      postHarmlessNonce = await publicClient.getTransactionCount({
+        address: disposableAccount.address,
+        blockTag: 'latest',
+      });
+      if (postHarmlessNonce >= preNonce + 1) break;
+      await sleep(1_000);
+    }
+    if (postHarmlessNonce !== preNonce + 1) {
+      throw new Error(
+        `Expected sender nonce to advance from ${preNonce} to ${preNonce + 1}, got ${postHarmlessNonce}`,
+      );
+    }
 
     await dappPage.evaluate((h) => {
       const logEl = document.getElementById('log');

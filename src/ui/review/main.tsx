@@ -1,33 +1,39 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   buildPlainEnglishSummary,
+  extractDisplayAccount,
   formatDeadline,
+  formatNetworkName,
   formatTokenAmount,
+  resolveFocalMeasure,
   sortFindingsBySeverity,
 } from '../../core/format';
 import {
+  getLocalizedAckCopy,
   getLocalizedImpactHeadline,
   getLocalizedRequestHeader,
   getMessages,
+  isSupportedLocale,
   localizeFinding,
   localizeLimitation,
 } from '../../core/i18n';
 import { checkMaliciousAddress, lookupKnownContract } from '../../core/reputation';
 import { buildSanitizedReport, renderHtmlReport } from '../../core/report';
-import type { InspectionResult, UserDecision } from '../../core/types';
+import type { ExtensionSettings, InspectionResult, UserDecision } from '../../core/types';
 import {
   CheckIcon,
-  ChevronIcon,
   CopyIcon,
+  isThemePreference,
   LocaleSwitcher,
   LockPrivacyIcon,
-  OpticalCrestBrandmark,
-  OpticalCrestCombo,
+  OpticalCrestWordmark,
+  PlusMinusIcon,
   SeverityIcon,
-  ThemeToggleIcon,
+  SlidersIcon,
+  ThemePreferenceSwitcher,
   useLocale,
-  useTheme,
+  useThemePreference,
   VerdictIcon,
 } from '../brand';
 import '../styles.css';
@@ -82,6 +88,7 @@ function CopyButton({ text, title }: { text: string; title: string }) {
       className="copy-inline-btn"
       onClick={handleCopy}
       title={title}
+      aria-label={title}
     >
       {copied ? <CheckIcon size={11} /> : <CopyIcon size={11} />}
     </button>
@@ -89,54 +96,113 @@ function CopyButton({ text, title }: { text: string; title: string }) {
 }
 
 function ReviewApp() {
-  const [theme, toggleTheme] = useTheme();
-  const [locale, setLocale] = useLocale();
+  const { preference, setPreference, syncPreference } = useThemePreference();
+  const [locale, setLocale, syncLocale] = useLocale();
   const msg = getMessages(locale);
 
   const [result, setResult] = useState<InspectionResult | null>(null);
+  const [inspectionSettings, setInspectionSettings] = useState<ExtensionSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [acknowledgedDanger, setAcknowledgedDanger] = useState(false);
   const [showTechDrawer, setShowTechDrawer] = useState(false);
+  const [prefsOpen, setPrefsOpen] = useState(false);
 
+  const headerControlsRef = useRef<HTMLDivElement | null>(null);
   const requestId = new URLSearchParams(window.location.search).get('id') ?? '';
+
+  useEffect(() => {
+    const onPointerDown = (e: MouseEvent) => {
+      if (
+        prefsOpen &&
+        headerControlsRef.current &&
+        !headerControlsRef.current.contains(e.target as Node)
+      ) {
+        setPrefsOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && prefsOpen) {
+        setPrefsOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [prefsOpen]);
 
   useEffect(() => {
     if (!requestId) {
       setLoading(false);
       return;
     }
-    // Keep MV3 background service worker alive while the user takes time (>30s) to read warnings
+    // Keep MV3 background service worker alive while the user takes time (>30s) to read warnings,
+    // and auto-reconnect if Chrome ever terminates and restarts the service worker mid-review.
+    let disposed = false;
     let port: chrome.runtime.Port | null = null;
     let keepAliveTimer: ReturnType<typeof setInterval> | null = null;
-    try {
-      port = chrome.runtime.connect({ name: 'approval-lens-review-keepalive' });
-      keepAliveTimer = setInterval(() => {
-        try {
-          port?.postMessage({ type: 'PING' });
-        } catch {
-          // Port closed
-        }
-      }, 15_000);
-    } catch {
-      // Non-fatal in unit/non-extension environments
-    }
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const connectKeepAlive = () => {
+      if (disposed) return;
+      try {
+        port = chrome.runtime.connect({ name: 'approval-lens-review-keepalive' });
+        port.onDisconnect.addListener(() => {
+          port = null;
+          if (!disposed) {
+            reconnectTimer = setTimeout(connectKeepAlive, 300);
+          }
+        });
+      } catch {
+        // Non-fatal in unit/non-extension environments
+      }
+    };
+
+    connectKeepAlive();
+    keepAliveTimer = setInterval(() => {
+      try {
+        port?.postMessage({ type: 'PING' });
+      } catch {
+        // Port closed; onDisconnect handles reconnect
+      }
+    }, 15_000);
 
     chrome.runtime
       .sendMessage({ type: 'GET_PENDING_INSPECTION', requestId })
-      .then((resp: { result?: InspectionResult | null } | undefined) => {
-        setResult(resp?.result ?? null);
-      })
+      .then(
+        (
+          resp:
+            | { result?: InspectionResult | null; settings?: ExtensionSettings }
+            | undefined,
+        ) => {
+          setResult(resp?.result ?? null);
+          if (resp?.settings) {
+            setInspectionSettings(resp.settings);
+            if (isThemePreference(resp.settings.theme)) {
+              syncPreference(resp.settings.theme);
+            }
+            if (isSupportedLocale(resp.settings.locale)) {
+              syncLocale(resp.settings.locale);
+            }
+          }
+        },
+      )
       .finally(() => setLoading(false));
 
     return () => {
+      disposed = true;
       if (keepAliveTimer) clearInterval(keepAliveTimer);
+      if (reconnectTimer) clearTimeout(reconnectTimer);
       try {
         port?.disconnect();
       } catch {
         // Ignore
       }
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [requestId]);
 
   const submitDecision = async (decision: UserDecision) => {
@@ -150,17 +216,50 @@ function ReviewApp() {
     window.close();
   };
 
+  const renderHeader = () => (
+    <header className="header">
+      <div className="brand-lockup" title="Approval Lens">
+        <OpticalCrestWordmark scale={0.78} />
+      </div>
+      <div className="header-controls" ref={headerControlsRef}>
+        <span className="header-context-label">{msg.requestReviewLabel}</span>
+        <button
+          type="button"
+          className="icon-btn"
+          onClick={() => setPrefsOpen((v) => !v)}
+          title={msg.quickPrefsTitle}
+          aria-label={msg.quickPrefsTitle}
+          aria-expanded={prefsOpen}
+        >
+          <SlidersIcon size={14} />
+        </button>
+
+        {prefsOpen && (
+          <div className="prefs-popover" role="dialog" aria-label={msg.quickPrefsTitle}>
+            <div className="prefs-row">
+              <span className="prefs-label">{msg.languageLabel}</span>
+              <LocaleSwitcher locale={locale} onChange={setLocale} />
+            </div>
+            <div className="prefs-row">
+              <span className="prefs-label">{msg.appearanceLabel}</span>
+              <ThemePreferenceSwitcher
+                preference={preference}
+                onChange={setPreference}
+                locale={locale}
+              />
+            </div>
+          </div>
+        )}
+      </div>
+    </header>
+  );
+
   if (loading) {
     return (
       <main className="app-shell">
         <div className="inspection-sheet">
-          <header className="header">
-            <OpticalCrestCombo markSize={22} wordScale={0.74} />
-            <div className="header-controls">
-              <LocaleSwitcher locale={locale} onChange={setLocale} />
-            </div>
-          </header>
-          <p className="muted" style={{ margin: 0 }}>
+          {renderHeader()}
+          <p className="muted" style={{ margin: '18px 0 0' }}>
             {msg.loadingInspection}
           </p>
         </div>
@@ -172,26 +271,15 @@ function ReviewApp() {
     return (
       <main className="app-shell">
         <div className="inspection-sheet">
-          <header className="header">
-            <OpticalCrestCombo markSize={22} wordScale={0.74} />
-            <div className="header-controls">
-              <LocaleSwitcher locale={locale} onChange={setLocale} />
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={toggleTheme}
-                title={msg.themeSwitchTitle(theme === 'dark' ? 'light' : 'dark')}
-              >
-                <ThemeToggleIcon theme={theme} />
-              </button>
-            </div>
-          </header>
-          <div className="card">
-            <h1 style={{ fontSize: 15, marginTop: 0 }}>{msg.expiredTitle}</h1>
-            <p className="muted" style={{ marginBottom: 0 }}>
+          {renderHeader()}
+          <section className="decision-card" style={{ marginTop: 16 }}>
+            <h1 className="request-title-main" style={{ fontSize: 16 }}>
+              {msg.expiredTitle}
+            </h1>
+            <p className="muted" style={{ margin: 0 }}>
               {msg.expiredDesc}
             </p>
-          </div>
+          </section>
         </div>
       </main>
     );
@@ -209,23 +297,20 @@ function ReviewApp() {
   const reqHeader = getLocalizedRequestHeader(decoded, originHost, locale);
   const impactHeadline = getLocalizedImpactHeadline(result, riskCount, locale);
   const plainEnglishSummary = buildPlainEnglishSummary(result, locale);
+  const ackCopy = getLocalizedAckCopy(result, locale);
 
-  const isNativeTransfer = decoded.kind === 'NATIVE_TRANSFER';
-  const rawHumanPermission = formatTokenAmount(
-    decoded.amountRaw,
-    isNativeTransfer ? 18 : onChain.tokenDecimals,
-    isNativeTransfer ? 'ETH' : onChain.tokenSymbol,
-    decoded.isUnlimited,
-    false,
-    locale,
-  );
+  const networkName = formatNetworkName(request.chainIdHex, onChain.chainId);
+  const displayAccount = extractDisplayAccount(request, decoded);
+  const focal = resolveFocalMeasure(result, locale);
+
   const nativeValueHuman =
     decoded.nativeValueRaw && decoded.nativeValueRaw !== '0'
       ? formatTokenAmount(decoded.nativeValueRaw, 18, 'ETH', false, false, locale)
       : null;
-  const humanPermission =
-    rawHumanPermission !== '—' ? rawHumanPermission : (nativeValueHuman ?? '—');
   const formattedExpiry = decoded.deadline ? formatDeadline(decoded.deadline, locale) : null;
+  const formattedSigExpiry = decoded.sigDeadline
+    ? formatDeadline(decoded.sigDeadline, locale)
+    : null;
 
   const knownCowBuy = decoded.cowOrderDetails
     ? lookupKnownContract(decoded.cowOrderDetails.buyToken, onChain.chainId)
@@ -241,17 +326,38 @@ function ReviewApp() {
       )
     : null;
 
-  const counterpartyAddr = decoded.spender ?? decoded.recipient;
+  const counterpartyAddr = focal.elevatedSpender ?? decoded.spender ?? decoded.recipient;
+  const isSpenderRole = Boolean(focal.elevatedSpender ?? decoded.spender);
   const badCounterparty = checkMaliciousAddress(counterpartyAddr);
   const knownCounterparty = lookupKnownContract(counterpartyAddr, onChain.chainId);
 
-  const contractAddr = decoded.tokenAddress ?? decoded.targetContract;
+  const contractAddr = focal.elevatedToken ?? decoded.tokenAddress ?? decoded.targetContract;
   const knownContract = lookupKnownContract(contractAddr, onChain.chainId);
 
   const sameTargetAndToken =
     Boolean(decoded.targetContract) &&
     Boolean(decoded.tokenAddress) &&
     decoded.targetContract!.toLowerCase() === decoded.tokenAddress!.toLowerCase();
+
+  // Distinguish configured external lookup paths vs. queries actually executed in this inspection
+  const rpcConfigured = inspectionSettings?.rpcEnrichmentEnabled ?? onChain.rpcEnabled;
+  const abiConfigured =
+    inspectionSettings?.abiLookupEnabled ??
+    Boolean(decoded.abiSource && decoded.abiSource !== 'local');
+  const executedQueryCount = networkLog.filter((entry) => entry.status !== 'skipped').length;
+  const privacyExecutedLine = msg.privacyExecutedSummary(
+    executedQueryCount,
+    rpcConfigured,
+    abiConfigured,
+  );
+  const privacyConfiguredLine = msg.privacyConfigSummary(rpcConfigured, abiConfigured);
+
+  const isPersistentOnChainApproval =
+    (decoded.kind === 'ERC20_APPROVE' ||
+      decoded.kind === 'ERC20_INCREASE_ALLOWANCE' ||
+      decoded.kind === 'NFT_SET_APPROVAL_FOR_ALL') &&
+    decoded.amountRaw !== '0' &&
+    decoded.approved !== false;
 
   const handleExportJson = () => {
     const report = buildSanitizedReport(result);
@@ -273,7 +379,13 @@ function ReviewApp() {
 
   const renderForensicKeyValueGrid = () => (
     <>
-      <div className="kv-grid" style={{ marginBottom: 10 }}>
+      <div className="kv-grid">
+        <span className="kv-label">{msg.configuredPathsLabel}</span>
+        <span className="kv-val">{privacyConfiguredLine}</span>
+
+        <span className="kv-label">{msg.executedQueriesLabel}</span>
+        <span className="kv-val">{privacyExecutedLine}</span>
+
         <span className="kv-label">{msg.kvVerifiedOrigin}</span>
         <span className="kv-val mono">{request.origin}</span>
 
@@ -341,16 +453,22 @@ function ReviewApp() {
       </div>
 
       {decoded.rawPreview && (
-        <div style={{ marginBottom: 10 }}>
-          <div className="muted" style={{ fontSize: 11, marginBottom: 3 }}>
+        <div>
+          <div className="muted" style={{ fontSize: 11, marginBottom: 4 }}>
             {msg.payloadPreview}
           </div>
-          <code>{decoded.rawPreview}</code>
+          <code className="raw-preview-box">{decoded.rawPreview}</code>
         </div>
       )}
 
-      <div className="section-header-row" style={{ marginTop: 8 }}>
-        <span className="section-eyebrow">
+      <div
+        className="section-header-row"
+        style={{
+          paddingTop: 8,
+          borderTop: '1px solid var(--divider)',
+        }}
+      >
+        <span className="section-eyebrow" style={{ fontSize: 11.5 }}>
           {msg.networkAuditHeading(networkLog.length)}
         </span>
         <div style={{ display: 'flex', gap: 6 }}>
@@ -374,12 +492,11 @@ function ReviewApp() {
 
       <div
         style={{
-          marginTop: 10,
           paddingTop: 8,
           borderTop: '1px solid var(--divider)',
         }}
       >
-        <div className="section-eyebrow" style={{ marginBottom: 4 }}>
+        <div className="section-eyebrow" style={{ fontSize: 11.5, marginBottom: 3 }}>
           {msg.notAnalyzedHeading}
         </div>
         <ul className="list-plain">
@@ -391,92 +508,78 @@ function ReviewApp() {
     </>
   );
 
-  const privacyBadgeLabel =
-    onChain.rpcEnabled && decoded.abiSource
-      ? msg.rpcAndAbiPill
-      : onChain.rpcEnabled
-        ? msg.rpcEnrichedPill
-        : decoded.abiSource
-          ? msg.sourcifyLookupPill
-          : msg.localZeroRpcPill;
-
   return (
     <main className="app-shell">
       <div className="inspection-sheet">
-        {/* Top Bar with Optical Crest Combination Mark & Live EN / PT / ES Switcher */}
-        <header className="header">
-          <OpticalCrestCombo markSize={22} wordScale={0.72} />
-          <div className="header-controls">
-            <LocaleSwitcher locale={locale} onChange={setLocale} />
-            <span className="pill pill-brand" title={msg.heroLocalSubtitle}>
-              <LockPrivacyIcon size={11} />
-              {privacyBadgeLabel}
+        {renderHeader()}
+
+        {/* Level 1: Verified Request Context (Origin, Network, Wallet, Account) */}
+        <section className="context-strip">
+          <div className="context-primary-row">
+            <span className="context-origin">{originHost}</span>
+            <span className="context-net-wallet">
+              <span>{networkName}</span>
+              <span>·</span>
+              <span>{request.walletName ?? 'EIP-1193'}</span>
             </span>
-            <span className="pill">{request.walletName ?? 'EIP-1193'}</span>
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={toggleTheme}
-              title={msg.themeSwitchTitle(theme === 'dark' ? 'light' : 'dark')}
-            >
-              <ThemeToggleIcon theme={theme} />
-            </button>
           </div>
-        </header>
-
-        {/* Request Intent Title + Primary Permission Badge */}
-        <div className="request-title-bar">
-          <div>
-            <h1 className="request-title-main">{reqHeader.title}</h1>
-            <p className="request-title-sub">{reqHeader.subtitle}</p>
+          <div className="context-secondary-row">
+            {displayAccount ? (
+              <span>
+                {msg.accountLabel} <SplitAddress address={displayAccount} />
+              </span>
+            ) : (
+              <span className="mono">{request.method}</span>
+            )}
+            {request.topLevelOrigin && request.topLevelOrigin !== request.origin ? (
+              <span className="context-frame-warn">
+                iframe ⊂ {request.topLevelOrigin.replace(/^https?:\/\//, '')}
+              </span>
+            ) : displayAccount ? (
+              <span className="mono">{request.method}</span>
+            ) : null}
           </div>
-          {humanPermission !== '—' ? (
-            <div
-              className={`amount-badge ${
-                result.verdict === 'KNOWN_MALICIOUS'
-                  ? 'amount-badge-danger'
-                  : decoded.isUnlimited
-                    ? 'amount-badge-high'
-                    : ''
-              }`}
-            >
-              <OpticalCrestBrandmark size={15} />
-              <span>{humanPermission}</span>
-            </div>
-          ) : (
-            <OpticalCrestBrandmark size={26} />
-          )}
-        </div>
+        </section>
 
-        {/* Responsive Workspace Grid: 1-Col in Compact Popup, 2-Col Workbench in Expanded Mode */}
+        {/* Responsive Optical Precision Grid: 1-Col Compact (<780px), 2-Col Expanded (>=780px) */}
         <div className="workspace-grid">
-          {/* LEFT COLUMN: Unified Decision Card + Borderless Findings List */}
           <div className="workspace-col">
+            {/* Level 2: Semantic Verdict Eyebrow + Concrete Intent + Consequence */}
+            <section className={`intent-block verdict-${result.verdict}`}>
+              <div className="impact-header">
+                <VerdictIcon verdict={result.verdict} size={16} />
+                <span>{impactHeadline}</span>
+              </div>
+              <h1 className="request-title-main">{reqHeader.title}</h1>
+              <p className="impact-body">{plainEnglishSummary}</p>
+            </section>
+
+            {/* Level 3: Single Focal Measure Pod (Oat / Warm Taupe) */}
             <section className={`decision-card verdict-${result.verdict}`}>
-              {/* Tinted Verdict & Consequence Strip */}
-              <div className="impact-strip">
-                <div className="crest-watermark">
-                  <OpticalCrestBrandmark size={84} monochrome />
+              <div className="focal-measure-head">
+                <span className="focal-eyebrow">{focal.label}</span>
+                <div
+                  className={`amount-badge ${
+                    result.verdict === 'KNOWN_MALICIOUS' ? 'amount-badge-danger' : ''
+                  }`}
+                >
+                  {focal.value}
                 </div>
-                <div className="impact-header">
-                  <VerdictIcon verdict={result.verdict} size={15} />
-                  <span>{impactHeadline}</span>
-                </div>
-                <p className="impact-body">{plainEnglishSummary}</p>
               </div>
 
-              {/* Hairline Key-Value Ledger Inside the Same Unified Card */}
               <div className="detail-ledger">
                 {counterpartyAddr && (
                   <div className="detail-row">
                     <span className="detail-label">
-                      {decoded.spender ? msg.spenderLabel : msg.recipientLabel}
+                      {isSpenderRole ? msg.spenderLabel : msg.recipientLabel}
                     </span>
                     <span className="detail-val">
                       {badCounterparty ? (
-                        <span className="inline-flag">{msg.maliciousDrainerFlag}</span>
+                        <span className="inline-flag">{msg.maliciousDrainerFlag} ·</span>
                       ) : knownCounterparty ? (
-                        <span>{knownCounterparty.name.split(' (')[0]}</span>
+                        <span>{knownCounterparty.name.split(' (')[0]} ·</span>
+                      ) : isSpenderRole ? (
+                        <span className="inline-unknown">{msg.unknownSpenderPrefix} ·</span>
                       ) : null}
                       <SplitAddress
                         address={counterpartyAddr}
@@ -493,23 +596,62 @@ function ReviewApp() {
                 {contractAddr && (
                   <div className="detail-row">
                     <span className="detail-label">
-                      {onChain.tokenSymbol ? msg.tokenContractLabel : msg.interactingWithLabel}
+                      {knownContract?.symbol || onChain.tokenSymbol
+                        ? msg.tokenContractLabel
+                        : msg.interactingWithLabel}
                     </span>
                     <span className="detail-val">
-                      {knownContract && <OpticalCrestBrandmark size={14} />}
-                      {knownContract && <span>{knownContract.name.split(' (')[0]}</span>}
+                      {knownContract && <span>{knownContract.name.split(' (')[0]} ·</span>}
                       <SplitAddress address={contractAddr} />
                       <CopyButton text={contractAddr} title={msg.copyTitle(contractAddr)} />
                     </span>
                   </div>
                 )}
 
-                {formattedExpiry && (
+                {/* Distinguish Signature Validity Deadline from Persistent Permission Duration */}
+                {decoded.kind === 'EIP2612_PERMIT' && formattedExpiry ? (
+                  <>
+                    <div className="detail-row">
+                      <span className="detail-label">{msg.sigExpiryLabel}</span>
+                      <span className="detail-val">{formattedExpiry}</span>
+                    </div>
+                    <div className="detail-row">
+                      <span className="detail-label">{msg.durationLabel}</span>
+                      <span className="detail-val">{msg.untilRevokedValue}</span>
+                    </div>
+                  </>
+                ) : (decoded.kind === 'PERMIT2_SINGLE' || decoded.kind === 'PERMIT2_BATCH') &&
+                  (formattedSigExpiry || formattedExpiry) ? (
+                  <>
+                    {formattedSigExpiry && (
+                      <div className="detail-row">
+                        <span className="detail-label">{msg.sigExpiryLabel}</span>
+                        <span className="detail-val">{formattedSigExpiry}</span>
+                      </div>
+                    )}
+                    {formattedExpiry && (
+                      <div className="detail-row">
+                        <span className="detail-label">{msg.durationLabel}</span>
+                        <span className="detail-val">{formattedExpiry}</span>
+                      </div>
+                    )}
+                  </>
+                ) : formattedExpiry ? (
                   <div className="detail-row">
                     <span className="detail-label">{msg.deadlineLabel}</span>
                     <span className="detail-val">{formattedExpiry}</span>
                   </div>
-                )}
+                ) : isPersistentOnChainApproval ? (
+                  <div className="detail-row">
+                    <span className="detail-label">{msg.durationLabel}</span>
+                    <span className="detail-val">{msg.untilRevokedValue}</span>
+                  </div>
+                ) : result.verdict === 'UNANALYZED' ? (
+                  <div className="detail-row">
+                    <span className="detail-label">{msg.durationLabel}</span>
+                    <span className="detail-val">{msg.unknownDurationValue}</span>
+                  </div>
+                ) : null}
 
                 {nativeValueHuman && decoded.kind !== 'NATIVE_TRANSFER' && (
                   <div className="detail-row">
@@ -556,6 +698,27 @@ function ReviewApp() {
               </div>
             </section>
 
+            {/* Ordered Nested Batch Operations (when applicable) */}
+            {decoded.subActions && decoded.subActions.length > 0 && (
+              <section className="findings-section">
+                <div className="section-header-row">
+                  <h2 className="section-eyebrow">
+                    {msg.nestedOpsHeading(decoded.subActions.length)}
+                  </h2>
+                </div>
+                <div className="sub-calls-list">
+                  {decoded.subActions.map((sub, idx) => (
+                    <div className="sub-call" key={idx}>
+                      <span className="sub-call-index">
+                        {String(idx + 1).padStart(2, '0')}
+                      </span>
+                      <span>{sub.summary}</span>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
             {/* Dynamically Decoded Arguments (Sourcify v2 / 4byte) */}
             {decoded.decodedArgs && decoded.decodedArgs.length > 0 && (
               <section className="findings-section">
@@ -564,49 +727,26 @@ function ReviewApp() {
                     {msg.decodedParamsHeading(decoded.decodedArgs.length)}
                   </h2>
                 </div>
-                {decoded.decodedArgs.map((arg, idx) => (
-                  <div className="sub-call" key={idx}>
-                    <strong>{arg.name}</strong>{' '}
-                    <span className="muted" style={{ fontSize: 11 }}>
-                      ({arg.type})
-                    </span>
-                    : <span className="mono">{arg.value}</span>
-                  </div>
-                ))}
-              </section>
-            )}
-
-            {/* Nested Multicall / Batch Operations (when applicable) */}
-            {decoded.subActions && decoded.subActions.length > 0 && (
-              <section className="findings-section">
-                <div className="section-header-row">
-                  <h2 className="section-eyebrow">
-                    {msg.nestedOpsHeading(decoded.subActions.length)}
-                  </h2>
+                <div className="sub-calls-list">
+                  {decoded.decodedArgs.map((arg, idx) => (
+                    <div className="sub-call" key={idx}>
+                      <span>
+                        <strong>{arg.name}</strong>{' '}
+                        <span className="muted">({arg.type})</span>:{' '}
+                        <span className="mono">{arg.value}</span>
+                      </span>
+                    </div>
+                  ))}
                 </div>
-                {decoded.subActions.map((sub, idx) => (
-                  <div className="sub-call" key={idx}>
-                    <strong>#{idx + 1}</strong> {sub.summary}
-                  </div>
-                ))}
               </section>
             )}
 
-            {/* Borderless Security Findings Ledger */}
+            {/* Level 4: Deduplicated Security Findings (CRITICAL -> HIGH -> MEDIUM -> LOW -> INFO) */}
             <section className="findings-section">
               <div className="section-header-row">
                 <h2 className="section-eyebrow">
                   {msg.securityEvidenceHeading(sortedFindings.length)}
                 </h2>
-                <button
-                  type="button"
-                  className="text-link-btn compact-only"
-                  onClick={() => setShowTechDrawer((prev) => !prev)}
-                  aria-expanded={showTechDrawer}
-                >
-                  <span>{showTechDrawer ? msg.hideTechProof : msg.showTechProof}</span>
-                  <ChevronIcon open={showTechDrawer} size={13} />
-                </button>
               </div>
 
               {sortedFindings.length === 0 ? (
@@ -632,8 +772,33 @@ function ReviewApp() {
                   })}
                 </div>
               )}
+            </section>
 
-              {/* Compact Mode: Spatially Continuous CSS-Grid Drawer + Quiet 1-Line Scope Summary */}
+            {/* Level 5: Always-Visible Analysis Scope + Progressive Technical Evidence */}
+            <section className="scope-privacy-block">
+              <p
+                className="scope-disclosure-line"
+                title={limitations.map((l) => localizeLimitation(l, locale)).join(' ')}
+              >
+                {msg.scopeSummaryLine}
+              </p>
+
+              <div className="tech-disclosure-bar">
+                <span className="privacy-exec-note">
+                  <LockPrivacyIcon size={12} />
+                  <span>{privacyExecutedLine}</span>
+                </span>
+                <button
+                  type="button"
+                  className="text-link-btn compact-only"
+                  onClick={() => setShowTechDrawer((prev) => !prev)}
+                  aria-expanded={showTechDrawer}
+                >
+                  <span>{showTechDrawer ? msg.hideTechProof : msg.showTechProof}</span>
+                  <PlusMinusIcon open={showTechDrawer} size={12} />
+                </button>
+              </div>
+
               <div className="compact-only">
                 <div className={`drawer-grid ${showTechDrawer ? 'open' : ''}`}>
                   <div className="drawer-inner">
@@ -642,30 +807,16 @@ function ReviewApp() {
                     </div>
                   </div>
                 </div>
-                {!showTechDrawer && (
-                  <div
-                    className="compact-scope-line"
-                    title={limitations.map((l) => localizeLimitation(l, locale)).join(' ')}
-                  >
-                    <span>{msg.scopeNoSim}</span>
-                    <span>·</span>
-                    <span>{msg.scopeNeverSafe}</span>
-                    <span>·</span>
-                    <span>
-                      {onChain.rpcEnabled ? msg.scopeOptInRpc : msg.scopeZeroCalls}
-                    </span>
-                  </div>
-                )}
               </div>
             </section>
           </div>
 
-          {/* RIGHT COLUMN (Expanded Mode >= 720px): Always-Open Forensic Evidence & Scope Ledger */}
+          {/* RIGHT COLUMN (Expanded Mode >= 780px): Always-Open Forensic Evidence & Scope Ledger */}
           <div className="workspace-col expanded-only">
             <section className="forensic-ledger">
               <div className="forensic-header">
-                <h2 className="forensic-title">{msg.forensicHeading}</h2>
-                <span className="mono" style={{ fontSize: 11, color: 'var(--brand)' }}>
+                <h2 className="forensic-title">{msg.technicalEvidenceHeading}</h2>
+                <span className="mono" style={{ fontSize: 11, color: 'var(--brand-link)' }}>
                   {msg.sha256Frozen}
                 </span>
               </div>
@@ -674,7 +825,7 @@ function ReviewApp() {
           </div>
         </div>
 
-        {/* Context-Aware Decision Footer */}
+        {/* Level 6: Finding-Accurate Critical Acknowledgment & Decision Footer */}
         <footer className="actions-bar">
           {requiresDangerAck && (
             <label className="ack-box">
@@ -683,7 +834,7 @@ function ReviewApp() {
                 checked={acknowledgedDanger}
                 onChange={(e) => setAcknowledgedDanger(e.target.checked)}
               />
-              <span>{msg.dangerAckCheckbox}</span>
+              <span>{ackCopy}</span>
             </label>
           )}
           <div className="btn-row">

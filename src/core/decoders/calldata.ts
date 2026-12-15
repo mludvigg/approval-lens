@@ -48,12 +48,22 @@ export function isUnlimitedAmount(amount: bigint, bits: 256 | 160 = 256): boolea
     : amount >= UNLIMITED_UINT256_THRESHOLD;
 }
 
+export interface Eip7702AuthItem {
+  address?: string;
+  contractAddress?: string;
+  chainId?: string | number;
+  nonce?: string | number;
+}
+
 export interface TxLike {
   to?: string;
   from?: string;
   data?: string;
   input?: string;
   value?: string;
+  type?: string | number;
+  authorizationList?: Eip7702AuthItem[];
+  authorizations?: Eip7702AuthItem[];
 }
 
 export interface WalletSendCallsPayload {
@@ -61,6 +71,108 @@ export interface WalletSendCallsPayload {
   chainId?: string;
   from?: string;
   calls?: TxLike[];
+  authorizationList?: Eip7702AuthItem[];
+  capabilities?: Record<string, unknown>;
+}
+
+function parseNumericChainId(raw: unknown): number | undefined {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw >= 0) {
+    return Math.floor(raw);
+  }
+  if (typeof raw === 'string') {
+    const t = raw.trim();
+    if (!t || t === '0x' || t === '0x0' || t === '0') return 0;
+    const parsed = t.startsWith('0x') || t.startsWith('0X')
+      ? Number.parseInt(t, 16)
+      : Number.parseInt(t, 10);
+    if (Number.isFinite(parsed) && parsed >= 0) return parsed;
+  }
+  return undefined;
+}
+
+function isEip7702TxType(txType: unknown): boolean {
+  if (txType === 4) return true;
+  if (typeof txType === 'string') {
+    const norm = txType.trim().toLowerCase();
+    return norm === '0x4' || norm === '0x04' || norm === '4';
+  }
+  return false;
+}
+
+function extractEip7702Details(source: {
+  type?: unknown;
+  authorizationList?: unknown;
+  authorizations?: unknown;
+  capabilities?: Record<string, unknown>;
+}): { is7702: boolean; delegates: string[]; chainIds: number[]; hasCrossChainWildcard: boolean; count: number } {
+  const listA = Array.isArray(source.authorizationList) ? source.authorizationList : [];
+  const listB = Array.isArray(source.authorizations) ? source.authorizations : [];
+  const capAuth =
+    source.capabilities && Array.isArray(source.capabilities.authorizationList)
+      ? source.capabilities.authorizationList
+      : [];
+  const combined = [...listA, ...listB, ...capAuth] as Eip7702AuthItem[];
+  const explicitType4 = isEip7702TxType(source.type);
+
+  if (!explicitType4 && combined.length === 0) {
+    return { is7702: false, delegates: [], chainIds: [], hasCrossChainWildcard: false, count: 0 };
+  }
+
+  const delegates: string[] = [];
+  const chainIds: number[] = [];
+  let hasCrossChainWildcard = false;
+
+  for (const item of combined) {
+    if (!item || typeof item !== 'object') continue;
+    const addr =
+      typeof item.address === 'string' && item.address.trim()
+        ? item.address.trim()
+        : typeof item.contractAddress === 'string' && item.contractAddress.trim()
+          ? item.contractAddress.trim()
+          : undefined;
+    if (addr && !delegates.some((d) => d.toLowerCase() === addr.toLowerCase())) {
+      delegates.push(addr);
+    }
+    const cid = parseNumericChainId(item.chainId);
+    if (cid !== undefined) {
+      if (!chainIds.includes(cid)) chainIds.push(cid);
+      if (cid === 0) hasCrossChainWildcard = true;
+    }
+  }
+
+  return {
+    is7702: true,
+    delegates,
+    chainIds,
+    hasCrossChainWildcard,
+    count: Math.max(combined.length, explicitType4 ? 1 : 0),
+  };
+}
+
+export function decodeDirectAuthorization(params: unknown[]): DecodedAction {
+  const first = (params[0] ?? {}) as Eip7702AuthItem & { authorizationList?: Eip7702AuthItem[] };
+  const asList = Array.isArray(params[0])
+    ? (params[0] as Eip7702AuthItem[])
+    : Array.isArray(first.authorizationList)
+      ? first.authorizationList
+      : [first];
+  const info = extractEip7702Details({ type: 4, authorizationList: asList });
+  const primaryDelegate = info.delegates[0];
+  return {
+    kind: 'EIP7702_AUTHORIZATION',
+    functionName: 'EIP-7702 Set EOA Code',
+    targetContract: primaryDelegate,
+    spender: primaryDelegate,
+    eip7702Details: {
+      authorizationCount: info.count,
+      delegates: info.delegates,
+      chainIds: info.chainIds,
+      hasCrossChainWildcard: info.hasCrossChainWildcard,
+    },
+    summary: primaryDelegate
+      ? `Delegate EOA wallet smart-contract code execution (EIP-7702) to ${shortAddr(primaryDelegate)}`
+      : 'Delegate EOA wallet smart-contract code execution (EIP-7702)',
+  };
 }
 
 export function decodeWalletSendCalls(params: unknown[]): {
@@ -73,7 +185,8 @@ export function decodeWalletSendCalls(params: unknown[]): {
   const batchChainIdHex =
     typeof payload.chainId === 'string' ? payload.chainId : undefined;
 
-  if (calls.length === 0) {
+  const batchAuth = extractEip7702Details(payload);
+  if (calls.length === 0 && !batchAuth.is7702) {
     return {
       batchChainIdHex,
       decoded: {
@@ -91,6 +204,20 @@ export function decodeWalletSendCalls(params: unknown[]): {
       from: call.from ?? owner,
     }),
   );
+  if (batchAuth.is7702) {
+    subActions.unshift(
+      decodeDirectAuthorization([
+        {
+          authorizationList: [
+            ...(payload.authorizationList ?? []),
+            ...((Array.isArray(payload.capabilities?.authorizationList)
+              ? payload.capabilities.authorizationList
+              : []) as Eip7702AuthItem[]),
+          ],
+        },
+      ]),
+    );
+  }
 
   const primarySubTarget =
     subActions.find((s) => s.kind !== 'NATIVE_TRANSFER' && s.targetContract)?.targetContract ??
@@ -114,6 +241,32 @@ export function decodeTransaction(tx: TxLike): DecodedAction {
   const target = typeof tx.to === 'string' ? tx.to : undefined;
   const valBigInt = parseHexBigInt(tx.value);
   const owner = typeof tx.from === 'string' ? tx.from : undefined;
+  const authInfo = extractEip7702Details(tx);
+
+  if (authInfo.is7702) {
+    const primaryDelegate = authInfo.delegates[0];
+    const hasInnerCalldata = Boolean(data && data !== '0x' && data !== '0x0');
+    const innerActions = hasInnerCalldata ? [decodeCalldata(data, target, 0)] : undefined;
+    return {
+      kind: 'EIP7702_AUTHORIZATION',
+      functionName: 'EIP-7702 type-0x04 EOA Delegation',
+      targetContract: primaryDelegate ?? target,
+      spender: primaryDelegate,
+      recipient: valBigInt > 0n ? target : undefined,
+      owner,
+      ...(valBigInt > 0n ? { nativeValueRaw: valBigInt.toString() } : {}),
+      ...(innerActions ? { subActions: innerActions } : {}),
+      eip7702Details: {
+        authorizationCount: authInfo.count,
+        delegates: authInfo.delegates,
+        chainIds: authInfo.chainIds,
+        hasCrossChainWildcard: authInfo.hasCrossChainWildcard,
+      },
+      summary: primaryDelegate
+        ? `Delegate EOA wallet smart-contract code execution (EIP-7702) to ${shortAddr(primaryDelegate)}`
+        : 'Delegate EOA wallet smart-contract code execution (EIP-7702)',
+    };
+  }
 
   if (!data || data === '0x' || data === '0x0') {
     return {

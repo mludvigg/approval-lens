@@ -2,7 +2,14 @@ import { formatUnits } from 'viem';
 import { shortAddr } from './decoders/calldata';
 import { getMessages } from './i18n';
 import { checkMaliciousAddress, lookupKnownContract } from './reputation';
-import type { InspectionResult, Locale, RiskFinding, Severity } from './types';
+import type {
+  DecodedAction,
+  InspectionRequest,
+  InspectionResult,
+  Locale,
+  RiskFinding,
+  Severity,
+} from './types';
 
 export const SEVERITY_RANK: Record<Severity, number> = {
   CRITICAL: 0,
@@ -229,6 +236,8 @@ export function buildPlainEnglishSummary(
           return `ATENÇÃO: Você está assinando uma ordem CoW Swap vendendo ${formattedAmt} por pelo menos ${formatCowBuyAmount()}, mas enviando o valor recebido para outra carteira (${shortAddr(decoded.cowOrderDetails.receiver)}).`;
         }
         return `Você está assinando uma ordem de swap sem gás na CoW Protocol vendendo ${formattedAmt} por pelo menos ${formatCowBuyAmount()}${expiryClause}.`;
+      case 'EIP7702_AUTHORIZATION':
+        return `PERIGO: Você está instalando código de contrato inteligente (EIP-7702) diretamente no endereço da sua carteira pessoal delegando execução para ${actor}${decoded.eip7702Details?.hasCrossChainWildcard ? ' em TODAS as redes EVM (chainId = 0)' : ''}.`;
       case 'SOURCIFY_DECODED':
         return `Você está chamando a função verificada ${decoded.functionName ?? 'desconhecida'} em ${
           decoded.contractName
@@ -249,7 +258,7 @@ export function buildPlainEnglishSummary(
         return `Você está assinando uma mensagem estruturada não reconhecida (${decoded.functionName ?? 'EIP-712'}). Como o esquema não está na base local verificada, confira o site e os campos com atenção.`;
       case 'UNKNOWN_CALLDATA':
       default:
-        return `Você está chamando uma função de contrato não reconhecida (${decoded.selector ?? 'seletor desconhecido'}) em ${describeActor(decoded.targetContract, locale)}. O Approval Lens não pode confirmar o que este código fará on-chain.`;
+        return `O seletor ${decoded.selector ?? 'desconhecido'} não é verificado; movimentação de tokens, aprovações e mudanças de estado em ${describeActor(decoded.targetContract, locale)}${nativeEthClause ? ` (além do envio de ${nativeEthClause})` : ''} não podem ser determinados.`;
     }
   }
 
@@ -319,6 +328,8 @@ export function buildPlainEnglishSummary(
           return `ADVERTENCIA: Estás firmando una orden CoW Swap vendiendo ${formattedAmt} por al menos ${formatCowBuyAmount()}, pero enviando los tokens recibidos a otra billetera (${shortAddr(decoded.cowOrderDetails.receiver)}).`;
         }
         return `Estás firmando una orden de swap sin gas en CoW Protocol vendiendo ${formattedAmt} por al menos ${formatCowBuyAmount()}${expiryClause}.`;
+      case 'EIP7702_AUTHORIZATION':
+        return `PELIGRO: Estás delegando ejecución de contrato inteligente (EIP-7702) directamente sobre tu billetera personal hacia ${actor}${decoded.eip7702Details?.hasCrossChainWildcard ? ' en TODAS las redes EVM (chainId = 0)' : ''}.`;
       case 'SOURCIFY_DECODED':
         return `Estás llamando a la función verificada ${decoded.functionName ?? 'desconocida'} en ${
           decoded.contractName
@@ -339,7 +350,7 @@ export function buildPlainEnglishSummary(
         return `Estás firmando un mensaje estructurado no reconocido (${decoded.functionName ?? 'EIP-712'}). Como su esquema no está en el conjunto local verificado, revisa el sitio y los campos con cuidado.`;
       case 'UNKNOWN_CALLDATA':
       default:
-        return `Estás llamando a una función de contrato no reconocida (${decoded.selector ?? 'selector desconocido'}) en ${describeActor(decoded.targetContract, locale)}. Approval Lens no puede verificar qué hará este código on-chain.`;
+        return `El selector ${decoded.selector ?? 'desconocido'} no está verificado; el movimiento de tokens, aprobaciones y cambios de estado en ${describeActor(decoded.targetContract, locale)}${nativeEthClause ? ` (junto al envío de ${nativeEthClause})` : ''} no pueden determinarse.`;
     }
   }
 
@@ -422,6 +433,9 @@ export function buildPlainEnglishSummary(
       }
       return `You are signing a gasless CoW Protocol swap order selling ${formattedAmt} for at least ${formatCowBuyAmount()}${expiryClause}.`;
 
+    case 'EIP7702_AUTHORIZATION':
+      return `DANGER: You are delegating smart-contract code execution (EIP-7702) directly onto your personal wallet address to ${actor}${decoded.eip7702Details?.hasCrossChainWildcard ? ' across ALL EVM chains (chainId = 0)' : ''} — granting full authority over your wallet assets.`;
+
     case 'SOURCIFY_DECODED':
       return `You are calling verified function ${decoded.functionName ?? 'unknown'} on ${
         decoded.contractName
@@ -448,6 +462,247 @@ export function buildPlainEnglishSummary(
 
     case 'UNKNOWN_CALLDATA':
     default:
-      return `You are calling an unrecognized contract function (${decoded.selector ?? 'unknown selector'}) on ${describeActor(decoded.targetContract, locale)}${nativeEthClause ? ` while ALSO sending ${nativeEthClause} from your wallet` : ''}. Approval Lens cannot verify what this code will do on-chain.`;
+      return `Selector ${decoded.selector ?? '(none)'} is unverified; token movement, approvals, and state changes on ${describeActor(decoded.targetContract, locale)}${nativeEthClause ? ` (alongside sending ${nativeEthClause})` : ''} cannot be determined.`;
   }
+}
+
+const KNOWN_CHAIN_NAMES: Record<number, string> = {
+  1: 'Ethereum',
+  11155111: 'Sepolia',
+  8453: 'Base',
+  84532: 'Base Sepolia',
+  42161: 'Arbitrum',
+  137: 'Polygon',
+  10: 'Optimism',
+  56: 'BNB Chain',
+  43114: 'Avalanche',
+};
+
+export function formatNetworkName(chainIdHex?: string, chainIdNum?: number): string {
+  let cid = chainIdNum;
+  if (cid === undefined && chainIdHex) {
+    const parsed = Number.parseInt(chainIdHex, 16);
+    if (Number.isFinite(parsed)) cid = parsed;
+  }
+  if (cid === undefined) return 'EVM Network';
+  return KNOWN_CHAIN_NAMES[cid] ?? `Chain ${cid}`;
+}
+
+export function extractDisplayAccount(
+  request: InspectionRequest,
+  decoded: DecodedAction,
+): string | undefined {
+  if (decoded.owner && /^0x[0-9a-fA-F]{40}$/.test(decoded.owner)) {
+    return decoded.owner;
+  }
+  const first = request.params[0];
+  if (first && typeof first === 'object' && !Array.isArray(first)) {
+    const obj = first as Record<string, unknown>;
+    if (typeof obj.from === 'string' && /^0x[0-9a-fA-F]{40}$/.test(obj.from)) {
+      return obj.from;
+    }
+  }
+  for (const param of request.params) {
+    if (typeof param === 'string' && /^0x[0-9a-fA-F]{40}$/.test(param)) {
+      return param;
+    }
+  }
+  return undefined;
+}
+
+function collectNestedActions(action: DecodedAction): DecodedAction[] {
+  const out: DecodedAction[] = [];
+  if (action.subActions) {
+    for (const sub of action.subActions) {
+      out.push(sub, ...collectNestedActions(sub));
+    }
+  }
+  return out;
+}
+
+export interface FocalMeasureInfo {
+  label: string;
+  value: string;
+  elevatedSpender?: string;
+  elevatedToken?: string;
+}
+
+/**
+ * Resolves the single primary focal measure for the Optical Precision pod.
+ * For batches (MULTICALL / wallet_sendCalls / PERMIT2_BATCH), elevates the highest-impact
+ * nested consequence first (e.g., Unlimited USDC approval) ahead of secondary metadata.
+ */
+export function resolveFocalMeasure(
+  result: InspectionResult,
+  locale: Locale = 'en',
+): FocalMeasureInfo {
+  const { decoded, onChain } = result;
+  const msg = getMessages(locale);
+  const chainId = onChain.chainId;
+
+  const isNativeTransfer = decoded.kind === 'NATIVE_TRANSFER';
+  const directAmount = formatTokenAmount(
+    decoded.amountRaw,
+    isNativeTransfer ? 18 : onChain.tokenDecimals,
+    isNativeTransfer ? 'ETH' : onChain.tokenSymbol,
+    decoded.isUnlimited,
+    false,
+    locale,
+  );
+  const nativeAttached =
+    decoded.nativeValueRaw && decoded.nativeValueRaw !== '0'
+      ? formatTokenAmount(decoded.nativeValueRaw, 18, 'ETH', false, false, locale)
+      : null;
+
+  // 1. Batch / Multicall: Elevate greatest nested consequence first
+  if (decoded.kind === 'MULTICALL' || decoded.kind === 'PERMIT2_BATCH') {
+    const nested = collectNestedActions(decoded);
+    const eip7702 = nested.find((a) => a.kind === 'EIP7702_AUTHORIZATION');
+    if (eip7702) {
+      return {
+        label: msg.focalLabelBatch,
+        value: msg.focalEip7702Delegation,
+        elevatedSpender: eip7702.eip7702Details?.delegates[0] ?? eip7702.targetContract,
+      };
+    }
+
+    const unlimitedSub = nested.find((a) => a.isUnlimited);
+    if (unlimitedSub) {
+      if (unlimitedSub.kind === 'NFT_SET_APPROVAL_FOR_ALL') {
+        return {
+          label: msg.focalLabelBatch,
+          value: msg.focalNftAllAccess,
+          elevatedSpender: unlimitedSub.spender,
+          elevatedToken: unlimitedSub.targetContract,
+        };
+      }
+      const subKnown = lookupKnownContract(
+        unlimitedSub.tokenAddress ?? unlimitedSub.targetContract,
+        chainId,
+      );
+      const sym = subKnown?.symbol ?? onChain.tokenSymbol;
+      return {
+        label: msg.focalLabelBatch,
+        value: formatTokenAmount(unlimitedSub.amountRaw, subKnown?.decimals, sym, true, false, locale),
+        elevatedSpender: unlimitedSub.spender,
+        elevatedToken: unlimitedSub.tokenAddress ?? unlimitedSub.targetContract,
+      };
+    }
+
+    const amountSub = nested.find((a) => a.amountRaw && a.amountRaw !== '0');
+    if (amountSub) {
+      const subKnown = lookupKnownContract(
+        amountSub.tokenAddress ?? amountSub.targetContract,
+        chainId,
+      );
+      return {
+        label: msg.focalLabelBatch,
+        value: formatTokenAmount(
+          amountSub.amountRaw,
+          amountSub.kind === 'NATIVE_TRANSFER' ? 18 : (subKnown?.decimals ?? onChain.tokenDecimals),
+          amountSub.kind === 'NATIVE_TRANSFER' ? 'ETH' : (subKnown?.symbol ?? onChain.tokenSymbol),
+          false,
+          false,
+          locale,
+        ),
+        elevatedSpender: amountSub.spender ?? amountSub.recipient,
+        elevatedToken: amountSub.tokenAddress ?? amountSub.targetContract,
+      };
+    }
+
+    return {
+      label: msg.focalLabelBatch,
+      value: `${nested.length || (decoded.subActions?.length ?? 0)} ops`,
+    };
+  }
+
+  // 2. Direct token approval / Permit / Permit2
+  if (
+    decoded.kind === 'ERC20_APPROVE' ||
+    decoded.kind === 'ERC20_INCREASE_ALLOWANCE' ||
+    decoded.kind === 'ERC20_DECREASE_ALLOWANCE' ||
+    decoded.kind === 'EIP2612_PERMIT' ||
+    decoded.kind === 'PERMIT2_SINGLE' ||
+    decoded.kind === 'PERMIT2_TRANSFER_FROM'
+  ) {
+    return {
+      label: msg.focalLabelLimit,
+      value: directAmount !== '—' ? directAmount : (nativeAttached ?? msg.focalUnknownEffect),
+    };
+  }
+
+  // 3. Direct asset transfers & CoW orders
+  if (
+    decoded.kind === 'NATIVE_TRANSFER' ||
+    decoded.kind === 'ERC20_TRANSFER' ||
+    decoded.kind === 'ERC20_TRANSFER_FROM' ||
+    decoded.kind === 'COW_ORDER'
+  ) {
+    return {
+      label: msg.focalLabelTransfer,
+      value: directAmount !== '—' ? directAmount : '0 ETH',
+    };
+  }
+
+  if (decoded.kind === 'NFT_SET_APPROVAL_FOR_ALL') {
+    return {
+      label: msg.focalLabelLimit,
+      value: decoded.approved ? msg.focalNftAllAccess : '0 NFTs',
+    };
+  }
+
+  if (decoded.kind === 'NFT_TRANSFER') {
+    return {
+      label: msg.focalLabelTransfer,
+      value: `NFT #${decoded.amountRaw ?? '?'}`,
+    };
+  }
+
+  if (decoded.kind === 'EIP7702_AUTHORIZATION') {
+    return {
+      label: msg.focalLabelEffect,
+      value: msg.focalEip7702Delegation,
+    };
+  }
+
+  if (decoded.kind === 'RAW_ETH_SIGN') {
+    return {
+      label: msg.focalLabelEffect,
+      value: msg.focalBlindHash,
+    };
+  }
+
+  if (decoded.kind === 'SEAPORT_ORDER' && decoded.seaportDetails) {
+    return {
+      label: msg.focalLabelEffect,
+      value: decoded.seaportDetails.zeroConsiderationToOfferer
+        ? msg.seaportZeroBadge(decoded.seaportDetails.offerCount)
+        : msg.seaportPaidBadge(
+            decoded.seaportDetails.offerCount,
+            decoded.seaportDetails.offererConsiderationCount,
+          ),
+    };
+  }
+
+  if (decoded.kind === 'SOURCIFY_DECODED') {
+    return {
+      label: msg.focalLabelEffect,
+      value: nativeAttached
+        ? `${nativeAttached} · ${(decoded.functionName ?? 'call').split('(')[0]}()`
+        : `${(decoded.functionName ?? 'call').split('(')[0]}()`,
+    };
+  }
+
+  if (decoded.kind === 'PERSONAL_SIGN') {
+    return {
+      label: msg.focalLabelEffect,
+      value: 'personal_sign',
+    };
+  }
+
+  // 4. Unanalyzed / Opaque calldata / Generic EIP-712
+  return {
+    label: msg.focalLabelEffect,
+    value: nativeAttached ? `${nativeAttached} + ${msg.focalUnknownEffect}` : msg.focalUnknownEffect,
+  };
 }

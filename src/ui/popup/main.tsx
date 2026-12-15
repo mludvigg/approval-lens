@@ -1,20 +1,26 @@
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { buildPlainEnglishSummary } from '../../core/format';
-import { getMessages } from '../../core/i18n';
+import { getMessages, isSupportedLocale } from '../../core/i18n';
 import { buildSanitizedReport, renderHtmlReport } from '../../core/report';
 import type { ExtensionSettings, HistoryRecord } from '../../core/types';
 import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  isThemePreference,
   LocaleSwitcher,
   LockPrivacyIcon,
-  OpticalCrestBrandmark,
-  OpticalCrestCombo,
-  ThemeToggleIcon,
+  OpticalCrestWordmark,
+  StatusCheckIcon,
+  StatusPauseIcon,
+  ThemePreferenceSwitcher,
   useLocale,
-  useTheme,
+  useThemePreference,
   VerdictIcon,
 } from '../brand';
 import '../styles.css';
+
+type PopupView = 'home' | 'settings';
 
 function downloadFile(filename: string, content: string, mimeType: string) {
   const blob = new Blob([content], { type: mimeType });
@@ -27,45 +33,70 @@ function downloadFile(filename: string, content: string, mimeType: string) {
 }
 
 function PopupApp() {
-  const [theme, toggleTheme] = useTheme();
-  const [locale, setLocale] = useLocale();
+  const { preference, setPreference, syncPreference } = useThemePreference();
+  const [locale, setLocale, syncLocale] = useLocale();
   const msg = getMessages(locale);
+
+  const [view, setView] = useState<PopupView>(() =>
+    new URLSearchParams(window.location.search).get('view') === 'settings' ? 'settings' : 'home',
+  );
 
   const [settings, setSettings] = useState<ExtensionSettings>({
     enabled: true,
     rpcEnrichmentEnabled: false,
     abiLookupEnabled: false,
     customRpcUrl: '',
+    theme: 'light',
   });
   const [history, setHistory] = useState<HistoryRecord[]>([]);
   const [rpcDraft, setRpcDraft] = useState('');
   const [savedNotice, setSavedNotice] = useState(false);
+  const [rpcError, setRpcError] = useState<string | null>(null);
 
-  const loadState = () => {
+  useEffect(() => {
     chrome.runtime
       .sendMessage({ type: 'GET_STATE' })
       .then((resp: { settings?: ExtensionSettings; history?: HistoryRecord[] } | undefined) => {
         if (resp?.settings) {
           setSettings(resp.settings);
           setRpcDraft(resp.settings.customRpcUrl);
+          if (isThemePreference(resp.settings.theme)) {
+            syncPreference(resp.settings.theme);
+          }
+          if (isSupportedLocale(resp.settings.locale)) {
+            syncLocale(resp.settings.locale);
+          }
         }
         if (resp?.history) {
           setHistory(resp.history);
         }
       });
-  };
-
-  useEffect(() => {
-    loadState();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && view === 'settings') {
+        setView('home');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [view]);
+
   const updateSettings = async (patch: Partial<ExtensionSettings>) => {
+    setRpcError(null);
     const resp = (await chrome.runtime.sendMessage({
       type: 'UPDATE_SETTINGS',
       settings: patch,
-    })) as { settings?: ExtensionSettings } | undefined;
+    })) as { ok?: boolean; settings?: ExtensionSettings; error?: string } | undefined;
+    if (resp?.ok === false && resp.error) {
+      setRpcError(resp.error);
+      return;
+    }
     if (resp?.settings) {
       setSettings(resp.settings);
+      setRpcDraft(resp.settings.customRpcUrl);
       setSavedNotice(true);
       setTimeout(() => setSavedNotice(false), 1200);
     }
@@ -76,219 +107,271 @@ function PopupApp() {
     setHistory([]);
   };
 
-  const activeNetFeatures = [
-    settings.rpcEnrichmentEnabled ? msg.featureRpc : null,
-    settings.abiLookupEnabled ? msg.featureSourcify : null,
-  ]
-    .filter(Boolean)
-    .join(' + ');
+  const hasExternalPaths = settings.rpcEnrichmentEnabled || settings.abiLookupEnabled;
+  const themeSummaryLabel =
+    preference === 'system'
+      ? msg.themeSystem
+      : preference === 'dark'
+        ? msg.themeDark
+        : msg.themeLight;
 
   return (
     <main className="popup-shell">
       <header className="header">
-        <OpticalCrestCombo markSize={22} wordScale={0.72} />
+        <div className="brand-lockup" title="Approval Lens">
+          <OpticalCrestWordmark scale={0.78} />
+        </div>
         <div className="header-controls">
-          <LocaleSwitcher locale={locale} onChange={setLocale} />
-          <span className={`pill ${settings.enabled ? 'pill-brand' : ''}`}>
-            {settings.enabled ? msg.active : msg.paused}
-          </span>
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={toggleTheme}
-            title={msg.themeSwitchTitle(theme === 'dark' ? 'light' : 'dark')}
-          >
-            <ThemeToggleIcon theme={theme} />
-          </button>
-        </div>
-      </header>
-
-      {/* Hero Status Banner */}
-      <section className={`status-banner ${settings.enabled ? '' : 'paused'}`}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-          <OpticalCrestBrandmark size={26} monochrome={!settings.enabled} />
-          <div>
-            <div style={{ fontWeight: 700, fontSize: 12.5 }}>
-              {settings.enabled ? msg.heroIntercepting : msg.heroPaused}
-            </div>
-            <div className="muted" style={{ fontSize: 11 }}>
-              {activeNetFeatures
-                ? msg.heroOptInSubtitle(activeNetFeatures)
-                : msg.heroLocalSubtitle}
-            </div>
-          </div>
-        </div>
-        <span className="pill" style={{ fontSize: 10 }}>
-          <LockPrivacyIcon size={11} />
-          {activeNetFeatures ? msg.optInNetPill : msg.localPill}
-        </span>
-      </section>
-
-      <section className="card">
-        <h2 className="card-title">{msg.controlsTitle}</h2>
-
-        <label className="toggle-row">
-          <span>
-            <strong style={{ fontSize: 12.5 }}>{msg.toggleInterceptTitle}</strong>
-            <div className="muted" style={{ fontSize: 11 }}>
-              {msg.toggleInterceptDesc}
-            </div>
-          </span>
-          <input
-            type="checkbox"
-            checked={settings.enabled}
-            onChange={(e) => updateSettings({ enabled: e.target.checked })}
-          />
-        </label>
-
-        <label className="toggle-row">
-          <span>
-            <strong style={{ fontSize: 12.5 }}>{msg.toggleRpcTitle}</strong>
-            <div className="muted" style={{ fontSize: 11 }}>
-              {msg.toggleRpcDesc}
-            </div>
-          </span>
-          <input
-            type="checkbox"
-            checked={settings.rpcEnrichmentEnabled}
-            onChange={(e) =>
-              updateSettings({ rpcEnrichmentEnabled: e.target.checked })
-            }
-          />
-        </label>
-
-        {settings.rpcEnrichmentEnabled && (
-          <div style={{ marginTop: 8 }}>
-            <div className="muted" style={{ fontSize: 11 }}>
-              {msg.customRpcHint}
-            </div>
-            <div style={{ display: 'flex', gap: 6, marginTop: 5 }}>
-              <input
-                className="input-text"
-                type="url"
-                placeholder="https://ethereum-sepolia-rpc.publicnode.com"
-                value={rpcDraft}
-                onChange={(e) => setRpcDraft(e.target.value)}
-              />
-              <button
-                type="button"
-                className="btn-ghost"
-                onClick={() => updateSettings({ customRpcUrl: rpcDraft.trim() })}
-              >
-                {msg.saveBtn}
-              </button>
-            </div>
-          </div>
-        )}
-
-        <label className="toggle-row">
-          <span>
-            <strong style={{ fontSize: 12.5 }}>{msg.toggleSourcifyTitle}</strong>
-            <div className="muted" style={{ fontSize: 11 }}>
-              {msg.toggleSourcifyDesc}
-            </div>
-          </span>
-          <input
-            type="checkbox"
-            checked={settings.abiLookupEnabled}
-            onChange={(e) =>
-              updateSettings({ abiLookupEnabled: e.target.checked })
-            }
-          />
-        </label>
-
-        {savedNotice && (
-          <div style={{ color: 'var(--brand)', fontSize: 11, marginTop: 6, fontWeight: 600 }}>
-            {msg.settingsUpdated}
-          </div>
-        )}
-      </section>
-
-      <section className="card" style={{ marginBottom: 0 }}>
-        <div className="card-title-row" style={{ marginBottom: 8 }}>
-          <h2 className="card-title" style={{ margin: 0 }}>
-            {msg.historyTitle(history.length)}
-          </h2>
-          {history.length > 0 && (
-            <button type="button" className="btn-ghost" onClick={clearHistory}>
-              {msg.clearBtn}
+          {view === 'home' ? (
+            <button
+              type="button"
+              className="nav-link-btn"
+              onClick={() => setView('settings')}
+              aria-label={msg.settingsNav}
+            >
+              <span>{msg.settingsNav}</span>
+              <ChevronRightIcon size={13} />
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="nav-link-btn"
+              onClick={() => setView('home')}
+              aria-label={msg.backNav}
+            >
+              <ChevronLeftIcon size={13} />
+              <span>{msg.backNav}</span>
             </button>
           )}
         </div>
+      </header>
 
-        {history.length === 0 ? (
-          <p className="muted" style={{ margin: 0, fontSize: 11.5 }}>
-            {msg.historyEmpty}
-          </p>
-        ) : (
-          history.slice(0, 8).map((item) => {
-            const report = buildSanitizedReport(item.result, item.decision);
-            const localizedSummary = buildPlainEnglishSummary(item.result, locale);
-            return (
-              <div className="history-item" key={item.requestId}>
-                <div className="history-top">
-                  <span
-                    className="pill"
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 4,
-                      fontSize: 10.5,
-                    }}
-                  >
-                    <VerdictIcon verdict={item.verdict} size={12} />
-                    {msg.verdictLabels[item.verdict]}
-                  </span>
-                  <span
-                    className="pill"
-                    style={{
-                      fontSize: 10,
-                      color:
-                        item.decision === 'BLOCK' ? 'var(--critical)' : 'var(--understood)',
-                    }}
-                  >
-                    {item.decision}
-                  </span>
+      {view === 'home' ? (
+        <div className="popup-view-home">
+          {/* 1. Operational Protection Status */}
+          <section className="protection-status-row">
+            <div className="protection-status-main">
+              <span className={`protection-icon ${settings.enabled ? '' : 'paused'}`}>
+                {settings.enabled ? <StatusCheckIcon size={17} /> : <StatusPauseIcon size={17} />}
+              </span>
+              <div>
+                <div className="protection-title">
+                  {settings.enabled ? msg.protectionEnabledTitle : msg.protectionPausedTitle}
                 </div>
-                <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 3 }}>
-                  {localizedSummary}
+                <div className="protection-sub">
+                  {settings.enabled ? msg.protectionEnabledSub : msg.protectionPausedSub}
                 </div>
-                <div className="muted mono" style={{ fontSize: 10.5, marginBottom: 6 }}>
-                  {item.origin.replace(/^https?:\/\//, '')} · {item.method}
+              </div>
+            </div>
+            {!settings.enabled && (
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() => updateSettings({ enabled: true })}
+              >
+                {msg.reenableBtn}
+              </button>
+            )}
+          </section>
+
+          {/* 2. Effective Privacy Mode Pod (Single Focal Highlight) */}
+          <section className={`status-banner ${settings.enabled ? '' : 'paused'}`}>
+            <div className="privacy-pod-head">
+              <span className="focal-eyebrow">{msg.privacyModeLabel}</span>
+            </div>
+            <div className="privacy-pod-title">
+              <LockPrivacyIcon size={13} />
+              <span>
+                {hasExternalPaths ? msg.privacyExternalTitle : msg.privacyLocalOnlyTitle}
+              </span>
+            </div>
+            <div className="privacy-pod-sub">
+              {msg.privacyConfigSummary(
+                settings.rpcEnrichmentEnabled,
+                settings.abiLookupEnabled,
+              )}
+            </div>
+          </section>
+
+          {/* 3. Session Activity */}
+          <section className="activity-section">
+            <div className="activity-header">
+              <div className="activity-title-group">
+                <h2 className="activity-heading">{msg.sessionActivityHeading}</h2>
+                <span className="activity-count">{msg.reviewedCountLabel(history.length)}</span>
+              </div>
+              {history.length > 0 && (
+                <button type="button" className="btn-ghost" onClick={clearHistory}>
+                  {msg.clearBtn}
+                </button>
+              )}
+            </div>
+
+            {history.length === 0 ? (
+              <p className="muted" style={{ margin: '4px 0 6px', fontSize: 11.5 }}>
+                {msg.historyEmpty}
+              </p>
+            ) : (
+              <div className="history-list">
+                {history.slice(0, 8).map((item) => {
+                  const report = buildSanitizedReport(item.result, item.decision);
+                  const localizedSummary = buildPlainEnglishSummary(item.result, locale);
+                  return (
+                    <div
+                      className={`history-item verdict-${item.verdict}`}
+                      key={item.requestId}
+                    >
+                      <div className="history-top">
+                        <span className="history-verdict">
+                          <VerdictIcon verdict={item.verdict} size={13} />
+                          <span>{msg.verdictLabels[item.verdict]}</span>
+                        </span>
+                        <span
+                          className={`history-decision ${
+                            item.decision === 'BLOCK' ? 'blocked' : 'allowed'
+                          }`}
+                        >
+                          {item.decision}
+                        </span>
+                      </div>
+                      <div className="history-summary">{localizedSummary}</div>
+                      <div className="history-meta-row">
+                        <span className="history-origin">
+                          {item.origin.replace(/^https?:\/\//, '')} · {item.method}
+                        </span>
+                        <span className="history-actions">
+                          <button
+                            type="button"
+                            className="btn-ghost"
+                            onClick={() =>
+                              downloadFile(
+                                `approval-lens-${item.requestId.slice(0, 8)}.json`,
+                                JSON.stringify(report, null, 2),
+                                'application/json',
+                              )
+                            }
+                          >
+                            {msg.exportJson}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-ghost"
+                            onClick={() =>
+                              downloadFile(
+                                `approval-lens-${item.requestId.slice(0, 8)}.html`,
+                                renderHtmlReport(report),
+                                'text/html',
+                              )
+                            }
+                          >
+                            {msg.exportHtml}
+                          </button>
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          <footer className="popup-footer">
+            <span>{msg.closedBetaNote}</span>
+            <span>
+              {themeSummaryLabel} · {locale === 'pt-BR' ? 'PT' : locale.toUpperCase()}
+            </span>
+          </footer>
+        </div>
+      ) : (
+        <div className="popup-view-settings">
+          <h1 className="section-eyebrow">{msg.controlsTitle}</h1>
+
+          <div className="settings-group">
+            <div className="settings-pref-row">
+              <span className="settings-pref-label">{msg.appearanceLabel}</span>
+              <ThemePreferenceSwitcher
+                preference={preference}
+                onChange={setPreference}
+                locale={locale}
+              />
+            </div>
+
+            <div className="settings-pref-row">
+              <span className="settings-pref-label">{msg.languageLabel}</span>
+              <LocaleSwitcher locale={locale} onChange={setLocale} />
+            </div>
+
+            <label className="toggle-row">
+              <span>
+                <span className="toggle-title">{msg.toggleInterceptTitle}</span>
+                <div className="toggle-desc">{msg.toggleInterceptDesc}</div>
+              </span>
+              <input
+                type="checkbox"
+                checked={settings.enabled}
+                onChange={(e) => updateSettings({ enabled: e.target.checked })}
+              />
+            </label>
+
+            <label className="toggle-row">
+              <span>
+                <span className="toggle-title">{msg.toggleRpcTitle}</span>
+                <div className="toggle-desc">{msg.toggleRpcDesc}</div>
+              </span>
+              <input
+                type="checkbox"
+                checked={settings.rpcEnrichmentEnabled}
+                onChange={(e) =>
+                  updateSettings({ rpcEnrichmentEnabled: e.target.checked })
+                }
+              />
+            </label>
+
+            {settings.rpcEnrichmentEnabled && (
+              <div className="rpc-config-box">
+                <div className="toggle-desc" style={{ marginTop: 0 }}>
+                  {msg.customRpcHint}
                 </div>
                 <div style={{ display: 'flex', gap: 6 }}>
+                  <input
+                    className="input-text"
+                    type="url"
+                    placeholder="https://ethereum-sepolia-rpc.publicnode.com"
+                    value={rpcDraft}
+                    onChange={(e) => setRpcDraft(e.target.value)}
+                  />
                   <button
                     type="button"
                     className="btn-ghost"
-                    onClick={() =>
-                      downloadFile(
-                        `approval-lens-${item.requestId.slice(0, 8)}.json`,
-                        JSON.stringify(report, null, 2),
-                        'application/json',
-                      )
-                    }
+                    onClick={() => updateSettings({ customRpcUrl: rpcDraft.trim() })}
                   >
-                    {msg.exportJson}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-ghost"
-                    onClick={() =>
-                      downloadFile(
-                        `approval-lens-${item.requestId.slice(0, 8)}.html`,
-                        renderHtmlReport(report),
-                        'text/html',
-                      )
-                    }
-                  >
-                    {msg.exportHtml}
+                    {msg.saveBtn}
                   </button>
                 </div>
               </div>
-            );
-          })
-        )}
-      </section>
+            )}
+
+            <label className="toggle-row">
+              <span>
+                <span className="toggle-title">{msg.toggleSourcifyTitle}</span>
+                <div className="toggle-desc">{msg.toggleSourcifyDesc}</div>
+              </span>
+              <input
+                type="checkbox"
+                checked={settings.abiLookupEnabled}
+                onChange={(e) =>
+                  updateSettings({ abiLookupEnabled: e.target.checked })
+                }
+              />
+            </label>
+          </div>
+
+          {rpcError && <div className="settings-feedback error">{rpcError}</div>}
+          {savedNotice && (
+            <div className="settings-feedback saved">{msg.settingsUpdated}</div>
+          )}
+        </div>
+      )}
     </main>
   );
 }

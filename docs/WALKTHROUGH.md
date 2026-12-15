@@ -9,7 +9,7 @@ This walkthrough summarizes our live browser, on-chain Sepolia, and Watch-Only E
 * **Full Report (Test Claims vs. Independent Evidence):** [docs/reports/REAL_METAMASK_VALIDATION_REPORT.md](./reports/REAL_METAMASK_VALIDATION_REPORT.md)
 * **Structured JSON Evidence Ledger:** [agents-results/real-metamask/validation-evidence.json](../agents-results/real-metamask/validation-evidence.json)
 * **Playwright Trace Archive (`0` leaked secrets):** `npx playwright show-trace agents-results/real-metamask/trace.zip`
-* **Live Confirmed Sepolia Transaction (Block `#12296624`):** [`0x4e809a205303160270b0b37270963d049245dae939f29662d25b94eb16414819`](https://sepolia.etherscan.io/tx/0x4e809a205303160270b0b37270963d049245dae939f29662d25b94eb16414819)
+* **Live Confirmed Sepolia Transaction (Block `#12298245`):** [`0x38c0aaf64fd28d0027ef131733404a930d43d001d4fd4885d9b7e242dcc0c0c9`](https://sepolia.etherscan.io/tx/0x38c0aaf64fd28d0027ef131733404a930d43d001d4fd4885d9b7e242dcc0c0c9)
 
 ### Step-by-Step Screenshots (`agents-results/real-metamask/screenshots/`)
 1. **Connected via EIP-6963 on Sepolia (`0xaa36a7`):** [01-connected-sepolia.png](../agents-results/real-metamask/screenshots/01-connected-sepolia.png)
@@ -31,8 +31,9 @@ This walkthrough summarizes our live browser, on-chain Sepolia, and Watch-Only E
 
 ---
 
-## 3. Additional Validation Reports
+## 3. Additional Security & Validation Reports
 
+* **Step 1 Pre-Beta Security Hardening Report:** [docs/reports/SECURITY_HARDENING_REPORT.md](./reports/SECURITY_HARDENING_REPORT.md)
 * **Live-Web MetaMask Test Dapp Run:** [docs/reports/LIVE_WEB_AGENT_REPORT.md](./reports/LIVE_WEB_AGENT_REPORT.md)
 * **Sepolia Persona A/B Red-Team Experiment:** [docs/reports/AGENT_REDTEAM_REPORT.md](./reports/AGENT_REDTEAM_REPORT.md)
 * **64-Fixture Offline Benchmark:** [docs/BENCHMARK.md](./BENCHMARK.md)

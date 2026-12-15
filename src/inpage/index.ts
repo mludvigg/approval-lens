@@ -1,4 +1,6 @@
 import {
+  BRIDGE_BOOT_ATTR,
+  BRIDGE_INIT_TYPE,
   CHANNEL,
   deepFreeze,
   hashRpcPayload,
@@ -8,6 +10,29 @@ import {
   type InpageInspectMessage,
 } from '../shared/protocol';
 import type { InterceptedMethod, UserDecision } from '../core/types';
+
+// Capture unpoisoned intrinsics at document_start BEFORE any untrusted page <script> runs
+const SafeProxy = window.Proxy;
+const SafeWeakMap = window.WeakMap;
+const SafeWeakSet = window.WeakSet;
+const SafeMap = window.Map;
+const SafePromise = window.Promise;
+const SafeError = window.Error;
+const SafeCustomEvent = window.CustomEvent;
+const SafeEvent = window.Event;
+const SafeReflect = window.Reflect;
+const safeDefineProperty = Object.defineProperty;
+const safeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+const safeFreeze = Object.freeze;
+const safeIsArray = Array.isArray;
+const safeGetRandomValues = crypto.getRandomValues.bind(crypto);
+const safeAddEventListener = window.addEventListener.bind(window);
+const safeRemoveEventListener = window.removeEventListener.bind(window);
+const safeSetTimeout = window.setTimeout.bind(window);
+const safeClearTimeout = window.clearTimeout.bind(window);
+const safeStopImmediatePropagation = Event.prototype.stopImmediatePropagation;
+const safePortPostMessage = MessagePort.prototype.postMessage;
+const safePortStart = MessagePort.prototype.start;
 
 interface EIP1193Provider {
   request: (args: { method: string; params?: unknown[] | object }) => Promise<unknown>;
@@ -24,23 +49,39 @@ interface EIP1193Provider {
 }
 
 interface PendingResolver {
+  expectedPayloadHash: string;
   resolve: (decision: { decision: UserDecision; reason?: string }) => void;
-  timer: ReturnType<typeof setTimeout>;
+  timer: number;
 }
 
 const REQUEST_TIMEOUT_MS = 5 * 60 * 1000;
-const pendingRequests = new Map<string, PendingResolver>();
-const wrappedProviders = new WeakMap<EIP1193Provider, EIP1193Provider>();
-const wrappedEventMarker = new WeakSet<Event>();
+const BRIDGE_PAIR_TIMEOUT_MS = 2_000;
+
+const pendingRequests = new SafeMap<string, PendingResolver>();
+const wrappedProviders = new SafeWeakMap<EIP1193Provider, EIP1193Provider>();
+const wrappedEventMarker = new SafeWeakSet<Event>();
+
+let privateBridgePort: MessagePort | null = null;
+const portReadyWaiters: Array<(port: MessagePort | null) => void> = [];
+
+function generateHexBytes(byteLength: number): string {
+  const bytes = new Uint8Array(byteLength);
+  safeGetRandomValues(bytes);
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    out += bytes[i].toString(16).padStart(2, '0');
+  }
+  return out;
+}
 
 function generateRequestId(): string {
-  const bytes = new Uint8Array(16);
-  crypto.getRandomValues(bytes);
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return generateHexBytes(16);
 }
 
 function createBlockedError(reason?: string): Error & { code: number } {
-  const err = new Error(reason || 'Transaction blocked by Approval Lens.') as Error & { code: number };
+  const err = new SafeError(reason || 'Transaction blocked by Approval Lens.') as Error & {
+    code: number;
+  };
   err.code = 4001; // EIP-1193 User Rejected Request
   return err;
 }
@@ -53,14 +94,12 @@ function detectWalletName(provider: EIP1193Provider, explicitName?: string): str
 }
 
 function normalizeParams(params: unknown): unknown[] {
-  if (Array.isArray(params)) return params;
+  if (safeIsArray(params)) return params;
   if (params === undefined || params === null) return [];
   return [params];
 }
 
-// Listen for decisions relayed from the ISOLATED content script
-window.addEventListener('message', (event: MessageEvent) => {
-  if (event.source !== window) return;
+function handlePrivatePortMessage(event: MessageEvent): void {
   const data = event.data as Partial<ContentDecisionMessage> | null;
   if (
     !data ||
@@ -75,13 +114,102 @@ window.addEventListener('message', (event: MessageEvent) => {
   const pending = pendingRequests.get(data.requestId);
   if (!pending) return;
 
-  clearTimeout(pending.timer);
+  safeClearTimeout(pending.timer);
   pendingRequests.delete(data.requestId);
-  pending.resolve({
-    decision: data.decision === 'ALLOW' ? 'ALLOW' : 'BLOCK',
-    reason: typeof data.reason === 'string' ? data.reason : undefined,
+
+  if (data.decision === 'ALLOW') {
+    if (
+      typeof data.payloadHash !== 'string' ||
+      data.payloadHash.toLowerCase() !== pending.expectedPayloadHash.toLowerCase()
+    ) {
+      pending.resolve({
+        decision: 'BLOCK',
+        reason: 'Payload integrity verification failed in inpage bridge (fail-closed).',
+      });
+      return;
+    }
+    pending.resolve({ decision: 'ALLOW' });
+  } else {
+    pending.resolve({
+      decision: 'BLOCK',
+      reason: typeof data.reason === 'string' ? data.reason : undefined,
+    });
+  }
+}
+
+/**
+ * Pairs a private, unforgeable MessageChannel with the ISOLATED content script at document_start.
+ * Once paired, ZERO wallet inspection requests or ALLOW decisions ever touch window.postMessage,
+ * defeating MAIN-world postMessage ALLOW spoofing and requestId eavesdropping.
+ */
+function initPrivateBridgeReceiver(): void {
+  const rootEl = document.documentElement;
+  if (!rootEl) return;
+
+  let expectedSecret = rootEl.getAttribute(BRIDGE_BOOT_ATTR);
+  if (expectedSecret) {
+    rootEl.removeAttribute(BRIDGE_BOOT_ATTR);
+  } else {
+    expectedSecret = generateHexBytes(32);
+    rootEl.setAttribute(BRIDGE_BOOT_ATTR, expectedSecret);
+    safeSetTimeout(() => {
+      rootEl.removeAttribute(BRIDGE_BOOT_ATTR);
+    }, 0);
+  }
+
+  const onPortHandshake = (event: MessageEvent) => {
+    if (event.source !== window || expectedSecret === null) return;
+    const data = event.data as { type?: unknown; secret?: unknown } | null;
+    if (
+      !data ||
+      data.type !== BRIDGE_INIT_TYPE ||
+      typeof data.secret !== 'string' ||
+      data.secret !== expectedSecret ||
+      !event.ports ||
+      event.ports.length !== 1
+    ) {
+      return;
+    }
+
+    safeStopImmediatePropagation.call(event);
+    safeRemoveEventListener('message', onPortHandshake, true);
+    expectedSecret = null;
+
+    const port = event.ports[0];
+    port.onmessage = handlePrivatePortMessage;
+    safePortStart.call(port);
+    privateBridgePort = port;
+
+    while (portReadyWaiters.length > 0) {
+      const waiter = portReadyWaiters.shift();
+      waiter?.(port);
+    }
+  };
+
+  // Registered at document_start in capture phase BEFORE any page <script> can attach listeners
+  safeAddEventListener('message', onPortHandshake, true);
+}
+
+function waitForPrivateBridgePort(): Promise<MessagePort | null> {
+  if (privateBridgePort) return SafePromise.resolve(privateBridgePort);
+  return new SafePromise((resolve) => {
+    let settled = false;
+    const timer = safeSetTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve(privateBridgePort);
+      }
+    }, BRIDGE_PAIR_TIMEOUT_MS);
+
+    portReadyWaiters.push((port) => {
+      if (!settled) {
+        settled = true;
+        safeClearTimeout(timer);
+        resolve(port);
+      }
+    });
   });
-});
+}
 
 async function requestInspection(
   method: InterceptedMethod,
@@ -89,16 +217,28 @@ async function requestInspection(
   walletName: string,
   chainIdHex?: string,
 ): Promise<{ decision: UserDecision; reason?: string }> {
+  const port = await waitForPrivateBridgePort();
+  if (!port) {
+    return {
+      decision: 'BLOCK',
+      reason: 'Approval Lens isolated bridge unavailable (fail-closed).',
+    };
+  }
+
   const requestId = generateRequestId();
   const payloadHash = await hashRpcPayload(method, frozenParams);
 
-  return new Promise((resolve) => {
-    const timer = setTimeout(() => {
+  return new SafePromise((resolve) => {
+    const timer = safeSetTimeout(() => {
       pendingRequests.delete(requestId);
       resolve({ decision: 'BLOCK', reason: 'Approval Lens inspection timed out (fail-closed).' });
     }, REQUEST_TIMEOUT_MS);
 
-    pendingRequests.set(requestId, { resolve, timer });
+    pendingRequests.set(requestId, {
+      expectedPayloadHash: payloadHash,
+      resolve,
+      timer,
+    });
 
     const message: InpageInspectMessage = {
       channel: CHANNEL,
@@ -112,11 +252,16 @@ async function requestInspection(
       chainIdHex,
     };
 
-    const targetOrigin =
-      window.location.origin && window.location.origin !== 'null'
-        ? window.location.origin
-        : '*';
-    window.postMessage(message, targetOrigin);
+    try {
+      safePortPostMessage.call(port, message);
+    } catch {
+      safeClearTimeout(timer);
+      pendingRequests.delete(requestId);
+      resolve({
+        decision: 'BLOCK',
+        reason: 'Approval Lens bridge transmission failed (fail-closed).',
+      });
+    }
   });
 }
 
@@ -133,6 +278,24 @@ async function resolveChainId(provider: EIP1193Provider): Promise<string | undef
   return undefined;
 }
 
+/**
+ * Returns true if a JSON-RPC batch array contains any signing/intercepted or malformed entry
+ * that could smuggle a wallet signature past single-payload inspection.
+ */
+function batchContainsInterceptedOrInvalidCall(batch: unknown[]): boolean {
+  if (batch.length === 0) return false;
+  for (let i = 0; i < batch.length; i += 1) {
+    const item = batch[i] as { method?: unknown } | null | undefined;
+    if (!item || typeof item !== 'object' || typeof item.method !== 'string') {
+      return true;
+    }
+    if (isInterceptedMethod(item.method)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function wrapProvider(provider: EIP1193Provider, explicitWalletName?: string): EIP1193Provider {
   if (!provider || (typeof provider !== 'object' && typeof provider !== 'function')) {
     return provider;
@@ -142,10 +305,19 @@ function wrapProvider(provider: EIP1193Provider, explicitWalletName?: string): E
 
   const walletName = detectWalletName(provider, explicitWalletName);
 
-  const proxy = new Proxy(provider, {
+  const proxy = new SafeProxy(provider, {
     get(target, prop, receiver) {
       if (prop === 'request') {
         return async (args: { method: string; params?: unknown[] | object }) => {
+          if (safeIsArray(args)) {
+            if (batchContainsInterceptedOrInvalidCall(args)) {
+              throw createBlockedError(
+                'JSON-RPC batch signing requests are blocked by Approval Lens.',
+              );
+            }
+            return target.request(args as unknown as { method: string });
+          }
+
           if (!args || !isInterceptedMethod(args.method)) {
             return target.request(args);
           }
@@ -175,9 +347,24 @@ function wrapProvider(provider: EIP1193Provider, explicitWalletName?: string): E
 
       if (prop === 'sendAsync' && typeof target.sendAsync === 'function') {
         return (
-          payload: { method: string; params?: unknown[] },
+          payload: { method: string; params?: unknown[] } | unknown[],
           cb: (err: unknown, response?: unknown) => void,
         ) => {
+          if (safeIsArray(payload)) {
+            if (batchContainsInterceptedOrInvalidCall(payload)) {
+              cb(
+                createBlockedError(
+                  'JSON-RPC batch signing requests are blocked by Approval Lens.',
+                ),
+              );
+              return;
+            }
+            return target.sendAsync!(
+              payload as unknown as { method: string; params?: unknown[] },
+              cb,
+            );
+          }
+
           if (!payload || !isInterceptedMethod(payload.method)) {
             return target.sendAsync!(payload, cb);
           }
@@ -194,10 +381,7 @@ function wrapProvider(provider: EIP1193Provider, explicitWalletName?: string): E
                 cb(createBlockedError(outcome.reason));
                 return;
               }
-              target.sendAsync!(
-                { ...payload, params: safeClone(frozenParams) },
-                cb,
-              );
+              target.sendAsync!({ ...payload, params: safeClone(frozenParams) }, cb);
             }),
           );
         };
@@ -205,43 +389,78 @@ function wrapProvider(provider: EIP1193Provider, explicitWalletName?: string): E
 
       if (prop === 'send' && typeof target.send === 'function') {
         return (...sendArgs: unknown[]) => {
-          // Form 1: provider.send(method: string, params?: unknown[]) -> Promise
-          if (typeof sendArgs[0] === 'string') {
-            const method = sendArgs[0];
-            const params = Array.isArray(sendArgs[1]) ? sendArgs[1] : [];
-            if (isInterceptedMethod(method)) {
-              return (proxy.request as EIP1193Provider['request'])({ method, params });
+          const firstArg = sendArgs[0];
+          const secondArg = sendArgs[1];
+
+          // Form 0: JSON-RPC batch array smuggling via provider.send([...], cb?)
+          if (safeIsArray(firstArg)) {
+            if (batchContainsInterceptedOrInvalidCall(firstArg)) {
+              const err = createBlockedError(
+                'JSON-RPC batch signing requests are blocked by Approval Lens.',
+              );
+              if (typeof secondArg === 'function') {
+                (secondArg as (e: unknown) => void)(err);
+                return undefined;
+              }
+              return SafePromise.reject(err);
             }
             return target.send!(...sendArgs);
           }
-          // Form 2: provider.send(payload, callback)
-          const payload = sendArgs[0] as { method?: string; params?: unknown[] } | undefined;
-          const cb = sendArgs[1] as ((err: unknown, response?: unknown) => void) | undefined;
-          if (payload && isInterceptedMethod(payload.method) && typeof cb === 'function') {
-            if (typeof proxy.sendAsync === 'function') {
-              return proxy.sendAsync(
-                { method: payload.method, params: payload.params },
-                cb,
-              );
+
+          // Form 1: provider.send(method: string, params?: unknown[]) -> Promise
+          if (typeof firstArg === 'string') {
+            if (isInterceptedMethod(firstArg)) {
+              return (proxy.request as EIP1193Provider['request'])({
+                method: firstArg,
+                params: normalizeParams(secondArg),
+              });
             }
-            void (proxy.request as EIP1193Provider['request'])({
-              method: payload.method,
-              params: payload.params,
-            }).then(
-              (result) => cb(null, { id: (payload as { id?: unknown }).id, jsonrpc: '2.0', result }),
-              (error) => cb(error),
-            );
-            return undefined;
+            return target.send!(...sendArgs);
           }
+
+          // Form 2 & Form 3: provider.send(payloadObject, callback?)
+          const payload = firstArg as
+            | { id?: unknown; method?: string; params?: unknown[] }
+            | undefined;
+          if (payload && typeof payload === 'object' && isInterceptedMethod(payload.method)) {
+            const cb = secondArg as ((err: unknown, response?: unknown) => void) | undefined;
+            if (typeof cb === 'function') {
+              if (typeof proxy.sendAsync === 'function') {
+                return proxy.sendAsync(
+                  { method: payload.method, params: normalizeParams(payload.params) },
+                  cb,
+                );
+              }
+              void (proxy.request as EIP1193Provider['request'])({
+                method: payload.method,
+                params: normalizeParams(payload.params),
+              }).then(
+                (result) => cb(null, { id: payload.id, jsonrpc: '2.0', result }),
+                (error) => cb(error),
+              );
+              return undefined;
+            }
+
+            // 1-arg legacy provider.send(payloadObject) without callback: NEVER bypass to target.send!
+            return (proxy.request as EIP1193Provider['request'])({
+              method: payload.method,
+              params: normalizeParams(payload.params),
+            }).then((result) => ({
+              id: payload.id,
+              jsonrpc: '2.0',
+              result,
+            }));
+          }
+
           return target.send!(...sendArgs);
         };
       }
 
-      if (prop === 'providers' && Array.isArray(target.providers)) {
+      if (prop === 'providers' && safeIsArray(target.providers)) {
         return target.providers.map((sub) => wrapProvider(sub));
       }
 
-      const value = Reflect.get(target, prop, receiver);
+      const value = SafeReflect.get(target, prop, receiver);
       if (typeof value === 'function') {
         return value.bind(target);
       }
@@ -268,18 +487,19 @@ function createWrappedAnnounceEvent(event: CustomEvent): CustomEvent | null {
     return null;
   }
   const detail = event.detail as { info?: { name?: string }; provider: EIP1193Provider };
-  if (!detail.provider || (typeof detail.provider !== 'object' && typeof detail.provider !== 'function')) {
+  if (
+    !detail.provider ||
+    (typeof detail.provider !== 'object' && typeof detail.provider !== 'function')
+  ) {
     return null;
   }
   const wrapped = wrapProvider(detail.provider, detail.info?.name);
-  // Prevent infinite recursion when dApp wallet bridges (e.g. CoW Swap / Reown AppKit)
-  // re-dispatch a fresh CustomEvent('eip6963:announceProvider') carrying our already-wrapped provider.
   if (detail.provider === wrapped) {
     wrappedEventMarker.add(event);
     return null;
   }
-  const wrappedEvent = new CustomEvent('eip6963:announceProvider', {
-    detail: Object.freeze({
+  const wrappedEvent = new SafeCustomEvent('eip6963:announceProvider', {
+    detail: safeFreeze({
       ...detail,
       provider: wrapped,
     }),
@@ -290,7 +510,7 @@ function createWrappedAnnounceEvent(event: CustomEvent): CustomEvent | null {
 
 const originalDispatchEvent = window.dispatchEvent.bind(window);
 window.dispatchEvent = function patchedDispatchEvent(event: Event): boolean {
-  if (event instanceof CustomEvent && event.type === 'eip6963:announceProvider') {
+  if (event instanceof SafeCustomEvent && event.type === 'eip6963:announceProvider') {
     const wrappedEvent = createWrappedAnnounceEvent(event);
     if (wrappedEvent) {
       announceDispatchDepth += 1;
@@ -305,13 +525,13 @@ window.dispatchEvent = function patchedDispatchEvent(event: Event): boolean {
 };
 
 // Capture-phase fallback in case a wallet cached window.dispatchEvent before our script ran
-window.addEventListener(
+safeAddEventListener(
   'eip6963:announceProvider',
   (event: Event) => {
-    if (!(event instanceof CustomEvent)) return;
+    if (!(event instanceof SafeCustomEvent)) return;
     const wrappedEvent = createWrappedAnnounceEvent(event);
     if (!wrappedEvent) return;
-    event.stopImmediatePropagation();
+    safeStopImmediatePropagation.call(event);
     announceDispatchDepth += 1;
     try {
       originalDispatchEvent(wrappedEvent);
@@ -322,7 +542,7 @@ window.addEventListener(
   true,
 );
 
-const patchedInPlaceProviders = new WeakSet<EIP1193Provider>();
+const patchedInPlaceProviders = new SafeWeakSet<EIP1193Provider>();
 
 function patchProviderMethodsInPlace(raw: EIP1193Provider): void {
   if (!raw || wrappedProviders.get(raw) === raw || patchedInPlaceProviders.has(raw)) {
@@ -330,7 +550,7 @@ function patchProviderMethodsInPlace(raw: EIP1193Provider): void {
   }
   const wrapped = wrapProvider(raw);
   try {
-    Object.defineProperty(raw, 'request', {
+    safeDefineProperty(raw, 'request', {
       value: wrapped.request,
       configurable: true,
       writable: true,
@@ -341,7 +561,7 @@ function patchProviderMethodsInPlace(raw: EIP1193Provider): void {
       raw.request = wrapped.request;
       patchedInPlaceProviders.add(raw);
     } catch {
-      // Non-writable instance property; prototype or EIP-6963 hook covers modern dApps
+      // Non-writable instance property
     }
   }
   if (typeof raw.sendAsync === 'function' && typeof wrapped.sendAsync === 'function') {
@@ -364,13 +584,12 @@ function patchProviderMethodsInPlace(raw: EIP1193Provider): void {
 function ensureWindowEthereumWrapped() {
   const win = window as unknown as { ethereum?: EIP1193Provider };
   if (!win.ethereum) return;
-  // Check if win.ethereum is already one of our Proxy wrappers
   if (wrappedProviders.get(win.ethereum) === win.ethereum) return;
 
-  const descriptor = Object.getOwnPropertyDescriptor(window, 'ethereum');
+  const descriptor = safeGetOwnPropertyDescriptor(window, 'ethereum');
   if (!descriptor || descriptor.configurable) {
     let currentProvider: EIP1193Provider | undefined = wrapProvider(win.ethereum);
-    Object.defineProperty(window, 'ethereum', {
+    safeDefineProperty(window, 'ethereum', {
       configurable: true,
       enumerable: true,
       get() {
@@ -387,12 +606,12 @@ function ensureWindowEthereumWrapped() {
 
 function installWindowEthereumHook() {
   const win = window as unknown as { ethereum?: EIP1193Provider };
-  const descriptor = Object.getOwnPropertyDescriptor(window, 'ethereum');
+  const descriptor = safeGetOwnPropertyDescriptor(window, 'ethereum');
   if (!descriptor || descriptor.configurable) {
     let currentProvider: EIP1193Provider | undefined = win.ethereum
       ? wrapProvider(win.ethereum)
       : undefined;
-    Object.defineProperty(window, 'ethereum', {
+    safeDefineProperty(window, 'ethereum', {
       configurable: true,
       enumerable: true,
       get() {
@@ -406,20 +625,18 @@ function installWindowEthereumHook() {
     patchProviderMethodsInPlace(win.ethereum);
   }
 
-  // Guard against a co-loaded wallet extension running AFTER us at document_start and calling
-  // Object.defineProperty(window, 'ethereum', { value: rawProvider, configurable: false })
   queueMicrotask(ensureWindowEthereumWrapped);
-  window.addEventListener('DOMContentLoaded', ensureWindowEthereumWrapped, { once: true });
-  window.addEventListener('ethereum#initialized', ensureWindowEthereumWrapped, { once: true });
+  safeAddEventListener('DOMContentLoaded', ensureWindowEthereumWrapped, { once: true });
+  safeAddEventListener('ethereum#initialized', ensureWindowEthereumWrapped, { once: true });
 
-  // Trigger EIP-6963 re-announcement in case a wallet extension ran BEFORE us at document_start
   queueMicrotask(() => {
     try {
-      originalDispatchEvent(new Event('eip6963:requestProvider'));
+      originalDispatchEvent(new SafeEvent('eip6963:requestProvider'));
     } catch {
       // Ignore
     }
   });
 }
 
+initPrivateBridgeReceiver();
 installWindowEthereumHook();

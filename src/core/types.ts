@@ -9,6 +9,8 @@ export type Severity = 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW' | 'INFO';
 
 export type Locale = 'en' | 'pt-BR' | 'es';
 
+export type ThemePreference = 'light' | 'dark' | 'system';
+
 export type EvidenceSource =
   | 'local_decoder'
   | 'local_reputation'
@@ -20,6 +22,8 @@ export type EvidenceSource =
 export type InterceptedMethod =
   | 'eth_sendTransaction'
   | 'wallet_sendCalls'
+  | 'wallet_signAuthorization'
+  | 'eth_signAuthorization'
   | 'eth_signTypedData_v4'
   | 'eth_signTypedData_v3'
   | 'eth_signTypedData'
@@ -63,6 +67,13 @@ export interface CowOrderDetails {
   orderKind?: string;
 }
 
+export interface Eip7702Details {
+  authorizationCount: number;
+  delegates: string[];
+  chainIds: number[];
+  hasCrossChainWildcard: boolean;
+}
+
 export interface DecodedArgEntry {
   name: string;
   type: string;
@@ -92,6 +103,7 @@ export interface DecodedAction {
     | 'SEAPORT_ORDER'
     | 'BLUR_ORDER'
     | 'COW_ORDER'
+    | 'EIP7702_AUTHORIZATION'
     | 'MULTICALL'
     | 'NATIVE_TRANSFER'
     | 'PERSONAL_SIGN'
@@ -120,6 +132,7 @@ export interface DecodedAction {
   contractName?: string;
   seaportDetails?: SeaportOrderDetails;
   cowOrderDetails?: CowOrderDetails;
+  eip7702Details?: Eip7702Details;
 }
 
 export interface OnChainContext {
@@ -169,6 +182,7 @@ export interface ExtensionSettings {
   abiLookupEnabled: boolean;
   customRpcUrl: string;
   locale?: Locale;
+  theme?: ThemePreference;
 }
 
 export type UserDecision = 'ALLOW' | 'BLOCK';

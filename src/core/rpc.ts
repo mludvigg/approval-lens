@@ -58,18 +58,116 @@ export interface RpcEnrichParams {
   fetchImpl?: typeof fetch;
 }
 
-function isValidAddress(addr?: string): addr is Address {
-  return typeof addr === 'string' && /^0x[0-9a-fA-F]{40}$/.test(addr);
+const MAX_EXTERNAL_RESPONSE_CHARS = 524_288; // 512 KB hard cap against oversized external responses
+const UNSAFE_TEXT_CHARS_RE = /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069]/g;
+
+export function sanitizeExternalText(raw: string, maxLen = 64): string {
+  return raw.replace(UNSAFE_TEXT_CHARS_RE, '').trim().slice(0, maxLen);
 }
 
-function resolveRpcUrl(chainId?: number, customRpcUrl?: string): string | null {
-  if (customRpcUrl && customRpcUrl.trim().startsWith('http')) {
-    return customRpcUrl.trim();
+function isReservedOrPrivateIpv4(host: string): boolean {
+  const m = host.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
+  if (!m) return false;
+  const [a, b, c, d] = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])];
+  if ([a, b, c, d].some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+    return true;
   }
-  if (chainId && DEFAULT_PUBLIC_RPCS[chainId]) {
-    return DEFAULT_PUBLIC_RPCS[chainId];
+  if (a === 0) return true; // 0.0.0.0/8 unspecified
+  if (a === 10) return true; // 10.0.0.0/8 RFC-1918
+  if (a === 127) return true; // 127.0.0.0/8 loopback
+  if (a === 169 && b === 254) return true; // 169.254.0.0/16 link-local & cloud metadata (IMDS)
+  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12 RFC-1918
+  if (a === 192 && b === 168) return true; // 192.168.0.0/16 RFC-1918
+  if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 CGNAT
+  if (a >= 224) return true; // Multicast & reserved
+  return false;
+}
+
+function isReservedOrPrivateIpv6(bracketedHost: string): boolean {
+  if (!bracketedHost.startsWith('[') || !bracketedHost.endsWith(']')) return false;
+  const ipv6 = bracketedHost.slice(1, -1).toLowerCase();
+  if (
+    ipv6 === '::' ||
+    ipv6 === '::1' ||
+    ipv6 === '0:0:0:0:0:0:0:0' ||
+    ipv6 === '0:0:0:0:0:0:0:1'
+  ) {
+    return true;
   }
-  return null;
+  if (ipv6.startsWith('::ffff:')) return true; // IPv4-mapped IPv6 literals
+  if (/^fe[89ab][0-9a-f]:/.test(ipv6)) return true; // fe80::/10 link-local
+  if (/^f[cd][0-9a-f]{2}:/.test(ipv6)) return true; // fc00::/7 unique local
+  return false;
+}
+
+export function validateCustomRpcUrl(rawUrl?: string): {
+  valid: boolean;
+  normalizedUrl: string;
+  error?: string;
+} {
+  const trimmed = (rawUrl ?? '').trim();
+  if (!trimmed) {
+    return { valid: true, normalizedUrl: '' };
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return {
+      valid: false,
+      normalizedUrl: '',
+      error: 'Custom RPC URL is malformed.',
+    };
+  }
+
+  if (parsed.protocol !== 'https:') {
+    return {
+      valid: false,
+      normalizedUrl: '',
+      error: 'Custom RPC URL must use HTTPS (https://) to prevent MITM spoofing.',
+    };
+  }
+
+  if (parsed.username || parsed.password) {
+    return {
+      valid: false,
+      normalizedUrl: '',
+      error: 'Custom RPC URL must not contain embedded credentials.',
+    };
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  if (!host || host === 'localhost' || host.endsWith('.localhost')) {
+    return {
+      valid: false,
+      normalizedUrl: '',
+      error: 'Custom RPC URL cannot target localhost.',
+    };
+  }
+
+  if (isReservedOrPrivateIpv4(host) || isReservedOrPrivateIpv6(host)) {
+    return {
+      valid: false,
+      normalizedUrl: '',
+      error: 'Custom RPC URL cannot target loopback, link-local, metadata, or private IP ranges.',
+    };
+  }
+
+  // Reject numeric-only non-IPv4 obfuscations
+  if (!host.startsWith('[') && !/^\d+\.\d+\.\d+\.\d+$/.test(host) && /^[0-9x.]+$/i.test(host)) {
+    return {
+      valid: false,
+      normalizedUrl: '',
+      error: 'Custom RPC URL hostname is invalid.',
+    };
+  }
+
+  return { valid: true, normalizedUrl: parsed.toString() };
+}
+
+function isValidAddress(addr?: string): addr is Address {
+  return typeof addr === 'string' && /^0x[0-9a-fA-F]{40}$/.test(addr);
 }
 
 async function rpcCall(
@@ -109,7 +207,29 @@ async function rpcCall(
       });
       return null;
     }
-    const json = (await res.json()) as { result?: unknown; error?: { message?: string } };
+    const rawBody = await res.text();
+    if (rawBody.length > MAX_EXTERNAL_RESPONSE_CHARS) {
+      networkLog.push({
+        timestamp,
+        target: host,
+        purpose,
+        status: 'error',
+        detail: 'Response exceeded 512 KB safety limit',
+      });
+      return null;
+    }
+    const parsedJson = JSON.parse(rawBody) as unknown;
+    if (!parsedJson || typeof parsedJson !== 'object' || Array.isArray(parsedJson)) {
+      networkLog.push({
+        timestamp,
+        target: host,
+        purpose,
+        status: 'error',
+        detail: 'Malformed JSON-RPC response envelope',
+      });
+      return null;
+    }
+    const json = parsedJson as { result?: unknown; error?: { message?: string } };
     if (json.error) {
       networkLog.push({
         timestamp,
@@ -155,7 +275,24 @@ export async function fetchOnChainContext(
     return { onChain, networkLog };
   }
 
-  const rpcUrl = resolveRpcUrl(params.chainId, params.customRpcUrl);
+  let rpcUrl: string | null = null;
+  if (params.customRpcUrl && params.customRpcUrl.trim()) {
+    const validation = validateCustomRpcUrl(params.customRpcUrl);
+    if (validation.valid && validation.normalizedUrl) {
+      rpcUrl = validation.normalizedUrl;
+    } else {
+      networkLog.push({
+        timestamp: new Date().toISOString(),
+        target: 'custom-rpc-rejected',
+        purpose: 'Validate custom RPC URL',
+        status: 'error',
+        detail: validation.error ?? 'Rejected unsafe custom RPC URL',
+      });
+    }
+  }
+  if (!rpcUrl && params.chainId && DEFAULT_PUBLIC_RPCS[params.chainId]) {
+    rpcUrl = DEFAULT_PUBLIC_RPCS[params.chainId];
+  }
   if (!rpcUrl) {
     networkLog.push({
       timestamp: new Date().toISOString(),
@@ -191,8 +328,11 @@ export async function fetchOnChainContext(
               functionName: 'symbol',
               data: raw as Hex,
             });
-            if (typeof sym === 'string' && sym.trim()) {
-              onChain.tokenSymbol = sym.trim().slice(0, 24);
+            if (typeof sym === 'string') {
+              const cleanSym = sanitizeExternalText(sym, 24);
+              if (cleanSym) {
+                onChain.tokenSymbol = cleanSym;
+              }
             }
           } catch {
             // Non-standard bytes32 symbol; ignore safely
@@ -280,7 +420,12 @@ export async function fetchOnChainContext(
           fetchImpl,
         );
         if (typeof code === 'string') {
-          onChain.spenderIsContract = code !== '0x' && code !== '0x0' && code.length > 2;
+          const trimmedCode = code.trim();
+          if (trimmedCode === '0x') {
+            onChain.spenderIsContract = false;
+          } else if (/^0x([0-9a-fA-F]{2})+$/.test(trimmedCode)) {
+            onChain.spenderIsContract = true;
+          }
         }
       })(),
     );

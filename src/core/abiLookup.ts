@@ -1,6 +1,9 @@
 import { decodeFunctionData, parseAbiItem, type Abi, type AbiFunction, type Hex } from 'viem';
 import { isHexString } from './decoders/calldata';
+import { sanitizeExternalText } from './rpc';
 import type { DecodedArgEntry, NetworkLogEntry } from './types';
+
+const MAX_ABI_RESPONSE_CHARS = 524_288; // 512 KB hard cap
 
 export interface AbiLookupOutcome {
   source: 'sourcify' | 'fourbyte';
@@ -129,7 +132,18 @@ async function fetchJsonWithTimeout(
       return { status: res.status, json: null };
     }
 
-    const json = await res.json();
+    const rawBody = await res.text();
+    if (rawBody.length > MAX_ABI_RESPONSE_CHARS) {
+      networkLog.push({
+        timestamp,
+        target: targetHost,
+        purpose,
+        status: 'error',
+        detail: 'Response exceeded 512 KB safety limit',
+      });
+      return { status: res.status, json: null };
+    }
+    const json = JSON.parse(rawBody) as unknown;
     networkLog.push({
       timestamp,
       target: targetHost,
@@ -219,10 +233,12 @@ export async function lookupAbiAndDecode(
             compilation?: { name?: string };
           };
           if (Array.isArray(obj.abi) && obj.abi.length > 0) {
+            const rawName = obj.compilation?.name ?? obj.name;
             entry = {
               abi: obj.abi as Abi,
               match: obj.match,
-              contractName: obj.compilation?.name ?? obj.name,
+              contractName:
+                typeof rawName === 'string' ? sanitizeExternalText(rawName, 64) : undefined,
             };
           }
         }
@@ -272,7 +288,7 @@ export async function lookupAbiAndDecode(
         ).result?.function;
         const hits = fnMap?.[selector] ?? fnMap?.[selector.toLowerCase()];
         if (Array.isArray(hits) && typeof hits[0]?.name === 'string' && hits[0].name.trim()) {
-          matchedSig = hits[0].name.trim();
+          matchedSig = sanitizeExternalText(hits[0].name, 128) || null;
         }
       }
       params.cache?.set(cacheKey, matchedSig);

@@ -1,17 +1,56 @@
 import { useEffect, useState } from 'react';
 import {
   detectDefaultLocale,
+  getMessages,
   isSupportedLocale,
   SUPPORTED_LOCALES,
 } from '../core/i18n';
-import type { Locale, Severity, Verdict } from '../core/types';
+import type {
+  ExtensionSettings,
+  Locale,
+  Severity,
+  ThemePreference,
+  Verdict,
+} from '../core/types';
 
 export type ThemeMode = 'dark' | 'light';
 
-const THEME_STORAGE_KEY = 'approval_lens_theme';
+const THEME_PREF_STORAGE_KEY = 'approval_lens_theme_pref';
 const LOCALE_STORAGE_KEY = 'approval_lens_locale';
+const SETTINGS_STORAGE_KEY = 'approvalLensSettings';
 
-export function useLocale(): [Locale, (next: Locale) => void] {
+export function isThemePreference(val: unknown): val is ThemePreference {
+  return val === 'light' || val === 'dark' || val === 'system';
+}
+
+function resolveSystemTheme(): ThemeMode {
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  }
+  return 'light';
+}
+
+function readInitialThemePreference(): ThemePreference {
+  try {
+    const saved = localStorage.getItem(THEME_PREF_STORAGE_KEY);
+    if (isThemePreference(saved)) return saved;
+  } catch {
+    // Fallback to Warm Oat Light default
+  }
+  return 'light';
+}
+
+function resolveEffectiveTheme(pref: ThemePreference): ThemeMode {
+  return pref === 'system' ? resolveSystemTheme() : pref;
+}
+
+// Apply initial data-theme synchronously before first React paint to prevent theme flash
+if (typeof document !== 'undefined') {
+  const initialPref = readInitialThemePreference();
+  document.documentElement.setAttribute('data-theme', resolveEffectiveTheme(initialPref));
+}
+
+export function useLocale(): [Locale, (next: Locale) => void, (next: Locale) => void] {
   const [locale, setLocaleState] = useState<Locale>(() => {
     try {
       const saved = localStorage.getItem(LOCALE_STORAGE_KEY);
@@ -38,7 +77,32 @@ export function useLocale(): [Locale, (next: Locale) => void] {
       }
     };
     window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
+
+    const onChromeStorage = (
+      changes: Record<string, chrome.storage.StorageChange>,
+      areaName: string,
+    ) => {
+      if (areaName === 'local' && changes[SETTINGS_STORAGE_KEY]?.newValue) {
+        const nextSettings = changes[SETTINGS_STORAGE_KEY].newValue as Partial<ExtensionSettings>;
+        if (isSupportedLocale(nextSettings.locale)) {
+          setLocaleState(nextSettings.locale);
+        }
+      }
+    };
+    try {
+      chrome?.storage?.onChanged?.addListener(onChromeStorage);
+    } catch {
+      // Ignore outside extension runtime
+    }
+
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      try {
+        chrome?.storage?.onChanged?.removeListener(onChromeStorage);
+      } catch {
+        // Ignore
+      }
+    };
   }, []);
 
   const setLocale = (next: Locale) => {
@@ -53,7 +117,8 @@ export function useLocale(): [Locale, (next: Locale) => void] {
     }
   };
 
-  return [locale, setLocale];
+  // Third tuple entry syncs from stored settings without writing back to chrome.storage
+  return [locale, setLocale, setLocaleState];
 }
 
 export function LocaleSwitcher({
@@ -64,12 +129,12 @@ export function LocaleSwitcher({
   onChange: (next: Locale) => void;
 }) {
   return (
-    <div className="locale-seg" role="group" aria-label="Language">
+    <div className="segmented-control" role="group" aria-label="Language">
       {SUPPORTED_LOCALES.map((opt) => (
         <button
           key={opt.code}
           type="button"
-          className={`locale-seg-btn ${locale === opt.code ? 'active' : ''}`}
+          className={`segmented-btn ${locale === opt.code ? 'active' : ''}`}
           onClick={() => onChange(opt.code)}
           title={opt.label}
           aria-pressed={locale === opt.code}
@@ -81,37 +146,173 @@ export function LocaleSwitcher({
   );
 }
 
-export function useTheme(): [ThemeMode, () => void] {
-  const [theme, setTheme] = useState<ThemeMode>(() => {
-    try {
-      const saved = localStorage.getItem(THEME_STORAGE_KEY);
-      if (saved === 'light' || saved === 'dark') return saved;
-    } catch {
-      // Fallback
-    }
-    return 'dark';
-  });
+export function useThemePreference(): {
+  preference: ThemePreference;
+  resolvedTheme: ThemeMode;
+  setPreference: (next: ThemePreference) => void;
+  syncPreference: (next: ThemePreference) => void;
+  toggleTheme: () => void;
+} {
+  const [preference, setPreferenceState] = useState<ThemePreference>(readInitialThemePreference);
+  const [systemTheme, setSystemTheme] = useState<ThemeMode>(resolveSystemTheme);
+
+  const resolvedTheme: ThemeMode = preference === 'system' ? systemTheme : preference;
 
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme);
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mql = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (ev: MediaQueryListEvent) => {
+      setSystemTheme(ev.matches ? 'dark' : 'light');
+    };
+    mql.addEventListener('change', onChange);
+    return () => mql.removeEventListener('change', onChange);
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', resolvedTheme);
     try {
-      localStorage.setItem(THEME_STORAGE_KEY, theme);
+      localStorage.setItem(THEME_PREF_STORAGE_KEY, preference);
     } catch {
       // Ignore storage errors
     }
-  }, [theme]);
+  }, [preference, resolvedTheme]);
 
-  const toggleTheme = () => {
-    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === THEME_PREF_STORAGE_KEY && isThemePreference(e.newValue)) {
+        setPreferenceState(e.newValue);
+      }
+    };
+    window.addEventListener('storage', onStorage);
+
+    const onChromeStorage = (
+      changes: Record<string, chrome.storage.StorageChange>,
+      areaName: string,
+    ) => {
+      if (areaName === 'local' && changes[SETTINGS_STORAGE_KEY]?.newValue) {
+        const nextSettings = changes[SETTINGS_STORAGE_KEY].newValue as Partial<ExtensionSettings>;
+        if (isThemePreference(nextSettings.theme)) {
+          setPreferenceState(nextSettings.theme);
+        }
+      }
+    };
+    try {
+      chrome?.storage?.onChanged?.addListener(onChromeStorage);
+    } catch {
+      // Ignore outside extension runtime
+    }
+
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      try {
+        chrome?.storage?.onChanged?.removeListener(onChromeStorage);
+      } catch {
+        // Ignore
+      }
+    };
+  }, []);
+
+  const setPreference = (next: ThemePreference) => {
+    setPreferenceState(next);
+    try {
+      chrome?.runtime?.sendMessage?.({
+        type: 'UPDATE_SETTINGS',
+        settings: { theme: next },
+      });
+    } catch {
+      // Ignore outside extension context
+    }
   };
 
-  return [theme, toggleTheme];
+  const toggleTheme = () => {
+    setPreference(resolvedTheme === 'dark' ? 'light' : 'dark');
+  };
+
+  return {
+    preference,
+    resolvedTheme,
+    setPreference,
+    syncPreference: setPreferenceState,
+    toggleTheme,
+  };
+}
+
+export function useTheme(): [ThemeMode, () => void] {
+  const { resolvedTheme, toggleTheme } = useThemePreference();
+  return [resolvedTheme, toggleTheme];
+}
+
+export function ThemePreferenceSwitcher({
+  preference,
+  onChange,
+  locale = 'en',
+}: {
+  preference: ThemePreference;
+  onChange: (next: ThemePreference) => void;
+  locale?: Locale;
+}) {
+  const msg = getMessages(locale);
+  const options: ReadonlyArray<{ value: ThemePreference; label: string }> = [
+    { value: 'light', label: msg.themeLight },
+    { value: 'dark', label: msg.themeDark },
+    { value: 'system', label: msg.themeSystem },
+  ];
+
+  return (
+    <div className="segmented-control" role="group" aria-label={msg.appearanceLabel}>
+      {options.map((opt) => (
+        <button
+          key={opt.value}
+          type="button"
+          className={`segmented-btn ${preference === opt.value ? 'active' : ''}`}
+          onClick={() => onChange(opt.value)}
+          aria-pressed={preference === opt.value}
+        >
+          {opt.label}
+        </button>
+      ))}
+    </div>
+  );
 }
 
 /**
- * A. Standalone Brandmark — The Optical Crest
- * Unified outer shield silhouette flowing into a 45° loupe handle while framing
- * a circular optical lens aperture with a concave focal reflection arc.
+ * A1. Standalone Toolbar & Compact Brandmark — Optical O
+ * Circular optical aperture ring with upper concave reflection arc derived
+ * directly from the custom 'O' of the original APPROVAL LENS wordmark.
+ */
+export function OpticalOBrandmark({
+  size = 20,
+  monochrome = false,
+}: {
+  size?: number;
+  monochrome?: boolean;
+}) {
+  const ringStroke = size <= 16 ? 2.2 : 1.9;
+  const arcStroke = size <= 16 ? 1.8 : 1.55;
+  const strokeColor = monochrome ? 'currentColor' : 'var(--brand-graphic, var(--brand))';
+
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+      className="brandmark-svg"
+    >
+      <circle cx="12" cy="12" r="8.2" stroke={strokeColor} strokeWidth={ringStroke} />
+      <path
+        d="M8.8 9.2C10.5 7.7 13.5 7.7 15.2 9.2"
+        stroke={strokeColor}
+        strokeWidth={arcStroke}
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+/**
+ * A2. Legacy Optical Crest Symbol (retained for backward compatibility)
  */
 export function OpticalCrestBrandmark({
   size = 24,
@@ -120,48 +321,11 @@ export function OpticalCrestBrandmark({
   size?: number;
   monochrome?: boolean;
 }) {
-  const sw = size <= 18 ? 2.0 : 1.75;
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 32 32"
-      fill="none"
-      aria-hidden="true"
-      className="brandmark-svg"
-    >
-      <path
-        d="M15.5 3.5L25.5 7.5V15.2C25.5 21.8 21.1 26.6 15.5 28.5C9.9 26.6 5.5 21.8 5.5 15.2V7.5L15.5 3.5Z"
-        fill={monochrome ? 'none' : 'var(--brand-soft)'}
-        stroke={monochrome ? 'currentColor' : 'var(--brand)'}
-        strokeWidth={sw}
-        strokeLinejoin="round"
-      />
-      <circle
-        cx="15.5"
-        cy="15.2"
-        r="5.5"
-        stroke={monochrome ? 'currentColor' : 'var(--brand)'}
-        strokeWidth={sw}
-      />
-      <path
-        d="M13.2 13.2C14.3 12.1 16.2 12.1 17.5 13.2"
-        stroke={monochrome ? 'currentColor' : 'var(--brand)'}
-        strokeWidth={sw}
-        strokeLinecap="round"
-      />
-      <path
-        d="M19.6 19.3L26.5 26.2"
-        stroke={monochrome ? 'currentColor' : 'var(--brand)'}
-        strokeWidth={sw + 0.35}
-        strokeLinecap="round"
-      />
-    </svg>
-  );
+  return <OpticalOBrandmark size={size} monochrome={monochrome} />;
 }
 
 /**
- * B. Standalone Custom Wordmark — APPROVAL LENS
+ * B. Standalone Custom Wordmark — APPROVAL LENS (Preserved Shipped Geometry)
  * Custom 'A' features the concave optical lens-arc crossbar and 'O' mirrors the inner aperture ring.
  */
 export function OpticalCrestWordmark({
@@ -174,7 +338,7 @@ export function OpticalCrestWordmark({
   const w = Math.round(188 * scale);
   const h = Math.round(24 * scale);
   const ink = monochrome ? 'currentColor' : 'var(--text)';
-  const accent = monochrome ? 'currentColor' : 'var(--brand)';
+  const accent = monochrome ? 'currentColor' : 'var(--brand-graphic, var(--brand))';
 
   return (
     <svg
@@ -245,10 +409,9 @@ export function OpticalCrestWordmark({
 }
 
 /**
- * C. Primary Combination Mark — Brandmark + Custom Wordmark Lockup
+ * C. Header Wordmark Signature — Standalone Original Wordmark (DESIGN.md §2.1)
  */
 export function OpticalCrestCombo({
-  markSize = 24,
   wordScale = 0.78,
 }: {
   markSize?: number;
@@ -256,17 +419,16 @@ export function OpticalCrestCombo({
 }) {
   return (
     <div className="brand-lockup" title="Approval Lens">
-      <OpticalCrestBrandmark size={markSize} />
       <OpticalCrestWordmark scale={wordScale} />
     </div>
   );
 }
 
 /* ============================================================================
- * Monoline (1.5px stroke) Vector Icon System
+ * Monoline (1.5px - 1.7px stroke) Vector Icon System
  * ========================================================================== */
 
-export function VerdictIcon({ verdict, size = 18 }: { verdict: Verdict; size?: number }) {
+export function VerdictIcon({ verdict, size = 16 }: { verdict: Verdict; size?: number }) {
   switch (verdict) {
     case 'KNOWN_MALICIOUS':
       return (
@@ -276,9 +438,10 @@ export function VerdictIcon({ verdict, size = 18 }: { verdict: Verdict; size?: n
           viewBox="0 0 24 24"
           fill="none"
           stroke="currentColor"
-          strokeWidth="1.5"
+          strokeWidth="1.65"
           strokeLinecap="round"
           strokeLinejoin="round"
+          aria-hidden="true"
         >
           <polygon points="7.86 2 16.14 2 22 7.86 22 16.14 16.14 22 7.86 22 2 16.14 2 7.86 7.86 2" />
           <line x1="12" y1="8" x2="12" y2="12.5" />
@@ -293,9 +456,10 @@ export function VerdictIcon({ verdict, size = 18 }: { verdict: Verdict; size?: n
           viewBox="0 0 24 24"
           fill="none"
           stroke="currentColor"
-          strokeWidth="1.5"
+          strokeWidth="1.65"
           strokeLinecap="round"
           strokeLinejoin="round"
+          aria-hidden="true"
         >
           <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
           <line x1="12" y1="9" x2="12" y2="13" />
@@ -310,9 +474,10 @@ export function VerdictIcon({ verdict, size = 18 }: { verdict: Verdict; size?: n
           viewBox="0 0 24 24"
           fill="none"
           stroke="currentColor"
-          strokeWidth="1.5"
+          strokeWidth="1.65"
           strokeLinecap="round"
           strokeLinejoin="round"
+          aria-hidden="true"
         >
           <path d="M12 2L22 12L12 22L2 12L12 2Z" />
           <line x1="12" y1="8.5" x2="12" y2="12.5" />
@@ -327,12 +492,13 @@ export function VerdictIcon({ verdict, size = 18 }: { verdict: Verdict; size?: n
           viewBox="0 0 24 24"
           fill="none"
           stroke="currentColor"
-          strokeWidth="1.5"
+          strokeWidth="1.65"
           strokeLinecap="round"
           strokeLinejoin="round"
+          aria-hidden="true"
         >
-          <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
-          <path d="M9.5 9.5a2.5 2.5 0 0 1 4.6 1.3c0 1.7-2.1 2-2.1 3.2" />
+          <circle cx="12" cy="12" r="9.5" />
+          <path d="M9.6 9.4a2.4 2.4 0 0 1 4.5 1.2c0 1.6-2.1 2-2.1 3.2" />
           <line x1="12" y1="17" x2="12.01" y2="17" />
         </svg>
       );
@@ -345,13 +511,13 @@ export function VerdictIcon({ verdict, size = 18 }: { verdict: Verdict; size?: n
           viewBox="0 0 24 24"
           fill="none"
           stroke="currentColor"
-          strokeWidth="1.5"
+          strokeWidth="1.65"
           strokeLinecap="round"
           strokeLinejoin="round"
+          aria-hidden="true"
         >
-          <circle cx="11" cy="11" r="7.5" />
-          <line x1="20.5" y1="20.5" x2="16.3" y2="16.3" />
-          <path d="M8.5 11l1.8 1.8 3.6-3.6" />
+          <circle cx="12" cy="12" r="9.5" />
+          <path d="M8.5 12.3l2.3 2.3 4.8-4.8" />
         </svg>
       );
   }
@@ -368,12 +534,27 @@ export function SeverityIcon({ severity, size = 15 }: { severity: Severity; size
       return <VerdictIcon verdict="REVIEW_NEEDED" size={size} />;
     case 'INFO':
     default:
-      // Use the Approval Lens Optical Crest Brandmark for recognized/verified INFO items
-      return <OpticalCrestBrandmark size={size + 3} />;
+      return (
+        <svg
+          width={size}
+          height={size}
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <circle cx="12" cy="12" r="9.5" />
+          <line x1="12" y1="11" x2="12" y2="16" />
+          <line x1="12" y1="8" x2="12.01" y2="8" />
+        </svg>
+      );
   }
 }
 
-export function GlobeIcon({ size = 13 }: { size?: number }) {
+export function StatusCheckIcon({ size = 16 }: { size?: number }) {
   return (
     <svg
       width={size}
@@ -381,18 +562,18 @@ export function GlobeIcon({ size = 13 }: { size?: number }) {
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.5"
+      strokeWidth="1.65"
       strokeLinecap="round"
       strokeLinejoin="round"
+      aria-hidden="true"
     >
       <circle cx="12" cy="12" r="9.5" />
-      <line x1="2.5" y1="12" x2="21.5" y2="12" />
-      <path d="M12 2.5a14.5 14.5 0 0 1 0 19 14.5 14.5 0 0 1 0-19" />
+      <path d="M8.5 12.3l2.3 2.3 4.8-4.8" />
     </svg>
   );
 }
 
-export function CoinIcon({ size = 13 }: { size?: number }) {
+export function StatusPauseIcon({ size = 16 }: { size?: number }) {
   return (
     <svg
       width={size}
@@ -400,18 +581,19 @@ export function CoinIcon({ size = 13 }: { size?: number }) {
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.5"
+      strokeWidth="1.65"
       strokeLinecap="round"
       strokeLinejoin="round"
+      aria-hidden="true"
     >
       <circle cx="12" cy="12" r="9.5" />
-      <path d="M14.5 9.5c-.5-1-1.4-1.5-2.5-1.5-1.5 0-2.5.9-2.5 2s1 1.6 2.5 2 2.5.9 2.5 2-1 2-2.5 2c-1.1 0-2-.5-2.5-1.5" />
-      <line x1="12" y1="6.5" x2="12" y2="17.5" />
+      <line x1="10" y1="9" x2="10" y2="15" />
+      <line x1="14" y1="9" x2="14" y2="15" />
     </svg>
   );
 }
 
-export function KeySpenderIcon({ size = 13 }: { size?: number }) {
+export function SlidersIcon({ size = 14 }: { size?: number }) {
   return (
     <svg
       width={size}
@@ -419,18 +601,20 @@ export function KeySpenderIcon({ size = 13 }: { size?: number }) {
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.5"
+      strokeWidth="1.6"
       strokeLinecap="round"
       strokeLinejoin="round"
+      aria-hidden="true"
     >
-      <circle cx="7.5" cy="15.5" r="4.5" />
-      <path d="M10.7 12.3L21 2" />
-      <path d="M17 6l3 3" />
+      <line x1="4" y1="7" x2="20" y2="7" />
+      <line x1="4" y1="17" x2="20" y2="17" />
+      <circle cx="9" cy="7" r="2.2" fill="var(--surface)" />
+      <circle cx="15" cy="17" r="2.2" fill="var(--surface)" />
     </svg>
   );
 }
 
-export function ClockExpiryIcon({ size = 13 }: { size?: number }) {
+export function ChevronRightIcon({ size = 13 }: { size?: number }) {
   return (
     <svg
       width={size}
@@ -438,12 +622,49 @@ export function ClockExpiryIcon({ size = 13 }: { size?: number }) {
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.5"
+      strokeWidth="1.7"
       strokeLinecap="round"
       strokeLinejoin="round"
+      aria-hidden="true"
     >
-      <circle cx="12" cy="12" r="9.5" />
-      <polyline points="12 7 12 12 15.5 14" />
+      <polyline points="9 6 15 12 9 18" />
+    </svg>
+  );
+}
+
+export function ChevronLeftIcon({ size = 13 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <polyline points="15 18 9 12 15 6" />
+    </svg>
+  );
+}
+
+export function PlusMinusIcon({ open, size = 13 }: { open: boolean; size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.75"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <line x1="5" y1="12" x2="19" y2="12" />
+      {!open && <line x1="12" y1="5" x2="12" y2="19" />}
     </svg>
   );
 }
@@ -456,9 +677,10 @@ export function LockPrivacyIcon({ size = 13 }: { size?: number }) {
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.5"
+      strokeWidth="1.6"
       strokeLinecap="round"
       strokeLinejoin="round"
+      aria-hidden="true"
     >
       <rect x="4" y="11" width="16" height="10" rx="2" />
       <path d="M8 11V7a4 4 0 0 1 8 0v4" />
@@ -474,9 +696,10 @@ export function CopyIcon({ size = 12 }: { size?: number }) {
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.5"
+      strokeWidth="1.6"
       strokeLinecap="round"
       strokeLinejoin="round"
+      aria-hidden="true"
     >
       <rect x="9" y="9" width="12" height="12" rx="2" />
       <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
@@ -492,9 +715,10 @@ export function CheckIcon({ size = 12 }: { size?: number }) {
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.75"
+      strokeWidth="1.8"
       strokeLinecap="round"
       strokeLinejoin="round"
+      aria-hidden="true"
     >
       <polyline points="20 6 9 17 4 12" />
     </svg>
@@ -515,12 +739,13 @@ export function ChevronIcon({
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.5"
+      strokeWidth="1.6"
       strokeLinecap="round"
       strokeLinejoin="round"
+      aria-hidden="true"
       style={{
         transform: open ? 'rotate(180deg)' : 'rotate(0deg)',
-        transition: 'transform 0.15s ease',
+        transition: 'transform 160ms var(--ease-out)',
       }}
     >
       <polyline points="6 9 12 15 18 9" />
@@ -537,9 +762,10 @@ export function ThemeToggleIcon({ theme, size = 14 }: { theme: ThemeMode; size?:
         viewBox="0 0 24 24"
         fill="none"
         stroke="currentColor"
-        strokeWidth="1.5"
+        strokeWidth="1.6"
         strokeLinecap="round"
         strokeLinejoin="round"
+        aria-hidden="true"
       >
         <circle cx="12" cy="12" r="4.5" />
         <line x1="12" y1="2" x2="12" y2="4" />
@@ -560,9 +786,10 @@ export function ThemeToggleIcon({ theme, size = 14 }: { theme: ThemeMode; size?:
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.5"
+      strokeWidth="1.6"
       strokeLinecap="round"
       strokeLinejoin="round"
+      aria-hidden="true"
     >
       <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
     </svg>

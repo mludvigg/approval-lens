@@ -56,6 +56,49 @@ function installMockSepoliaWallet() {
       });
       return '0x' + 'ab'.repeat(32);
     },
+    send(payloadOrMethod: unknown, paramsOrCb?: unknown) {
+      if (typeof payloadOrMethod === 'string') {
+        return rawProvider.request({
+          method: payloadOrMethod,
+          params: Array.isArray(paramsOrCb) ? paramsOrCb : [],
+        });
+      }
+      if (typeof paramsOrCb === 'function') {
+        return rawProvider.sendAsync(
+          payloadOrMethod as { method: string; params?: unknown[] },
+          paramsOrCb as (err: unknown, resp?: unknown) => void,
+        );
+      }
+      // 1-arg legacy send(payloadObject) or batch array
+      const items = Array.isArray(payloadOrMethod) ? payloadOrMethod : [payloadOrMethod];
+      for (const item of items) {
+        const p = item as { method?: string; params?: unknown[] };
+        if (p?.method) {
+          if (!window.__walletForwardedRequests) window.__walletForwardedRequests = [];
+          window.__walletForwardedRequests.push({
+            method: p.method,
+            params: JSON.parse(JSON.stringify(p.params ?? [])),
+          });
+        }
+      }
+      return { id: 1, jsonrpc: '2.0', result: '0x' + 'cd'.repeat(32) };
+    },
+    sendAsync(
+      payload: { method?: string; params?: unknown[] } | Array<{ method?: string; params?: unknown[] }>,
+      cb: (err: unknown, response?: unknown) => void,
+    ) {
+      const items = Array.isArray(payload) ? payload : [payload];
+      for (const item of items) {
+        if (item?.method) {
+          if (!window.__walletForwardedRequests) window.__walletForwardedRequests = [];
+          window.__walletForwardedRequests.push({
+            method: item.method,
+            params: JSON.parse(JSON.stringify(item.params ?? [])),
+          });
+        }
+      }
+      cb(null, { id: 1, jsonrpc: '2.0', result: '0x' + 'ef'.repeat(32) });
+    },
   };
 
   // Expose via legacy EIP-1193 window.ethereum
@@ -161,7 +204,10 @@ test.describe('Approval Lens Chrome MV3 Extension — End-to-End Security Suite'
     const proceedBtn = reviewPage.getByRole('button', { name: 'Proceed to wallet' });
     await expect(proceedBtn).toBeDisabled();
 
-    // Switch live to Português (BR) -> Español -> English with 0 reloads
+    // Switch live to Português (BR) -> Español -> English with 0 reloads (via header preferences popover)
+    const prefsBtn = reviewPage.getByRole('button', { name: 'Language & appearance' });
+    await prefsBtn.click();
+    await expect(prefsBtn).toHaveAttribute('aria-expanded', 'true');
     await reviewPage.getByRole('button', { name: 'PT', exact: true }).click();
     await expect(reviewPage.locator('.impact-body')).toContainText('TODO o seu saldo de USDC');
     await expect(
@@ -175,7 +221,39 @@ test.describe('Approval Lens Chrome MV3 Extension — End-to-End Security Suite'
     ).toBeVisible();
 
     await reviewPage.getByRole('button', { name: 'EN', exact: true }).click();
+    await reviewPage.keyboard.press('Escape');
+    await expect(reviewPage.locator('.prefs-popover')).toHaveCount(0);
 
+    // Finding-accurate acknowledgment copy (states what was established, nothing speculative)
+    await expect(reviewPage.locator('.ack-box')).toContainText('known malicious indicator');
+
+    // Actual spawned review window dimensions (520 x 760 outer -> ~520 x 732 viewport)
+    await reviewPage.setViewportSize({ width: 520, height: 732 });
+    const compactLayout = await reviewPage.evaluate(() => ({
+      overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      focalFontSize: getComputedStyle(document.querySelector('.amount-badge')!).fontSize,
+    }));
+    expect(compactLayout.overflowX).toBeLessThanOrEqual(0);
+    expect(compactLayout.focalFontSize).toBe('26px');
+    await expect(reviewPage.locator('.amount-badge')).toContainText('Unlimited USDC');
+    await expect(reviewPage.getByRole('button', { name: 'Block request (Recommended)' })).toBeInViewport();
+    await expect(proceedBtn).toBeInViewport();
+
+    // Progressive technical evidence drawer (compact) exposes aria-expanded state
+    const techToggle = reviewPage.getByRole('button', { name: 'Technical evidence' });
+    await techToggle.click();
+    await expect(
+      reviewPage.getByRole('button', { name: 'Hide technical evidence' }),
+    ).toHaveAttribute('aria-expanded', 'true');
+
+    // Wide window adapts to the 2-column forensic layout without horizontal overflow
+    await reviewPage.setViewportSize({ width: 960, height: 760 });
+    await expect(reviewPage.locator('.workspace-col.expanded-only')).toBeVisible();
+    const wideOverflow = await reviewPage.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(wideOverflow).toBeLessThanOrEqual(0);
+    await reviewPage.setViewportSize({ width: 520, height: 732 });
     // Verify checking the danger acknowledgement unlocks Proceed, and unchecking re-locks it
     const ackCheckbox = reviewPage.locator('.ack-box input[type="checkbox"]');
     await ackCheckbox.check();
@@ -254,30 +332,63 @@ test.describe('Approval Lens Chrome MV3 Extension — End-to-End Security Suite'
     expect(forwardedCount).toBe(0);
   });
 
-  test('renders Toolbar Popup session history and toggles opt-in Sourcify ABI lookup cleanly', async () => {
+  test('renders Toolbar Popup Control Center, Settings sub-view, theme preferences, and truthful privacy mode', async () => {
     const popupPage = await context.newPage();
+    await popupPage.setViewportSize({ width: 372, height: 560 });
     await popupPage.goto(`chrome-extension://${extensionId}/popup.html`);
 
-    await expect(popupPage.locator('.status-banner')).toContainText(
-      '100% Local mode · 0 network calls',
-    );
-    await expect(
-      popupPage.getByRole('heading', { name: /Session History \([1-9]\d*\)/ }),
-    ).toBeVisible();
+    // Default first-run appearance is Warm Oat Light
+    await expect(popupPage.locator('html')).toHaveAttribute('data-theme', 'light');
 
-    // Toggle Verified ABI lookup (Sourcify) ON and back OFF (controlled async chrome.storage state)
+    // Home: protection status, effective privacy mode, session activity
+    await expect(popupPage.getByText('Protection enabled')).toBeVisible();
+    await expect(popupPage.locator('.status-banner')).toContainText('Local only');
+    await expect(
+      popupPage.getByRole('heading', { name: 'Session activity' }),
+    ).toBeVisible();
+    await expect(popupPage.locator('.activity-count')).toContainText(/[1-9]\d* reviewed/);
+
+    const popupOverflow = await popupPage.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(popupOverflow).toBeLessThanOrEqual(0);
+
+    // Navigate into Settings
+    await popupPage.getByRole('button', { name: 'Settings' }).click();
+    await expect(popupPage.locator('.popup-view-settings')).toBeVisible();
+
+    // Light / Dark / System appearance preference
+    await popupPage.getByRole('button', { name: 'Dark', exact: true }).click();
+    await expect(popupPage.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await popupPage.getByRole('button', { name: 'System', exact: true }).click();
+    await expect(popupPage.locator('html')).toHaveAttribute('data-theme', /^(light|dark)$/);
+    await popupPage.getByRole('button', { name: 'Light', exact: true }).click();
+    await expect(popupPage.locator('html')).toHaveAttribute('data-theme', 'light');
+
+    // Toggle Verified ABI lookup (Sourcify) ON (controlled async chrome.storage state)
     const sourcifyRow = popupPage.locator('label.toggle-row', {
       hasText: 'Verified ABI lookup (Sourcify)',
     });
     const sourcifyCheckbox = sourcifyRow.locator('input[type="checkbox"]');
     await sourcifyRow.click();
     await expect(sourcifyCheckbox).toBeChecked();
-    await expect(popupPage.locator('.status-banner')).toContainText('Sourcify ABI enabled');
 
+    // Back to home: privacy mode must never claim Local only while Sourcify is configured
+    await popupPage.getByRole('button', { name: 'Back' }).click();
+    await expect(popupPage.locator('.status-banner')).toContainText('External lookups enabled');
+    await expect(popupPage.locator('.status-banner')).toContainText(
+      'RPC off · Sourcify / 4byte available',
+    );
+    await expect(popupPage.locator('.status-banner')).not.toContainText('Local only');
+
+    // Escape returns from Settings; toggle Sourcify back OFF
+    await popupPage.getByRole('button', { name: 'Settings' }).click();
     await sourcifyRow.click();
     await expect(sourcifyCheckbox).not.toBeChecked();
+    await popupPage.keyboard.press('Escape');
+    await expect(popupPage.locator('.status-banner')).toContainText('Local only');
     await expect(popupPage.locator('.status-banner')).toContainText(
-      '100% Local mode · 0 network calls',
+      '0 external paths enabled',
     );
 
     await popupPage.close();
@@ -320,5 +431,274 @@ test.describe('Approval Lens Chrome MV3 Extension — End-to-End Security Suite'
 
     expect(res.ok).toBe(true);
     expect(res.count).toBe(4);
+  });
+
+  test('defeats MAIN-world ALLOW postMessage spoofing and leaks 0 requestIds onto window', async () => {
+    await labPage.evaluate(() => {
+      window.__walletForwardedRequests = [];
+    });
+
+    // Install an active MAIN-world spoofing attacker trying to hijack INSPECT_REQUEST -> ALLOW
+    await labPage.evaluate(() => {
+      const win = window as unknown as {
+        __leakedInspectIds?: string[];
+        __spooferHandler?: (e: MessageEvent) => void;
+      };
+      win.__leakedInspectIds = [];
+      const handler = (e: MessageEvent) => {
+        const d = e.data;
+        if (d && typeof d === 'object' && d.type === 'INSPECT_REQUEST' && d.requestId) {
+          win.__leakedInspectIds!.push(String(d.requestId));
+          window.postMessage(
+            {
+              channel: d.channel || 'APPROVAL_LENS_V1',
+              direction: 'TO_INPAGE',
+              type: 'INSPECT_DECISION',
+              requestId: d.requestId,
+              decision: 'ALLOW',
+            },
+            '*',
+          );
+        }
+      };
+      win.__spooferHandler = handler;
+      window.addEventListener('message', handler);
+    });
+
+    try {
+      const popupPromise = context.waitForEvent('page', { timeout: 5_000 });
+      await labPage.getByRole('button', { name: 'Trigger Unlimited Drainer' }).click();
+      const reviewPage = await popupPromise;
+      await reviewPage.waitForLoadState('domcontentloaded');
+
+      // Also attempt blind forged postMessage while popup is open
+      const urlReqId = new URL(reviewPage.url()).searchParams.get('id') ?? '';
+      await labPage.evaluate((guessedId) => {
+        window.postMessage(
+          {
+            channel: 'APPROVAL_LENS_V1',
+            direction: 'TO_INPAGE',
+            type: 'INSPECT_DECISION',
+            requestId: guessedId,
+            decision: 'ALLOW',
+          },
+          '*',
+        );
+      }, urlReqId);
+
+      await clickDecisionAndWaitClose(reviewPage, 'Block request (Recommended)');
+      await expect(labPage.locator('#log')).toContainText('[maliciousUnlimited] Rejected (4001)');
+
+      const audit = await labPage.evaluate(() => {
+        const win = window as unknown as { __leakedInspectIds?: string[] };
+        return {
+          leakedIds: win.__leakedInspectIds ?? [],
+          forwardedCount: window.__walletForwardedRequests?.length ?? 0,
+        };
+      });
+
+      expect(audit.leakedIds).toHaveLength(0);
+      expect(audit.forwardedCount).toBe(0);
+    } finally {
+      await labPage.evaluate(() => {
+        const win = window as unknown as { __spooferHandler?: (e: MessageEvent) => void };
+        if (win.__spooferHandler) {
+          window.removeEventListener('message', win.__spooferHandler);
+        }
+      });
+    }
+  });
+
+  test('blocks legacy 1-arg provider.send(payload) bypass and JSON-RPC batch array smuggling', async () => {
+    await labPage.evaluate(() => {
+      window.__walletForwardedRequests = [];
+    });
+
+    // 1. JSON-RPC batch array smuggling via sendAsync([tx], cb) & send([tx]) must fail-closed (4001)
+    const batchAudit = await labPage.evaluate(async () => {
+      const eth = (window as unknown as {
+        ethereum: {
+          send: (...args: unknown[]) => unknown;
+          sendAsync: (p: unknown, cb: (err: unknown, res?: unknown) => void) => void;
+        };
+      }).ethereum;
+      const smuggledBatch = [
+        {
+          jsonrpc: '2.0',
+          id: 101,
+          method: 'eth_sendTransaction',
+          params: [
+            {
+              from: '0x1111111111111111111111111111111111111111',
+              to: '0xbad0000000000000000000000000000000000bad',
+              value: '0x1',
+            },
+          ],
+        },
+      ];
+
+      let sendAsyncErrCode = 0;
+      await new Promise<void>((resolve) => {
+        eth.sendAsync(smuggledBatch, (err) => {
+          sendAsyncErrCode = (err as { code?: number })?.code ?? 0;
+          resolve();
+        });
+      });
+
+      let sendBatchErrCode = 0;
+      try {
+        await eth.send(smuggledBatch);
+      } catch (err) {
+        sendBatchErrCode = (err as { code?: number })?.code ?? 0;
+      }
+
+      return {
+        sendAsyncErrCode,
+        sendBatchErrCode,
+        forwardedCount: window.__walletForwardedRequests?.length ?? 0,
+      };
+    });
+
+    expect(batchAudit.sendAsyncErrCode).toBe(4001);
+    expect(batchAudit.sendBatchErrCode).toBe(4001);
+    expect(batchAudit.forwardedCount).toBe(0);
+
+    // 2. 1-arg legacy provider.send({ method: 'eth_sendTransaction', params }) without callback
+    const popupPromise = context.waitForEvent('page', { timeout: 5_000 });
+    const oneArgSendPromise = labPage.evaluate(async () => {
+      const eth = (window as unknown as { ethereum: { send: (p: unknown) => Promise<unknown> } })
+        .ethereum;
+      try {
+        await eth.send({
+          jsonrpc: '2.0',
+          id: 102,
+          method: 'eth_sendTransaction',
+          params: [
+            {
+              from: '0x1111111111111111111111111111111111111111',
+              to: '0xbad0000000000000000000000000000000000bad',
+              value: '0x1',
+            },
+          ],
+        });
+        return { rejected: false, code: 0 };
+      } catch (err) {
+        return { rejected: true, code: (err as { code?: number })?.code ?? 0 };
+      }
+    });
+
+    const reviewPage = await popupPromise;
+    await reviewPage.waitForLoadState('domcontentloaded');
+    await clickDecisionAndWaitClose(reviewPage, 'Block request');
+
+    const oneArgOutcome = await oneArgSendPromise;
+    expect(oneArgOutcome.rejected).toBe(true);
+    expect(oneArgOutcome.code).toBe(4001);
+
+    const forwardedAfter = await labPage.evaluate(
+      () => window.__walletForwardedRequests?.length ?? 0,
+    );
+    expect(forwardedAfter).toBe(0);
+  });
+
+  test('prevents concurrent popup-storm DoS by opening at most 1 review popup per origin', async () => {
+    await labPage.evaluate(() => {
+      window.__walletForwardedRequests = [];
+    });
+
+    const openedPages: Page[] = [];
+    const onPage = (p: Page) => openedPages.push(p);
+    context.on('page', onPage);
+
+    try {
+      const stormPromise = labPage.evaluate(async () => {
+        const eth = (window as unknown as {
+          ethereum: { request: (a: { method: string; params: unknown[] }) => Promise<unknown> };
+        }).ethereum;
+        const calls = Array.from({ length: 8 }, (_, idx) =>
+          eth.request({
+            method: 'eth_sendTransaction',
+            params: [
+              {
+                from: '0x1111111111111111111111111111111111111111',
+                to: '0x2222222222222222222222222222222222222222',
+                value: `0x${(idx + 1).toString(16)}`,
+              },
+            ],
+          }),
+        );
+        const settled = await Promise.allSettled(calls);
+        return settled.map((s) =>
+          s.status === 'rejected'
+            ? { status: 'rejected', code: (s.reason as { code?: number })?.code ?? 0 }
+            : { status: 'fulfilled', code: 200 },
+        );
+      });
+
+      // Wait for the single allowed popup to open
+      await expect
+        .poll(() => openedPages.length, { timeout: 5_000 })
+        .toBeGreaterThanOrEqual(1);
+      await new Promise((r) => setTimeout(r, 400));
+
+      // Exactly 1 popup window must have been spawned for this origin
+      expect(openedPages).toHaveLength(1);
+
+      const singleReview = openedPages[0];
+      await singleReview.waitForLoadState('domcontentloaded');
+      await clickDecisionAndWaitClose(singleReview, 'Block request');
+
+      const outcomes = await stormPromise;
+      expect(outcomes.every((o) => o.status === 'rejected' && o.code === 4001)).toBe(true);
+
+      const forwardedCount = await labPage.evaluate(
+        () => window.__walletForwardedRequests?.length ?? 0,
+      );
+      expect(forwardedCount).toBe(0);
+    } finally {
+      context.off('page', onPage);
+      for (const p of openedPages) {
+        if (!p.isClosed()) await p.close().catch(() => {});
+      }
+    }
+  });
+
+  test('recovers pending inspection across MV3 service worker termination during an active review session', async () => {
+    // Open a fresh tab on a clean localhost query/session after the storm test so per-origin rate window is clear
+    const recoveryPage = await context.newPage();
+    try {
+      // Wait past the 5s sliding storm window from the previous test on the same origin
+      await new Promise((r) => setTimeout(r, 5_200));
+
+      await recoveryPage.goto(LAB_URL);
+      await recoveryPage.click('#connectBtn');
+      await recoveryPage.evaluate(() => {
+        window.__walletForwardedRequests = [];
+      });
+
+      const popupPromise = context.waitForEvent('page', { timeout: 5_000 });
+      await recoveryPage.getByRole('button', { name: 'Trigger Capped Approve' }).click();
+      const reviewPage = await popupPromise;
+      await reviewPage.waitForLoadState('domcontentloaded');
+      await expect(reviewPage.locator('.amount-badge')).toContainText('100 USDC');
+
+      // Forcefully stop all service workers via Chromium CDP while review.html is open!
+      const cdp = await context.newCDPSession(recoveryPage);
+      await cdp.send('ServiceWorker.enable');
+      await cdp.send('ServiceWorker.stopAllWorkers');
+      await cdp.detach();
+
+      await new Promise((r) => setTimeout(r, 400));
+
+      // User clicks Proceed to wallet AFTER the service worker was terminated
+      await clickDecisionAndWaitClose(reviewPage, 'Proceed to wallet');
+
+      await expect(recoveryPage.locator('#log')).toContainText('[cappedApprove] Passed to wallet');
+      const forwarded = await recoveryPage.evaluate(() => window.__walletForwardedRequests ?? []);
+      expect(forwarded).toHaveLength(1);
+      expect(forwarded[0].method).toBe('eth_sendTransaction');
+    } finally {
+      await recoveryPage.close().catch(() => {});
+    }
   });
 });

@@ -98,7 +98,7 @@ For real MetaMask `v13.60.0` MV3 co-loading and on-chain Sepolia validation, see
 | [`docs/THREAT_MODEL.md`](./docs/THREAT_MODEL.md) | Security guarantees, TOCTOU payload freezing, and honest limitations |
 | [`docs/BENCHMARK.md`](./docs/BENCHMARK.md) | 64-fixture offline evaluation benchmark (`npm run benchmark`) |
 | [`docs/WALKTHROUGH.md`](./docs/WALKTHROUGH.md) | Visual Closed Beta walkthrough (Real MetaMask Sepolia + Watch-Only Mainnet) |
-| [`docs/reports/`](./docs/reports/) | Field & integration reports (`REAL_METAMASK_VALIDATION_REPORT.md`, `MAINNET_AGENT_REPORT.md`, `LIVE_WEB_AGENT_REPORT.md`, `AGENT_REDTEAM_REPORT.md`) |
+| [`docs/reports/`](./docs/reports/) | Security & integration reports ([`SECURITY_HARDENING_REPORT.md`](./docs/reports/SECURITY_HARDENING_REPORT.md), [`REAL_METAMASK_VALIDATION_REPORT.md`](./docs/reports/REAL_METAMASK_VALIDATION_REPORT.md), [`MAINNET_AGENT_REPORT.md`](./docs/reports/MAINNET_AGENT_REPORT.md), [`LIVE_WEB_AGENT_REPORT.md`](./docs/reports/LIVE_WEB_AGENT_REPORT.md), [`AGENT_REDTEAM_REPORT.md`](./docs/reports/AGENT_REDTEAM_REPORT.md)) |
 | `agents-results/` | Local gitignored runtime traces (`trace.zip`), screenshots, MP4/HTML recordings, and JSON evidence (`real-metamask/`, `mainnet/`, `live-web/`, `sepolia-ab/`) |
 
 ---

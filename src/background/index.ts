@@ -1,5 +1,6 @@
 import type { CachedAbiEntry } from '../core/abiLookup';
 import { analyzeRequest } from '../core/analyzer';
+import { validateCustomRpcUrl } from '../core/rpc';
 import type {
   ExtensionSettings,
   HistoryRecord,
@@ -7,31 +8,44 @@ import type {
   InspectionResult,
   UserDecision,
 } from '../core/types';
-import { hashRpcPayload, type BackgroundMessage } from '../shared/protocol';
+import { MAX_IPC_PAYLOAD_CHARS, type BackgroundMessage } from '../shared/protocol';
+import {
+  PendingSessionStore,
+  PopupStormLimiter,
+  verifyBridgePayloadHash,
+  type SessionStorageLike,
+} from './securityGuards';
 
 const SETTINGS_KEY = 'approvalLensSettings';
 const HISTORY_KEY = 'approvalLensHistory';
-const PENDING_PREFIX = 'pending:';
 const MAX_HISTORY = 30;
 const MAX_ABI_CACHE = 100;
-const MAX_CONCURRENT_INSPECTIONS = 5;
 
 const DEFAULT_SETTINGS: ExtensionSettings = {
   enabled: true,
   rpcEnrichmentEnabled: false, // Local-first by default (0 external network calls)
   abiLookupEnabled: false, // Opt-in Sourcify/4byte lookup (OFF by default)
   customRpcUrl: '',
+  theme: 'light',
 };
 
 const abiSessionCache = new Map<string, CachedAbiEntry | string | null>();
 
-interface PendingEntry {
-  resolve: (resp: { decision: UserDecision; reason?: string }) => void;
-  result: InspectionResult;
-  windowId?: number;
-}
+const chromeSessionAdapter: SessionStorageLike = {
+  get: (key: string) => chrome.storage.session.get(key),
+  getAll: () => chrome.storage.session.get(null),
+  set: (items: Record<string, unknown>) => chrome.storage.session.set(items),
+  remove: (key: string) => chrome.storage.session.remove(key),
+};
 
-const pendingMap = new Map<string, PendingEntry>();
+const stormLimiter = new PopupStormLimiter({
+  maxConcurrentPerOrigin: 1,
+  maxConcurrentGlobal: 3,
+  maxRequestsPerWindow: 8,
+  windowMs: 5_000,
+});
+
+const sessionStore = new PendingSessionStore(chromeSessionAdapter);
 
 async function getSettings(): Promise<ExtensionSettings> {
   const stored = await chrome.storage.local.get(SETTINGS_KEY);
@@ -41,11 +55,22 @@ async function getSettings(): Promise<ExtensionSettings> {
   };
 }
 
-async function saveSettings(partial: Partial<ExtensionSettings>): Promise<ExtensionSettings> {
+async function saveSettings(
+  partial: Partial<ExtensionSettings>,
+): Promise<{ ok: true; settings: ExtensionSettings } | { ok: false; error: string }> {
+  const sanitizedPatch: Partial<ExtensionSettings> = { ...partial };
+  if (typeof sanitizedPatch.customRpcUrl === 'string') {
+    const check = validateCustomRpcUrl(sanitizedPatch.customRpcUrl);
+    if (!check.valid) {
+      return { ok: false, error: check.error ?? 'Invalid custom RPC URL.' };
+    }
+    sanitizedPatch.customRpcUrl = check.normalizedUrl;
+  }
+
   const current = await getSettings();
-  const next: ExtensionSettings = { ...current, ...partial };
+  const next: ExtensionSettings = { ...current, ...sanitizedPatch };
   await chrome.storage.local.set({ [SETTINGS_KEY]: next });
-  return next;
+  return { ok: true, settings: next };
 }
 
 async function getHistory(): Promise<HistoryRecord[]> {
@@ -68,48 +93,31 @@ function parseOriginSafe(url?: string): string | undefined {
   }
 }
 
-async function finalizePending(
+async function recordHistoryEntry(
   requestId: string,
+  result: InspectionResult,
   decision: UserDecision,
-  reason?: string,
-) {
-  const entry = pendingMap.get(requestId);
-  if (!entry) return;
-  pendingMap.delete(requestId);
-
-  await chrome.storage.session.remove(`${PENDING_PREFIX}${requestId}`).catch(() => {});
-
+): Promise<void> {
   await appendHistory({
     requestId,
     timestamp: new Date().toISOString(),
-    origin: entry.result.request.origin,
-    method: entry.result.request.method,
-    verdict: entry.result.verdict,
-    headline: entry.result.headline,
+    origin: result.request.origin,
+    method: result.request.method,
+    verdict: result.verdict,
+    headline: result.headline,
     decision,
-    result: entry.result,
+    result,
   }).catch(() => {});
-
-  if (entry.windowId !== undefined) {
-    chrome.windows.remove(entry.windowId).catch(() => {});
-  }
-
-  entry.resolve({ decision, reason });
 }
 
-// Fail-closed: closing the isolated review popup window without approving blocks the request
+// Fail-closed: closing the isolated review popup window blocks the request (even after a cold SW restart)
 chrome.windows.onRemoved.addListener((closedWindowId) => {
-  for (const [requestId, entry] of pendingMap.entries()) {
-    if (entry.windowId === closedWindowId) {
-      entry.windowId = undefined;
-      void finalizePending(
-        requestId,
-        'BLOCK',
-        'Review window closed without approval (fail-closed).',
-      );
-      break;
+  void sessionStore.handleWindowRemoved(closedWindowId).then(async (closedList) => {
+    for (const item of closedList) {
+      stormLimiter.release(item.requestId);
+      await recordHistoryEntry(item.requestId, item.result, 'BLOCK');
     }
-  }
+  });
 });
 
 chrome.runtime.onInstalled.addListener(() => {
@@ -137,34 +145,76 @@ chrome.runtime.onMessage.addListener(
     }
 
     if (message.type === 'INSPECT_REQUEST') {
+      const verifiedOrigin =
+        sender.origin || parseOriginSafe(sender.url) || 'unknown-origin';
+
+      // Synchronously acquire popup-storm concurrency & rate-limit slot BEFORE the first await
+      const slot = stormLimiter.tryAcquire(verifiedOrigin, message.requestId);
+      if (!slot.allowed) {
+        sendResponse({
+          status: 'DECIDED',
+          decision: 'BLOCK',
+          reason: slot.reason,
+        });
+        return false;
+      }
+
       void (async () => {
         try {
-          const settings = await getSettings();
-          if (!settings.enabled) {
-            sendResponse({ decision: 'ALLOW', reason: 'Approval Lens is paused.' });
+          let serializedParamsLen = 0;
+          try {
+            serializedParamsLen = JSON.stringify(message.params).length;
+          } catch {
+            sendResponse({
+              status: 'DECIDED',
+              decision: 'BLOCK',
+              reason: 'Unserializable RPC payload rejected (fail-closed).',
+            });
             return;
           }
-
-          if (pendingMap.size >= MAX_CONCURRENT_INSPECTIONS) {
+          if (serializedParamsLen > MAX_IPC_PAYLOAD_CHARS) {
             sendResponse({
+              status: 'DECIDED',
               decision: 'BLOCK',
-              reason: 'Too many concurrent wallet inspection requests (popup-storm protection).',
+              reason: 'Oversized RPC payload rejected (DoS protection).',
             });
             return;
           }
 
-          // Trust Chrome's verified sender.origin and recompute SHA-256 in the trusted worker
-          const verifiedOrigin =
-            sender.origin || parseOriginSafe(sender.url) || 'unknown-origin';
+          // Recompute SHA-256 in the trusted background worker AND verify bridge integrity
+          const hashCheck = await verifyBridgePayloadHash(
+            message.method,
+            message.params,
+            message.payloadHash,
+          );
+          if (!hashCheck.ok) {
+            sendResponse({
+              status: 'DECIDED',
+              decision: 'BLOCK',
+              reason: 'Payload integrity hash mismatch across bridge (fail-closed).',
+            });
+            return;
+          }
+
+          const settings = await getSettings();
+          if (!settings.enabled) {
+            sendResponse({
+              status: 'DECIDED',
+              decision: 'ALLOW',
+              payloadHash: hashCheck.verifiedHash,
+              reason: 'Approval Lens is paused.',
+            });
+            return;
+          }
+
           const topLevelOrigin = parseOriginSafe(sender.tab?.url);
-          const verifiedPayloadHash = await hashRpcPayload(message.method, message.params);
 
           const request: InspectionRequest = {
             requestId: message.requestId,
             createdAt: new Date().toISOString(),
             method: message.method,
             params: message.params,
-            payloadHash: verifiedPayloadHash,
+            payloadHash: hashCheck.verifiedHash,
             origin: verifiedOrigin,
             topLevelOrigin:
               topLevelOrigin && topLevelOrigin !== verifiedOrigin
@@ -186,16 +236,15 @@ chrome.runtime.onMessage.addListener(
             abiCache: abiSessionCache,
           });
 
-          await chrome.storage.session.set({
-            [`${PENDING_PREFIX}${request.requestId}`]: result,
+          await sessionStore.createPending({
+            requestId: request.requestId,
+            result,
+            payloadHash: hashCheck.verifiedHash,
+            senderOrigin: verifiedOrigin,
+            tabId: sender.tab?.id,
           });
 
-          const decisionPromise = new Promise<{
-            decision: UserDecision;
-            reason?: string;
-          }>((resolve) => {
-            pendingMap.set(request.requestId, { resolve, result });
-          });
+          const decisionPromise = sessionStore.waitInMemory(request.requestId);
 
           const reviewUrl = chrome.runtime.getURL(
             `review.html?id=${encodeURIComponent(request.requestId)}`,
@@ -209,50 +258,106 @@ chrome.runtime.onMessage.addListener(
             focused: true,
           });
 
-          const pending = pendingMap.get(request.requestId);
-          if (pending && win?.id !== undefined) {
-            pending.windowId = win.id;
+          if (win?.id !== undefined) {
+            const attached = await sessionStore.attachWindowId(request.requestId, win.id);
+            if (!attached.stillPending) {
+              chrome.windows.remove(win.id).catch(() => {});
+            }
           }
 
           const outcome = await decisionPromise;
-          sendResponse(outcome);
+          sendResponse({ status: 'DECIDED', ...outcome });
         } catch (err) {
           console.error('[Approval Lens] Inspection failed (fail-closed):', err);
           sendResponse({
+            status: 'DECIDED',
             decision: 'BLOCK',
             reason: 'Internal inspection error (fail-closed).',
           });
+        } finally {
+          stormLimiter.release(message.requestId);
+        }
+      })();
+      return true;
+    }
+
+    if (message.type === 'AWAIT_PENDING_DECISION') {
+      const verifiedOrigin =
+        sender.origin || parseOriginSafe(sender.url) || 'unknown-origin';
+      const reacquired = stormLimiter.tryAcquire(verifiedOrigin, message.requestId);
+
+      void (async () => {
+        try {
+          const outcome = await sessionStore.awaitDecision({
+            requestId: message.requestId,
+            senderOrigin: verifiedOrigin,
+            tabId: sender.tab?.id,
+            isWindowOpen: async (winId) => {
+              const w = await chrome.windows.get(winId).catch(() => null);
+              return Boolean(w);
+            },
+          });
+          sendResponse({ status: 'DECIDED', ...outcome });
+        } catch {
+          sendResponse({
+            status: 'DECIDED',
+            decision: 'BLOCK',
+            reason: 'Failed to recover inspection session (fail-closed).',
+          });
+        } finally {
+          if (reacquired.allowed) {
+            stormLimiter.release(message.requestId);
+          }
         }
       })();
       return true;
     }
 
     if (message.type === 'GET_PENDING_INSPECTION') {
-      void (async () => {
-        const key = `${PENDING_PREFIX}${message.requestId}`;
-        const stored = await chrome.storage.session.get(key);
-        sendResponse({ result: stored[key] ?? null });
-      })();
+      if (sender.id !== chrome.runtime.id) {
+        sendResponse({ result: null });
+        return false;
+      }
+      void Promise.all([
+        sessionStore.getPendingResult(message.requestId),
+        getSettings(),
+      ]).then(([result, settings]) => {
+        sendResponse({ result, settings });
+      });
       return true;
     }
 
     if (message.type === 'SUBMIT_DECISION') {
-      // Only accept decisions from our own extension pages (review.html)
-      if (sender.id !== chrome.runtime.id) {
+      // Strictly accept user decisions ONLY from our own chrome-extension:// pages (review.html)
+      if (sender.id !== chrome.runtime.id || sender.tab !== undefined && !sender.url?.startsWith(`chrome-extension://${chrome.runtime.id}/`)) {
         sendResponse({ ok: false, error: 'Unauthorized sender' });
         return false;
       }
-      void finalizePending(
-        message.requestId,
-        message.decision === 'ALLOW' ? 'ALLOW' : 'BLOCK',
-        message.decision === 'ALLOW'
-          ? undefined
-          : 'Blocked by user in Approval Lens.',
-      ).then(() => sendResponse({ ok: true }));
+      const normalizedDecision: UserDecision =
+        message.decision === 'ALLOW' ? 'ALLOW' : 'BLOCK';
+
+      void (async () => {
+        const resolved = await sessionStore.resolveDecision(
+          message.requestId,
+          normalizedDecision,
+        );
+        stormLimiter.release(message.requestId);
+        if (resolved && !resolved.alreadyResolved) {
+          await recordHistoryEntry(message.requestId, resolved.result, normalizedDecision);
+          if (resolved.windowId !== undefined) {
+            chrome.windows.remove(resolved.windowId).catch(() => {});
+          }
+        }
+        sendResponse({ ok: Boolean(resolved) });
+      })();
       return true;
     }
 
     if (message.type === 'GET_STATE') {
+      if (sender.id !== chrome.runtime.id) {
+        sendResponse({});
+        return false;
+      }
       void Promise.all([getSettings(), getHistory()]).then(([settings, history]) => {
         sendResponse({ settings, history });
       });
@@ -264,8 +369,8 @@ chrome.runtime.onMessage.addListener(
         sendResponse({ ok: false });
         return false;
       }
-      void saveSettings(message.settings).then((settings) => {
-        sendResponse({ ok: true, settings });
+      void saveSettings(message.settings).then((res) => {
+        sendResponse(res);
       });
       return true;
     }

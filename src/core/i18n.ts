@@ -72,6 +72,51 @@ export interface UiMessages {
   loadingInspection: string;
   expiredTitle: string;
   expiredDesc: string;
+  requestReviewLabel: string;
+  quickPrefsTitle: string;
+
+  // Control Center & Settings Sub-view
+  settingsNav: string;
+  backNav: string;
+  protectionEnabledTitle: string;
+  protectionPausedTitle: string;
+  protectionEnabledSub: string;
+  protectionPausedSub: string;
+  reenableBtn: string;
+  privacyModeLabel: string;
+  privacyLocalOnlyTitle: string;
+  privacyExternalTitle: string;
+  privacyConfigSummary: (rpcOn: boolean, abiOn: boolean) => string;
+  privacyExecutedSummary: (executedCount: number, rpcOn: boolean, abiOn: boolean) => string;
+  appearanceLabel: string;
+  themeLight: string;
+  themeDark: string;
+  themeSystem: string;
+  languageLabel: string;
+  sessionActivityHeading: string;
+  reviewedCountLabel: (count: number) => string;
+  closedBetaNote: string;
+
+  // Optical Precision Review Labels
+  accountLabel: string;
+  durationLabel: string;
+  sigExpiryLabel: string;
+  untilRevokedValue: string;
+  unknownDurationValue: string;
+  unknownSpenderPrefix: string;
+  focalLabelLimit: string;
+  focalLabelBatch: string;
+  focalLabelTransfer: string;
+  focalLabelEffect: string;
+  focalUnknownEffect: string;
+  focalBlindHash: string;
+  focalNftAllAccess: string;
+  focalEip7702Delegation: string;
+  whyThisMattersHeading: string;
+  technicalEvidenceHeading: string;
+  scopeSummaryLine: string;
+  configuredPathsLabel: string;
+  executedQueriesLabel: string;
 
   // Review Sections & Ledger
   spenderLabel: string;
@@ -142,58 +187,108 @@ const MESSAGES: Record<Locale, UiMessages> = {
     optInNetPill: 'Opt-in Net',
     localPill: 'Local',
     themeSwitchTitle: (next) =>
-      `Switch to ${next === 'light' ? 'Pastel Light' : 'Pastel Dark'} mode`,
+      `Switch to ${next === 'light' ? 'Warm Oat Light' : 'Warm Oat Nocturne'} mode`,
     copyTitle: (text) => `Copy ${text}`,
 
     heroIntercepting: 'Intercepting Wallet Approvals',
     heroPaused: 'Interception Paused',
-    heroLocalSubtitle: '100% Local mode · 0 network calls',
+    heroLocalSubtitle: 'Local only · 0 external paths enabled',
     heroOptInSubtitle: (features) => `${features} enabled`,
     featureRpc: 'RPC enrichment',
-    featureSourcify: 'Sourcify ABI',
+    featureSourcify: 'Sourcify / 4byte',
     controlsTitle: 'Protection & Privacy Controls',
     toggleInterceptTitle: 'Intercept wallet requests',
     toggleInterceptDesc: 'Inspect approvals & signatures before MetaMask/Rabby opens',
     toggleRpcTitle: 'On-chain RPC enrichment',
     toggleRpcDesc:
-      'Off = 100% local (0 network requests). On = reads allowance, token info & proxy slot.',
-    customRpcHint: 'Optional custom RPC URL (leave blank for publicnode defaults)',
+      'Reads live allowance, token metadata, bytecode & proxy slots via HTTPS RPC.',
+    customRpcHint: 'Optional custom HTTPS RPC URL (leave blank for publicnode defaults)',
     saveBtn: 'Save',
     toggleSourcifyTitle: 'Verified ABI lookup (Sourcify)',
     toggleSourcifyDesc:
-      'Off = local ABIs only. On = queries Sourcify v2 (+ 4byte fallback) for unknown calls.',
+      'Queries Sourcify v2 (+ 4byte fallback) only when a contract selector is unknown.',
     settingsUpdated: 'Settings updated.',
     historyTitle: (count) => `Session History (${count})`,
     clearBtn: 'Clear',
-    historyEmpty:
-      'No requests inspected in this browser session yet. Trigger a transaction or signature on any dApp (or the local Attack Test Lab) to inspect it here.',
+    historyEmpty: 'No requests reviewed in this session yet.',
     exportJson: 'Export JSON',
     exportHtml: 'Export HTML',
 
-    loadingInspection: 'Inspecting wallet request locally…',
+    loadingInspection: 'Inspecting wallet request…',
     expiredTitle: 'No active inspection found',
     expiredDesc: 'This inspection has already completed or expired (fail-closed protection).',
+    requestReviewLabel: 'Request review',
+    quickPrefsTitle: 'Language & appearance',
+
+    settingsNav: 'Settings',
+    backNav: 'Back',
+    protectionEnabledTitle: 'Protection enabled',
+    protectionPausedTitle: 'Protection paused',
+    protectionEnabledSub: 'Monitoring supported wallet requests',
+    protectionPausedSub: 'Requests open directly in wallet without pre-review',
+    reenableBtn: 'Re-enable',
+    privacyModeLabel: 'PRIVACY MODE',
+    privacyLocalOnlyTitle: 'Local only',
+    privacyExternalTitle: 'External lookups enabled',
+    privacyConfigSummary: (rpcOn, abiOn) =>
+      !rpcOn && !abiOn
+        ? 'RPC off · Sourcify / 4byte off · 0 external paths enabled'
+        : `RPC ${rpcOn ? 'enabled' : 'off'} · Sourcify / 4byte ${abiOn ? 'available' : 'off'}`,
+    privacyExecutedSummary: (executedCount, rpcOn, abiOn) =>
+      executedCount === 0
+        ? !rpcOn && !abiOn
+          ? 'Local only · 0 external queries executed'
+          : '0 external queries executed in this review'
+        : `${executedCount} external ${executedCount === 1 ? 'query' : 'queries'} executed`,
+    appearanceLabel: 'Appearance',
+    themeLight: 'Light',
+    themeDark: 'Dark',
+    themeSystem: 'System',
+    languageLabel: 'Language',
+    sessionActivityHeading: 'Session activity',
+    reviewedCountLabel: (count) => `${count} reviewed`,
+    closedBetaNote: 'Closed Beta · Test wallets only',
+
+    accountLabel: 'Account',
+    durationLabel: 'Duration',
+    sigExpiryLabel: 'Signature expiry',
+    untilRevokedValue: 'Until revoked or changed',
+    unknownDurationValue: 'Unknown (unverified payload)',
+    unknownSpenderPrefix: 'Unknown',
+    focalLabelLimit: 'REQUESTED SPENDING LIMIT',
+    focalLabelBatch: 'GREATEST BATCH CONSEQUENCE',
+    focalLabelTransfer: 'REQUESTED TRANSFER',
+    focalLabelEffect: 'DETERMINED EFFECT',
+    focalUnknownEffect: 'Unknown contract effect',
+    focalBlindHash: 'Unverifiable 32-byte hash',
+    focalNftAllAccess: 'All collection NFTs',
+    focalEip7702Delegation: 'Full wallet delegation',
+    whyThisMattersHeading: 'Why this matters',
+    technicalEvidenceHeading: 'Technical evidence',
+    scopeSummaryLine: 'Permission analysis only. No EVM simulation performed. Never 100% safe.',
+    configuredPathsLabel: 'Configured lookup paths',
+    executedQueriesLabel: 'Queries executed',
 
     spenderLabel: 'Spender',
     recipientLabel: 'Recipient',
-    maliciousDrainerFlag: 'Malicious drainer',
+    maliciousDrainerFlag: 'Malicious match',
     tokenContractLabel: 'Token contract',
-    interactingWithLabel: 'Interacting with',
+    interactingWithLabel: 'Target contract',
     deadlineLabel: 'Deadline / Expiry',
     orderBalanceLabel: 'Order balance',
     seaportZeroBadge: (offer) => `You give ${offer} · Receive 0`,
     seaportPaidBadge: (offer, rec) => `Offer ${offer} · Receive ${rec}`,
     decodedParamsHeading: (count) => `Decoded parameters (${count})`,
-    nestedOpsHeading: (count) => `Nested operations (${count})`,
-    securityEvidenceHeading: (count) => `Security evidence (${count})`,
-    showTechProof: 'Technical proof & scope',
-    hideTechProof: 'Hide technical proof',
+    nestedOpsHeading: (count) => `Operation sequence (${count})`,
+    securityEvidenceHeading: (count) => `Security findings (${count})`,
+    showTechProof: 'Technical evidence',
+    hideTechProof: 'Hide technical evidence',
     noRiskRulesMatched:
       'No local risk rules matched. Always verify the website domain and recipient before signing.',
-    scopeNoSim: '⊘ No EVM simulation',
-    scopeNeverSafe: '⊘ Never 100% safe',
-    scopeOptInRpc: '🌐 Opt-in RPC active',
-    scopeZeroCalls: '🔒 0 network calls',
+    scopeNoSim: 'No EVM simulation',
+    scopeNeverSafe: 'Never 100% safe',
+    scopeOptInRpc: 'Opt-in RPC active',
+    scopeZeroCalls: '0 external queries',
 
     forensicHeading: 'Forensic Evidence & Scope Ledger',
     sha256Frozen: 'SHA-256 Frozen',
@@ -251,58 +346,108 @@ const MESSAGES: Record<Locale, UiMessages> = {
     optInNetPill: 'Rede Opcional',
     localPill: 'Local',
     themeSwitchTitle: (next) =>
-      `Alternar para modo ${next === 'light' ? 'Claro Pastel' : 'Escuro Pastel'}`,
+      `Alternar para modo ${next === 'light' ? 'Warm Oat Claro' : 'Warm Oat Noturno'}`,
     copyTitle: (text) => `Copiar ${text}`,
 
     heroIntercepting: 'Interceptando Aprovações da Carteira',
     heroPaused: 'Interceptação Pausada',
-    heroLocalSubtitle: 'Modo 100% Local · 0 chamadas de rede',
+    heroLocalSubtitle: 'Somente local · 0 caminhos externos habilitados',
     heroOptInSubtitle: (features) => `${features} ativado`,
     featureRpc: 'Consulta RPC',
-    featureSourcify: 'ABI Sourcify',
+    featureSourcify: 'Sourcify / 4byte',
     controlsTitle: 'Controles de Proteção e Privacidade',
     toggleInterceptTitle: 'Interceptar solicitações da carteira',
     toggleInterceptDesc: 'Inspeciona aprovações e assinaturas antes de abrir MetaMask/Rabby',
     toggleRpcTitle: 'Enriquecimento RPC on-chain',
     toggleRpcDesc:
-      'Desligado = 100% local (0 requisições). Ligado = lê allowance atual, token e proxy.',
-    customRpcHint: 'URL RPC personalizada opcional (deixe vazio para usar publicnode)',
+      'Lê allowance atual, metadados do token, bytecode e proxy via RPC HTTPS.',
+    customRpcHint: 'URL RPC HTTPS personalizada opcional (vazio usa publicnode)',
     saveBtn: 'Salvar',
     toggleSourcifyTitle: 'Consulta de ABI verificada (Sourcify)',
     toggleSourcifyDesc:
-      'Desligado = apenas ABIs locais. Ligado = consulta Sourcify v2 (+ 4byte) em chamadas desconhecidas.',
+      'Consulta Sourcify v2 (+ 4byte) apenas quando o seletor da função é desconhecido.',
     settingsUpdated: 'Configurações salvas.',
     historyTitle: (count) => `Histórico da Sessão (${count})`,
     clearBtn: 'Limpar',
-    historyEmpty:
-      'Nenhuma solicitação inspecionada nesta sessão ainda. Acione uma transação ou assinatura em qualquer dApp (ou no Attack Test Lab) para vê-la aqui.',
+    historyEmpty: 'Nenhuma solicitação revisada nesta sessão ainda.',
     exportJson: 'Exportar JSON',
     exportHtml: 'Exportar HTML',
 
-    loadingInspection: 'Inspecionando solicitação localmente…',
+    loadingInspection: 'Inspecionando solicitação…',
     expiredTitle: 'Nenhuma inspeção ativa encontrada',
     expiredDesc: 'Esta inspeção já foi concluída ou expirou (proteção fail-closed).',
+    requestReviewLabel: 'Revisão',
+    quickPrefsTitle: 'Idioma e aparência',
 
-    spenderLabel: 'Gastador (Spender)',
+    settingsNav: 'Ajustes',
+    backNav: 'Voltar',
+    protectionEnabledTitle: 'Proteção ativa',
+    protectionPausedTitle: 'Proteção pausada',
+    protectionEnabledSub: 'Monitorando solicitações compatíveis da carteira',
+    protectionPausedSub: 'Solicitações abrem direto na carteira sem revisão prévia',
+    reenableBtn: 'Reativar',
+    privacyModeLabel: 'MODO DE PRIVACIDADE',
+    privacyLocalOnlyTitle: 'Somente local',
+    privacyExternalTitle: 'Consultas externas habilitadas',
+    privacyConfigSummary: (rpcOn, abiOn) =>
+      !rpcOn && !abiOn
+        ? 'RPC desligado · Sourcify / 4byte desligado · 0 caminhos externos'
+        : `RPC ${rpcOn ? 'ativo' : 'desligado'} · Sourcify / 4byte ${abiOn ? 'disponível' : 'desligado'}`,
+    privacyExecutedSummary: (executedCount, rpcOn, abiOn) =>
+      executedCount === 0
+        ? !rpcOn && !abiOn
+          ? 'Somente local · 0 consultas externas realizadas'
+          : '0 consultas externas realizadas nesta revisão'
+        : `${executedCount} ${executedCount === 1 ? 'consulta externa realizada' : 'consultas externas realizadas'}`,
+    appearanceLabel: 'Aparência',
+    themeLight: 'Claro',
+    themeDark: 'Escuro',
+    themeSystem: 'Sistema',
+    languageLabel: 'Idioma',
+    sessionActivityHeading: 'Atividade da sessão',
+    reviewedCountLabel: (count) => `${count} revisadas`,
+    closedBetaNote: 'Closed Beta · Apenas carteiras de teste',
+
+    accountLabel: 'Conta',
+    durationLabel: 'Duração',
+    sigExpiryLabel: 'Expiração da assinatura',
+    untilRevokedValue: 'Até revogar ou alterar',
+    unknownDurationValue: 'Desconhecida (payload não verificado)',
+    unknownSpenderPrefix: 'Desconhecido',
+    focalLabelLimit: 'LIMITE DE GASTO SOLICITADO',
+    focalLabelBatch: 'MAIOR EFEITO DO LOTE',
+    focalLabelTransfer: 'TRANSFERÊNCIA SOLICITADA',
+    focalLabelEffect: 'EFEITO DETERMINADO',
+    focalUnknownEffect: 'Efeito não verificado',
+    focalBlindHash: 'Hash bruto de 32 bytes',
+    focalNftAllAccess: 'Todos os NFTs da coleção',
+    focalEip7702Delegation: 'Delegação total da carteira',
+    whyThisMattersHeading: 'Por que isso importa',
+    technicalEvidenceHeading: 'Evidência técnica',
+    scopeSummaryLine: 'Apenas análise de permissão. Sem simulação EVM. Nunca 100% seguro.',
+    configuredPathsLabel: 'Caminhos externos ativos',
+    executedQueriesLabel: 'Consultas efetuadas',
+
+    spenderLabel: 'Spender',
     recipientLabel: 'Destinatário',
-    maliciousDrainerFlag: 'Drainer malicioso',
+    maliciousDrainerFlag: 'Indicador malicioso',
     tokenContractLabel: 'Contrato do token',
-    interactingWithLabel: 'Interagindo com',
+    interactingWithLabel: 'Contrato alvo',
     deadlineLabel: 'Prazo / Expiração',
     orderBalanceLabel: 'Balanço da ordem',
     seaportZeroBadge: (offer) => `Você entrega ${offer} · Recebe 0`,
     seaportPaidBadge: (offer, rec) => `Oferta ${offer} · Recebe ${rec}`,
     decodedParamsHeading: (count) => `Parâmetros decodificados (${count})`,
-    nestedOpsHeading: (count) => `Operações aninhadas (${count})`,
+    nestedOpsHeading: (count) => `Sequência de operações (${count})`,
     securityEvidenceHeading: (count) => `Evidências de segurança (${count})`,
-    showTechProof: 'Prova técnica e escopo',
-    hideTechProof: 'Ocultar prova técnica',
+    showTechProof: 'Evidência técnica',
+    hideTechProof: 'Ocultar evidência técnica',
     noRiskRulesMatched:
       'Nenhuma regra local de risco disparou. Sempre verifique o domínio do site e o destinatário antes de assinar.',
-    scopeNoSim: '⊘ Sem simulação EVM',
-    scopeNeverSafe: '⊘ Nunca 100% seguro',
-    scopeOptInRpc: '🌐 RPC opcional ativo',
-    scopeZeroCalls: '🔒 0 chamadas de rede',
+    scopeNoSim: 'Sem simulação EVM',
+    scopeNeverSafe: 'Nunca 100% seguro',
+    scopeOptInRpc: 'RPC opcional ativo',
+    scopeZeroCalls: '0 consultas externas',
 
     forensicHeading: 'Evidências Forenses e Limites de Escopo',
     sha256Frozen: 'SHA-256 Congelado',
@@ -360,58 +505,108 @@ const MESSAGES: Record<Locale, UiMessages> = {
     optInNetPill: 'Red Opcional',
     localPill: 'Local',
     themeSwitchTitle: (next) =>
-      `Cambiar a modo ${next === 'light' ? 'Claro Pastel' : 'Oscuro Pastel'}`,
+      `Cambiar a modo ${next === 'light' ? 'Warm Oat Claro' : 'Warm Oat Nocturno'}`,
     copyTitle: (text) => `Copiar ${text}`,
 
     heroIntercepting: 'Interceptando Aprobaciones de Billetera',
     heroPaused: 'Interceptación en Pausa',
-    heroLocalSubtitle: 'Modo 100% Local · 0 llamadas de red',
+    heroLocalSubtitle: 'Solo local · 0 rutas externas habilitadas',
     heroOptInSubtitle: (features) => `${features} activado`,
     featureRpc: 'Consulta RPC',
-    featureSourcify: 'ABI Sourcify',
+    featureSourcify: 'Sourcify / 4byte',
     controlsTitle: 'Controles de Protección y Privacidad',
     toggleInterceptTitle: 'Interceptar solicitudes de billetera',
     toggleInterceptDesc: 'Inspecciona aprobaciones y firmas antes de abrir MetaMask/Rabby',
     toggleRpcTitle: 'Enriquecimiento RPC on-chain',
     toggleRpcDesc:
-      'Apagado = 100% local (0 peticiones). Encendido = lee allowance actual, token y proxy.',
-    customRpcHint: 'URL RPC personalizada opcional (dejar vacío para usar publicnode)',
+      'Lee allowance actual, metadatos del token, bytecode y proxy vía RPC HTTPS.',
+    customRpcHint: 'URL RPC HTTPS personalizada opcional (vacío usa publicnode)',
     saveBtn: 'Guardar',
     toggleSourcifyTitle: 'Consulta de ABI verificada (Sourcify)',
     toggleSourcifyDesc:
-      'Apagado = solo ABIs locales. Encendido = consulta Sourcify v2 (+ 4byte) en llamadas desconocidas.',
+      'Consulta Sourcify v2 (+ 4byte) solo cuando el selector de función es desconocido.',
     settingsUpdated: 'Configuración actualizada.',
     historyTitle: (count) => `Historial de Sesión (${count})`,
     clearBtn: 'Borrar',
-    historyEmpty:
-      'Aún no se inspeccionaron solicitudes en esta sesión. Inicia una transacción o firma en cualquier dApp (o en el Attack Test Lab) para verla aquí.',
+    historyEmpty: 'Aún no hay solicitudes revisadas en esta sesión.',
     exportJson: 'Exportar JSON',
     exportHtml: 'Exportar HTML',
 
-    loadingInspection: 'Inspeccionando solicitud localmente…',
+    loadingInspection: 'Inspeccionando solicitud…',
     expiredTitle: 'No se encontró ninguna inspección activa',
     expiredDesc: 'Esta inspección ya finalizó o expiró (protección fail-closed).',
+    requestReviewLabel: 'Revisión',
+    quickPrefsTitle: 'Idioma y apariencia',
 
-    spenderLabel: 'Autorizado (Spender)',
+    settingsNav: 'Ajustes',
+    backNav: 'Volver',
+    protectionEnabledTitle: 'Protección activa',
+    protectionPausedTitle: 'Protección en pausa',
+    protectionEnabledSub: 'Monitoreando solicitudes compatibles de la billetera',
+    protectionPausedSub: 'Las solicitudes abren directo en la billetera sin revisión',
+    reenableBtn: 'Reactivar',
+    privacyModeLabel: 'MODO DE PRIVACIDAD',
+    privacyLocalOnlyTitle: 'Solo local',
+    privacyExternalTitle: 'Consultas externas habilitadas',
+    privacyConfigSummary: (rpcOn, abiOn) =>
+      !rpcOn && !abiOn
+        ? 'RPC apagado · Sourcify / 4byte apagado · 0 rutas externas'
+        : `RPC ${rpcOn ? 'activo' : 'apagado'} · Sourcify / 4byte ${abiOn ? 'disponible' : 'apagado'}`,
+    privacyExecutedSummary: (executedCount, rpcOn, abiOn) =>
+      executedCount === 0
+        ? !rpcOn && !abiOn
+          ? 'Solo local · 0 consultas externas realizadas'
+          : '0 consultas externas realizadas en esta revisión'
+        : `${executedCount} ${executedCount === 1 ? 'consulta externa realizada' : 'consultas externas realizadas'}`,
+    appearanceLabel: 'Apariencia',
+    themeLight: 'Claro',
+    themeDark: 'Oscuro',
+    themeSystem: 'Sistema',
+    languageLabel: 'Idioma',
+    sessionActivityHeading: 'Actividad de la sesión',
+    reviewedCountLabel: (count) => `${count} revisadas`,
+    closedBetaNote: 'Closed Beta · Solo billeteras de prueba',
+
+    accountLabel: 'Cuenta',
+    durationLabel: 'Duración',
+    sigExpiryLabel: 'Expiración de firma',
+    untilRevokedValue: 'Hasta revocar o cambiar',
+    unknownDurationValue: 'Desconocida (payload no verificado)',
+    unknownSpenderPrefix: 'Desconocido',
+    focalLabelLimit: 'LÍMITE DE GASTO SOLICITADO',
+    focalLabelBatch: 'MAYOR CONSECUENCIA DEL LOTE',
+    focalLabelTransfer: 'TRANSFERENCIA SOLICITADA',
+    focalLabelEffect: 'EFECTO DETERMINADO',
+    focalUnknownEffect: 'Efecto no verificado',
+    focalBlindHash: 'Hash sin formato de 32 bytes',
+    focalNftAllAccess: 'Todos los NFTs de la colección',
+    focalEip7702Delegation: 'Delegación total de billetera',
+    whyThisMattersHeading: 'Por qué importa',
+    technicalEvidenceHeading: 'Evidencia técnica',
+    scopeSummaryLine: 'Solo análisis de permisos. Sin simulación EVM. Nunca 100% seguro.',
+    configuredPathsLabel: 'Rutas externas activas',
+    executedQueriesLabel: 'Consultas realizadas',
+
+    spenderLabel: 'Spender',
     recipientLabel: 'Destinatario',
-    maliciousDrainerFlag: 'Drainer malicioso',
+    maliciousDrainerFlag: 'Indicador malicioso',
     tokenContractLabel: 'Contrato del token',
-    interactingWithLabel: 'Interactuando con',
+    interactingWithLabel: 'Contrato destino',
     deadlineLabel: 'Vencimiento / Expiración',
     orderBalanceLabel: 'Balance de la orden',
     seaportZeroBadge: (offer) => `Entregas ${offer} · Recibes 0`,
     seaportPaidBadge: (offer, rec) => `Ofreces ${offer} · Recibes ${rec}`,
     decodedParamsHeading: (count) => `Parámetros decodificados (${count})`,
-    nestedOpsHeading: (count) => `Operaciones anidadas (${count})`,
-    securityEvidenceHeading: (count) => `Evidencia de seguridad (${count})`,
-    showTechProof: 'Prueba técnica y alcance',
-    hideTechProof: 'Ocultar prueba técnica',
+    nestedOpsHeading: (count) => `Secuencia de operaciones (${count})`,
+    securityEvidenceHeading: (count) => `Hallazgos de seguridad (${count})`,
+    showTechProof: 'Evidencia técnica',
+    hideTechProof: 'Ocultar evidencia técnica',
     noRiskRulesMatched:
       'No se activaron reglas locales de riesgo. Verifica siempre el dominio del sitio y el destinatario antes de firmar.',
-    scopeNoSim: '⊘ Sin simulación EVM',
-    scopeNeverSafe: '⊘ Nunca 100% seguro',
-    scopeOptInRpc: '🌐 RPC opcional activo',
-    scopeZeroCalls: '🔒 0 llamadas de red',
+    scopeNoSim: 'Sin simulación EVM',
+    scopeNeverSafe: 'Nunca 100% seguro',
+    scopeOptInRpc: 'RPC opcional activo',
+    scopeZeroCalls: '0 consultas externas',
 
     forensicHeading: 'Evidencia Forense y Límites de Alcance',
     sha256Frozen: 'SHA-256 Congelado',
@@ -535,6 +730,11 @@ export function getLocalizedRequestHeader(
           title: 'Assinatura de ordem de swap (CoW)',
           subtitle: `${originHost} solicita uma intenção de swap sem gás na CoW Protocol`,
         };
+      case 'EIP7702_AUTHORIZATION':
+        return {
+          title: 'Delegação de código da carteira (EIP-7702)',
+          subtitle: `${originHost} pede para instalar código de contrato inteligente na sua carteira EOA`,
+        };
       case 'MULTICALL':
         return {
           title: 'Transação em lote (Multicall)',
@@ -635,6 +835,11 @@ export function getLocalizedRequestHeader(
           title: 'Firma de orden de swap (CoW)',
           subtitle: `${originHost} solicita una intención de swap sin gas en CoW Protocol`,
         };
+      case 'EIP7702_AUTHORIZATION':
+        return {
+          title: 'Delegación de código de billetera (EIP-7702)',
+          subtitle: `${originHost} pide instalar código de contrato inteligente en tu billetera EOA`,
+        };
       case 'MULTICALL':
         return {
           title: 'Solicitud por lotes (Multicall)',
@@ -734,6 +939,11 @@ export function getLocalizedRequestHeader(
       return {
         title: 'Gasless swap order signature',
         subtitle: `${originHost} is requesting an off-chain CoW Protocol swap order`,
+      };
+    case 'EIP7702_AUTHORIZATION':
+      return {
+        title: 'EOA code delegation request (EIP-7702)',
+        subtitle: `${originHost} wants to delegate smart-contract code execution onto your wallet`,
       };
     case 'MULTICALL':
       return {
@@ -970,6 +1180,17 @@ export function localizeFinding(
           title: `Contrato não verificado na rede ${d.activeChainId ?? '?'}: endereço corresponde a ${d.expectedName ?? 'contrato'} da rede ${d.expectedChains ?? '?'}`,
           explanation: `O endereço ${shortAddr(String(d.address ?? ''))} pertence a ${d.expectedName ?? 'outro contrato'} na rede ${d.expectedChains ?? '?'}, NÃO na rede ${d.activeChainId ?? '?'}. O selo local de confiança e os decimais foram retidos.`,
         };
+      case 'EIP7702_EOA_DELEGATION':
+        return {
+          title: 'Delegação de código na carteira EOA solicitada (EIP-7702)',
+          explanation: `Delega autoridade de execução de contrato inteligente diretamente sobre sua carteira (${shortAddr(String(d.delegate ?? ''))}). Uma implementação maliciosa pode drenar todo seu ETH, tokens ERC-20 e NFTs.`,
+        };
+      case 'EIP7702_CROSS_CHAIN_ZERO_ID':
+        return {
+          title: 'Delegação EIP-7702 curinga entre todas as redes (chainId = 0)',
+          explanation:
+            'Especifica chainId = 0, tornando a delegação de código da sua carteira reproduzível em TODAS as redes EVM simultaneamente (Ethereum Mainnet, Base, Arbitrum, Optimism, Polygon e testnets).',
+        };
       case 'PERMISSION_ALREADY_EXPIRED':
         return {
           title: `O prazo desta permissão/assinatura já expirou (${d.formattedDeadline ?? ''})`,
@@ -978,8 +1199,8 @@ export function localizeFinding(
         };
       case 'OPAQUE_CALLDATA':
         return {
-          title: 'Calldata não pôde ser decodificado localmente',
-          explanation: `O seletor de função ${d.selector ?? '(nenhum)'} não consta no conjunto local de ABIs verificadas. O Approval Lens recusa adivinhar o que este contrato fará.`,
+          title: 'Nenhuma ABI verificada correspondeu ao seletor',
+          explanation: `O seletor ${d.selector ?? '(nenhum)'} não correspondeu a nenhuma definição de ABI verificada. O Approval Lens recusa adivinhar o comportamento do contrato.`,
         };
       case 'EOA_SPENDER_DETECTED':
         return {
@@ -1162,6 +1383,17 @@ export function localizeFinding(
         title: `Contrato no verificado en la red ${d.activeChainId ?? '?'}: coincide con ${d.expectedName ?? 'contrato'} de la red ${d.expectedChains ?? '?'}`,
         explanation: `La dirección ${shortAddr(String(d.address ?? ''))} está registrada como ${d.expectedName ?? 'otro contrato'} en la red ${d.expectedChains ?? '?'}, NO en la red ${d.activeChainId ?? '?'}. Se retuvo la etiqueta de confianza local.`,
       };
+    case 'EIP7702_EOA_DELEGATION':
+      return {
+        title: 'Se solicita delegación de código en billetera EOA (EIP-7702)',
+        explanation: `Delega ejecución de contrato inteligente directamente sobre tu billetera (${shortAddr(String(d.delegate ?? ''))}). Una implementación maliciosa puede vaciar todo tu ETH, tokens ERC-20 y NFTs.`,
+      };
+    case 'EIP7702_CROSS_CHAIN_ZERO_ID':
+      return {
+        title: 'Delegación EIP-7702 comodín multired (chainId = 0)',
+        explanation:
+          'Especifica chainId = 0, haciendo que la delegación de código de tu billetera sea válida y repetible en TODAS las redes EVM simultáneamente (Ethereum Mainnet, Base, Arbitrum, Optimism, Polygon y testnets).',
+      };
     case 'PERMISSION_ALREADY_EXPIRED':
       return {
         title: `El vencimiento del permiso/firma ya expiró (${d.formattedDeadline ?? ''})`,
@@ -1170,8 +1402,8 @@ export function localizeFinding(
       };
     case 'OPAQUE_CALLDATA':
       return {
-        title: 'No se pudo decodificar el calldata localmente',
-        explanation: `El selector de función ${d.selector ?? '(ninguno)'} no está en el conjunto local de ABIs verificadas. Approval Lens se niega a adivinar qué hará esta llamada.`,
+        title: 'Ninguna ABI verificada coincidió con el selector',
+        explanation: `El selector ${d.selector ?? '(ninguno)'} no coincidió con ninguna definición de ABI verificada. Approval Lens se niega a adivinar la lógica del contrato.`,
       };
     case 'EOA_SPENDER_DETECTED':
       return {
@@ -1233,6 +1465,11 @@ export function localizeLimitation(item: string, locale: Locale = 'en'): string 
       ? 'Modo somente local ativo: metadados on-chain do token, allowance atual, checagem EOA/contrato e resolução de proxy não foram consultados.'
       : 'Modo solo local activo: no se consultaron metadatos on-chain del token, allowance actual, verificación EOA/contrato ni resolución de proxy.';
   }
+  if (item.startsWith('On-chain RPC reads disabled:')) {
+    return locale === 'pt-BR'
+      ? 'Leituras RPC on-chain desativadas: metadados on-chain do token, allowance atual, checagem EOA/contrato e proxy não foram consultados via RPC (consulta ABI Sourcify/4byte habilitada).'
+      : 'Lecturas RPC on-chain desactivadas: no se consultaron metadatos del token, allowance actual, verificación EOA/contrato ni proxy vía RPC (consulta ABI Sourcify/4byte habilitada).';
+  }
   if (item.startsWith('Payload schema or ABI was unrecognized')) {
     return locale === 'pt-BR'
       ? 'O esquema do payload ou ABI não foi reconhecido; a avaliação de risco é parcial e marcada como NÃO ANALISADO.'
@@ -1240,4 +1477,73 @@ export function localizeLimitation(item: string, locale: Locale = 'en'): string 
   }
 
   return item;
+}
+
+/**
+ * Generates accurate, finding-specific mandatory acknowledgment copy without implying
+ * unverified malicious consequences that the analyzer did not actually establish.
+ */
+export function getLocalizedAckCopy(result: InspectionResult, locale: Locale = 'en'): string {
+  const ids = new Set(result.findings.map((f) => f.id));
+
+  const hasKnownMalicious =
+    result.verdict === 'KNOWN_MALICIOUS' ||
+    ids.has('KNOWN_MALICIOUS_ORIGIN') ||
+    ids.has('KNOWN_MALICIOUS_ADDRESS');
+
+  const hasZeroPriceOrderDrain =
+    ids.has('SEAPORT_ZERO_CONSIDERATION_DRAIN') ||
+    ids.has('BLUR_ZERO_PRICE_DRAIN') ||
+    ids.has('COW_ZERO_BUY_DRAIN');
+
+  const hasEip7702Delegation =
+    ids.has('EIP7702_EOA_DELEGATION') || ids.has('EIP7702_CROSS_CHAIN_ZERO_ID');
+
+  const hasRawEthSign = ids.has('RAW_ETH_SIGN');
+
+  if (locale === 'pt-BR') {
+    if (hasKnownMalicious) {
+      return 'Entendo que esta solicitação correspondeu a um indicador malicioso conhecido na base local e ainda assim escolho seguir para a carteira.';
+    }
+    if (hasZeroPriceOrderDrain) {
+      return 'Entendo que esta ordem assinada oferece ou transfere meus ativos em troca de pagamento zero para minha carteira e escolho prosseguir.';
+    }
+    if (hasEip7702Delegation) {
+      return 'Entendo que esta solicitação delega autoridade de execução de contrato inteligente (EIP-7702) diretamente ao endereço da minha carteira e não pode ser verificada como segura.';
+    }
+    if (hasRawEthSign) {
+      return 'Entendo que eth_sign assina um hash bruto de 32 bytes cujo efeito real não pode ser determinado e pode autorizar ações arbitrárias.';
+    }
+    return 'Entendo que esta solicitação acionou um alerta crítico cuja segurança não pode ser garantida e escolho prosseguir.';
+  }
+
+  if (locale === 'es') {
+    if (hasKnownMalicious) {
+      return 'Entiendo que esta solicitud coincidió con un indicador malicioso conocido en la base local y aun así elijo continuar a la billetera.';
+    }
+    if (hasZeroPriceOrderDrain) {
+      return 'Entiendo que esta orden firmada ofrece o transfiere mis activos a cambio de pago cero hacia mi billetera y elijo continuar.';
+    }
+    if (hasEip7702Delegation) {
+      return 'Entiendo que esta solicitud delega autoridad de ejecución de contrato inteligente (EIP-7702) directamente a la dirección de mi billetera y no puede verificarse como segura.';
+    }
+    if (hasRawEthSign) {
+      return 'Entiendo que eth_sign firma un hash sin formato de 32 bytes cuyo efecto real no puede determinarse y podría autorizar acciones arbitrarias.';
+    }
+    return 'Entiendo que esta solicitud activó un hallazgo crítico cuya seguridad no puede garantizarse y elijo continuar.';
+  }
+
+  if (hasKnownMalicious) {
+    return 'I understand this request matched a known malicious indicator in local threat intelligence and I still choose to proceed to my wallet.';
+  }
+  if (hasZeroPriceOrderDrain) {
+    return 'I understand this signed order offers or transfers my assets for zero payment returning to my wallet and I choose to proceed.';
+  }
+  if (hasEip7702Delegation) {
+    return 'I understand this request delegates smart-contract execution authority (EIP-7702) directly onto my wallet address and cannot be verified as safe.';
+  }
+  if (hasRawEthSign) {
+    return 'I understand eth_sign signs an unformatted 32-byte hash whose actual effect cannot be determined and could authorize arbitrary actions.';
+  }
+  return 'I understand this request triggered a critical security finding whose safety cannot be guaranteed, and I choose to proceed.';
 }

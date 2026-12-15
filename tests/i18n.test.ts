@@ -5,9 +5,11 @@ import {
   buildPlainEnglishSummary,
   formatDeadline,
   formatTokenAmount,
+  resolveFocalMeasure,
 } from '../src/core/format';
 import {
   detectDefaultLocale,
+  getLocalizedAckCopy,
   getLocalizedImpactHeadline,
   getLocalizedRequestHeader,
   getMessages,
@@ -138,5 +140,103 @@ describe('Approval Lens v0.2.5 — Local-First Multi-Language (i18n)', () => {
     expect(buildPlainEnglishSummary(res, 'en')).toContain('DANGER:');
     expect(buildPlainEnglishSummary(res, 'pt-BR')).toContain('PERIGO:');
     expect(buildPlainEnglishSummary(res, 'es')).toContain('PELIGRO:');
+
+    // Acknowledgment copy states the established zero-payment fact, not a speculative outcome
+    expect(getLocalizedAckCopy(res, 'en')).toContain('zero payment');
+    expect(getLocalizedAckCopy(res, 'pt-BR')).toContain('pagamento zero');
+    expect(getLocalizedAckCopy(res, 'es')).toContain('pago cero');
+  });
+});
+
+describe('Approval Lens v0.5.0-rc — Optical Precision review helpers', () => {
+  it('produces finding-accurate acknowledgment copy for known malicious matches', async () => {
+    const data = encodeFunctionData({
+      abi: ERC20_ABI,
+      functionName: 'approve',
+      args: [MALICIOUS_SPENDER, maxUint256],
+    });
+    const result = await analyzeRequest(
+      makeRequest({ params: [{ from: USER_WALLET, to: USDC_MAINNET, data }] }),
+    );
+
+    expect(getLocalizedAckCopy(result, 'en')).toContain('known malicious indicator');
+    expect(getLocalizedAckCopy(result, 'pt-BR')).toContain('indicador malicioso conhecido');
+    expect(getLocalizedAckCopy(result, 'es')).toContain('indicador malicioso conocido');
+  });
+
+  it('describes raw eth_sign as undeterminable without asserting a confirmed drain', async () => {
+    const result = await analyzeRequest(
+      makeRequest({
+        method: 'eth_sign',
+        params: [USER_WALLET, `0x${'ab'.repeat(32)}`],
+      }),
+    );
+    expect(result.findings.some((f) => f.id === 'RAW_ETH_SIGN')).toBe(true);
+
+    for (const locale of ['en', 'pt-BR', 'es'] as const) {
+      const copy = getLocalizedAckCopy(result, locale).toLowerCase();
+      expect(copy).toContain('eth_sign');
+      expect(copy).not.toMatch(/will drain|vai drenar|vaciará/);
+    }
+    expect(getLocalizedAckCopy(result, 'en')).toContain('cannot be determined');
+  });
+
+  it('elevates a hidden unlimited approval inside multicall to the focal measure', async () => {
+    const MULTICALL_ABI = parseAbi(['function multicall(bytes[] data)']);
+    const TRANSFER_ABI = parseAbi(['function transfer(address to, uint256 amount)']);
+    const innerTransfer = encodeFunctionData({
+      abi: TRANSFER_ABI,
+      functionName: 'transfer',
+      args: ['0x2222222222222222222222222222222222222222', 1n],
+    });
+    const innerApprove = encodeFunctionData({
+      abi: ERC20_ABI,
+      functionName: 'approve',
+      args: [MALICIOUS_SPENDER, maxUint256],
+    });
+    const data = encodeFunctionData({
+      abi: MULTICALL_ABI,
+      functionName: 'multicall',
+      args: [[innerTransfer, innerApprove]],
+    });
+
+    const result = await analyzeRequest(
+      makeRequest({ params: [{ from: USER_WALLET, to: USDC_MAINNET, data }] }),
+    );
+    expect(result.decoded.kind).toBe('MULTICALL');
+
+    const focal = resolveFocalMeasure(result, 'en');
+    expect(focal.label).toBe(getMessages('en').focalLabelBatch);
+    expect(focal.value).toContain('Unlimited');
+    expect(focal.elevatedSpender?.toLowerCase()).toBe(MALICIOUS_SPENDER);
+  });
+
+  it('never claims local-only mode when Sourcify lookup is enabled with RPC disabled', async () => {
+    const data = encodeFunctionData({
+      abi: ERC20_ABI,
+      functionName: 'approve',
+      args: ['0x2222222222222222222222222222222222222222', 100_000_000n],
+    });
+    const req = makeRequest({ params: [{ from: USER_WALLET, to: USDC_MAINNET, data }] });
+
+    const sourcifyOn = await analyzeRequest(req, {
+      rpcEnrichmentEnabled: false,
+      abiLookupEnabled: true,
+    });
+    expect(sourcifyOn.limitations.join(' ')).not.toContain('Local-only mode active');
+    expect(sourcifyOn.limitations.join(' ')).toContain('On-chain RPC reads disabled');
+
+    const allOff = await analyzeRequest(req, {
+      rpcEnrichmentEnabled: false,
+      abiLookupEnabled: false,
+    });
+    expect(allOff.limitations.join(' ')).toContain('Local-only mode active');
+
+    const en = getMessages('en');
+    expect(en.privacyConfigSummary(false, true)).toBe('RPC off · Sourcify / 4byte available');
+    expect(en.privacyConfigSummary(false, false)).not.toContain('available');
+    expect(en.privacyExecutedSummary(0, false, true)).toBe(
+      '0 external queries executed in this review',
+    );
   });
 });

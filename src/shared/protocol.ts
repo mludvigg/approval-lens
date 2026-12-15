@@ -1,10 +1,15 @@
 import type { InterceptedMethod, Locale, UserDecision } from '../core/types';
 
 export const CHANNEL = 'APPROVAL_LENS_V1';
+export const BRIDGE_BOOT_ATTR = 'data-al-bridge-boot';
+export const BRIDGE_INIT_TYPE = 'APPROVAL_LENS_PORT_INIT_V1';
+export const MAX_IPC_PAYLOAD_CHARS = 300_000;
 
 export const INTERCEPTED_METHODS: ReadonlySet<string> = new Set<InterceptedMethod>([
   'eth_sendTransaction',
   'wallet_sendCalls',
+  'wallet_signAuthorization',
+  'eth_signAuthorization',
   'eth_signTypedData_v4',
   'eth_signTypedData_v3',
   'eth_signTypedData',
@@ -34,6 +39,7 @@ export interface ContentDecisionMessage {
   type: 'INSPECT_DECISION';
   requestId: string;
   decision: UserDecision;
+  payloadHash?: string;
   reason?: string;
 }
 
@@ -49,6 +55,10 @@ export type BackgroundMessage =
     }
   | {
       type: 'GET_PENDING_INSPECTION';
+      requestId: string;
+    }
+  | {
+      type: 'AWAIT_PENDING_DECISION';
       requestId: string;
     }
   | {

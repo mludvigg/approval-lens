@@ -1,7 +1,16 @@
 import { build } from 'vite';
 import react from '@vitejs/plugin-react';
-import { readFileSync, writeFileSync, cpSync, existsSync, mkdirSync, rmSync } from 'node:fs';
-import { resolve, dirname } from 'node:path';
+import { createHash } from 'node:crypto';
+import {
+  readFileSync,
+  writeFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  rmSync,
+} from 'node:fs';
+import { resolve, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -14,9 +23,36 @@ const restricted = mode === '--beta';
 const mainnet = mode === '--mainnet';
 const distDir = resolve(rootDir, restricted ? 'dist-beta' : mainnet ? 'dist-mainnet' : 'dist');
 
+function computeDeterministicBuildId() {
+  const hash = createHash('sha256');
+  const walkSorted = (dir) => {
+    const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
+      a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+    );
+    for (const entry of entries) {
+      if (entry.name === '.DS_Store') continue;
+      const fullPath = resolve(dir, entry.name);
+      if (entry.isDirectory()) {
+        walkSorted(fullPath);
+      } else if (entry.isFile()) {
+        hash.update(relative(rootDir, fullPath));
+        hash.update('\0');
+        hash.update(readFileSync(fullPath));
+        hash.update('\0');
+      }
+    }
+  };
+  walkSorted(resolve(rootDir, 'src'));
+  walkSorted(resolve(rootDir, 'public'));
+  return hash.digest('hex').slice(0, 8);
+}
+
+const buildId = computeDeterministicBuildId();
+
 const defineProd = {
   __SEPOLIA_BETA__: JSON.stringify(restricted),
   __MAINNET_RELEASE__: JSON.stringify(mainnet),
+  __BUILD_ID__: JSON.stringify(buildId),
   'process.env.NODE_ENV': JSON.stringify('production'),
 };
 
@@ -145,7 +181,7 @@ async function main() {
   }
   manifest.action.default_title = manifest.name;
   writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
-  console.log('✓ Built', manifest.name, 'to', distDir);
+  console.log('✓ Built', manifest.name, `(build #${buildId}) to`, distDir);
 }
 
 main().catch((err) => {

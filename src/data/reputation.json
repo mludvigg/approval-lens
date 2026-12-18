@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.15-mainnet-v1",
+  "version": "2026.12.18-mainnet-v4",
   "description": "Chain-scoped local threat intelligence & known-contract registry bundled with Approval Lens (Mainnet, Base, Arbitrum, OP Mainnet, Polygon PoS, and Sepolia). Test Lab vanity fixtures are explicitly marked isTestFixture: true; community phishing domains live in community-domains.json with license attribution.",
   "maliciousDomains": [
     {
@@ -39,30 +39,40 @@
       "address": "0x000000000022d473030f116ddee9f6b43ac78ba3",
       "chainIds": [1, 10, 137, 8453, 42161, 11155111],
       "name": "Uniswap Permit2",
+      "role": "permit2_escrow",
+      "verifiedSource": "Canonical Uniswap Permit2 CREATE2 deployment & Sourcify verified",
       "note": "Canonical CREATE2 Uniswap Permit2 contract (deployed across Mainnet, Sepolia & major L2s). Permits signed for Permit2 grant spending power to whichever 'spender' is inside the signed message."
     },
     {
       "address": "0xca11bde05977b3631167028862be2a173976ca11",
       "chainIds": [1, 10, 137, 8453, 42161, 11155111],
       "name": "Multicall3 (Canonical)",
+      "role": "multicall_router",
+      "verifiedSource": "Canonical deterministic Multicall3 CREATE2 deployment",
       "note": "Canonical deterministic cross-chain Multicall3 router. Inspects every nested target and callData inside the batch."
     },
     {
       "address": "0x00000000000000adc04c56bf30ac9d3c0aaf14dc",
       "chainIds": [1, 10, 137, 8453, 42161, 11155111],
       "name": "OpenSea Seaport 1.5",
+      "role": "nft_marketplace",
+      "verifiedSource": "Canonical ProjectOpenSea Seaport 1.5 CREATE2 deployment",
       "note": "Canonical CREATE2 Seaport 1.5 NFT marketplace contract. Always verify consideration items paid back to your wallet."
     },
     {
       "address": "0x0000000000000068f116a894984e2db1123eb395",
       "chainIds": [1, 10, 137, 8453, 42161, 11155111],
       "name": "OpenSea Seaport 1.6",
+      "role": "nft_marketplace",
+      "verifiedSource": "Canonical ProjectOpenSea Seaport 1.6 CREATE2 deployment",
       "note": "Canonical CREATE2 Seaport 1.6 NFT marketplace contract. Always verify consideration items paid back to your wallet."
     },
     {
       "address": "0xae7ab96520de3a18e5e111b5eaab095312d7fe84",
       "chainIds": [1],
       "name": "Lido stETH (Ethereum Mainnet)",
+      "role": "liquid_staking",
+      "verifiedSource": "Canonical Lido stETH Mainnet deployment",
       "symbol": "stETH",
       "decimals": 18,
       "note": "Canonical Lido Liquid Staking Ether (stETH) contract on Ethereum Mainnet."
@@ -71,6 +81,8 @@
       "address": "0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0",
       "chainIds": [1],
       "name": "Lido wstETH (Ethereum Mainnet)",
+      "role": "liquid_staking",
+      "verifiedSource": "Canonical Lido wstETH Mainnet deployment",
       "symbol": "wstETH",
       "decimals": 18,
       "note": "Canonical Wrapped Liquid Staked Ether 2.0 (wstETH) contract on Ethereum Mainnet."
@@ -79,102 +91,312 @@
       "address": "0x9008d19f58aabd9ed0d60971565aa8510560ab41",
       "chainIds": [1, 100, 8453, 42161, 11155111],
       "name": "CoW Protocol GPv2Settlement",
+      "role": "settlement_relayer",
+      "verifiedSource": "Canonical CoW Protocol GPv2Settlement deployment",
       "note": "Canonical CoW Swap settlement contract. Verify sell/buy token amounts and receiver."
     },
     {
       "address": "0xc92e8bdf79f0507f65a392b0ab4667716bfe0110",
       "chainIds": [1, 100, 8453, 42161, 11155111],
       "name": "CoW Protocol GPv2VaultRelayer",
+      "role": "settlement_relayer",
+      "verifiedSource": "Canonical CoW Protocol GPv2VaultRelayer deployment",
       "note": "Canonical CoW Swap VaultRelayer spender contract for ERC-20 swaps."
     },
     {
       "address": "0x889edc2edab5f40e902b864ad4d7ade8e412f9b1",
       "chainIds": [1],
       "name": "Lido stETH Withdrawal Queue",
+      "role": "liquid_staking",
+      "verifiedSource": "Canonical Lido WithdrawalQueueERC721 deployment",
       "note": "Canonical Lido WithdrawalQueueERC721 contract on Ethereum Mainnet."
     },
     {
       "address": "0x87870bca3f3fd6335c3f4ce8392d69350b4fa4e2",
       "chainIds": [1],
       "name": "Aave v3 Pool (Ethereum Mainnet)",
+      "role": "lending_pool",
+      "verifiedSource": "Canonical Aave Governance v3 Pool deployment (Mainnet)",
       "note": "Canonical Aave v3 lending Pool on Ethereum Mainnet."
     },
     {
       "address": "0xa238dd80c259a72e81d7e4664a9801593f98d1c5",
       "chainIds": [8453],
       "name": "Aave v3 Pool (Base)",
+      "role": "lending_pool",
+      "verifiedSource": "Canonical Aave Governance v3 Pool deployment (Base)",
       "note": "Canonical Aave v3 lending Pool on Base."
     },
     {
       "address": "0x794a61358d6845594f94dc1db02a252b5b4814ad",
       "chainIds": [10, 137, 42161],
       "name": "Aave v3 Pool (L2 / Polygon)",
+      "role": "lending_pool",
+      "verifiedSource": "Canonical Aave Governance v3 Pool CREATE2 deployment",
       "note": "Canonical CREATE2 Aave v3 lending Pool on OP Mainnet, Polygon PoS, and Arbitrum One."
     },
     {
       "address": "0xd322a49006fc828f9b5b37ab215f99b4e5cab19c",
       "chainIds": [1],
       "name": "Aave v3 WrappedTokenGatewayV3",
+      "role": "lending_pool",
+      "verifiedSource": "Canonical Aave v3 WrappedTokenGatewayV3 deployment",
       "note": "Canonical Aave v3 ETH deposit/withdraw gateway on Ethereum Mainnet."
     },
     {
       "address": "0x99c9fc46f92e8a1c0dec1b1747d010903e884be1",
       "chainIds": [1],
       "name": "OP Mainnet L1StandardBridge",
+      "role": "bridge_inbox",
+      "verifiedSource": "Canonical Optimism L1StandardBridge proxy",
       "note": "Canonical Optimism / OP Mainnet Ethereum L1 Standard Bridge."
     },
     {
       "address": "0x3154cf16ccdb4c6d922629664174b904d80f2c35",
       "chainIds": [1],
       "name": "Base L1StandardBridge",
+      "role": "bridge_inbox",
+      "verifiedSource": "Canonical Base L1StandardBridge proxy",
       "note": "Canonical Base Ethereum L1 Standard Bridge."
     },
     {
       "address": "0x4dbd4fc535ac27206064b68ffcf827b0a60bab3f",
       "chainIds": [1],
       "name": "Arbitrum One Delayed Inbox",
+      "role": "bridge_inbox",
+      "verifiedSource": "Canonical Arbitrum Nitro Delayed Inbox",
       "note": "Canonical Arbitrum One Ethereum L1 Bridge Inbox."
     },
     {
       "address": "0x5c7bcd6e7de5423a257d81b442095a1a6ced35c5",
       "chainIds": [1],
       "name": "Across Protocol SpokePool v3 (Mainnet)",
+      "role": "bridge_inbox",
+      "verifiedSource": "Canonical Across Protocol SpokePool v3 deployment (Mainnet)",
       "note": "Canonical Across Protocol v3 bridge SpokePool on Ethereum Mainnet."
     },
     {
+      "address": "0xe35e9842fceaca96570b734083f4a58e8f7c5f2a",
+      "chainIds": [42161],
+      "name": "Across Protocol SpokePool v3 (Arbitrum One)",
+      "role": "bridge_inbox",
+      "verifiedSource": "Canonical Across Protocol SpokePool v3 deployment (Arbitrum)",
+      "note": "Canonical Across Protocol v3 bridge SpokePool on Arbitrum One."
+    },
+    {
+      "address": "0x09aea4b2242abc8bb4bb78d537a67a245a7bec64",
+      "chainIds": [8453],
+      "name": "Across Protocol SpokePool v3 (Base)",
+      "role": "bridge_inbox",
+      "verifiedSource": "Canonical Across Protocol SpokePool v3 deployment (Base)",
+      "note": "Canonical Across Protocol v3 bridge SpokePool on Base."
+    },
+    {
+      "address": "0x6f26bf09b1c792e3228e5467807a900a503c0281",
+      "chainIds": [10],
+      "name": "Across Protocol SpokePool v3 (OP Mainnet)",
+      "role": "bridge_inbox",
+      "verifiedSource": "Canonical Across Protocol SpokePool v3 deployment (OP Mainnet)",
+      "note": "Canonical Across Protocol v3 bridge SpokePool on OP Mainnet."
+    },
+    {
+      "address": "0x9295ee1d8c5b022be115a2ad3c30c72e34e7f096",
+      "chainIds": [137],
+      "name": "Across Protocol SpokePool v3 (Polygon PoS)",
+      "role": "bridge_inbox",
+      "verifiedSource": "Canonical Across Protocol SpokePool v3 deployment (Polygon)",
+      "note": "Canonical Across Protocol v3 bridge SpokePool on Polygon PoS."
+    },
+    {
       "address": "0x3fc91a3afd70395cd496c647d5a6cc9d4b2b7fad",
-      "chainIds": [1, 10, 137, 8453, 42161, 11155111],
-      "name": "Uniswap Universal Router",
-      "note": "Canonical Uniswap Universal Router (Ethereum Mainnet, Base, Arbitrum, OP Mainnet, Polygon, Sepolia)."
+      "chainIds": [1, 8453, 11155111],
+      "name": "Uniswap Universal Router v1.2",
+      "role": "dex_router",
+      "verifiedSource": "Uniswap/universal-router deploy-addresses (Mainnet, Base, Sepolia)",
+      "note": "Canonical Uniswap Universal Router v1.2 contract on Ethereum Mainnet, Base, and Sepolia."
+    },
+    {
+      "address": "0x5e325eda8064b456f4781070c0738d849c824258",
+      "chainIds": [42161],
+      "name": "Uniswap Universal Router v1.2 (Arbitrum One)",
+      "role": "dex_router",
+      "verifiedSource": "Uniswap/universal-router deploy-addresses/arbitrum.json",
+      "note": "Canonical Uniswap Universal Router v1.2 on Arbitrum One."
+    },
+    {
+      "address": "0xcb1355ff08ab38bbce60111f1bb2b784be25d7e8",
+      "chainIds": [10],
+      "name": "Uniswap Universal Router v1.2 (OP Mainnet)",
+      "role": "dex_router",
+      "verifiedSource": "Uniswap/universal-router deploy-addresses/optimism.json",
+      "note": "Canonical Uniswap Universal Router v1.2 on OP Mainnet."
+    },
+    {
+      "address": "0xec7be89e9d109e7e3fec59c222cf297125fefda2",
+      "chainIds": [137],
+      "name": "Uniswap Universal Router v1.2 (Polygon PoS)",
+      "role": "dex_router",
+      "verifiedSource": "Uniswap/universal-router deploy-addresses/polygon.json",
+      "note": "Canonical Uniswap Universal Router v1.2 on Polygon PoS."
     },
     {
       "address": "0x66a9893cc07d91d95644aedd05d03f95e1dba8af",
       "chainIds": [1],
-      "name": "Uniswap v4 Universal Router",
-      "note": "Canonical Uniswap v4 Universal Router on Ethereum Mainnet."
+      "name": "Uniswap Universal Router v2 (Ethereum Mainnet)",
+      "role": "dex_router",
+      "verifiedSource": "Uniswap/universal-router deploy-addresses/mainnet.json",
+      "note": "Canonical Uniswap Universal Router v2 on Ethereum Mainnet."
+    },
+    {
+      "address": "0xa51afafe0263b40edaef0df8781ea9aa03e381a3",
+      "chainIds": [42161],
+      "name": "Uniswap Universal Router v2 (Arbitrum One)",
+      "role": "dex_router",
+      "verifiedSource": "Uniswap/universal-router deploy-addresses/arbitrum.json",
+      "note": "Canonical Uniswap Universal Router v2 on Arbitrum One."
+    },
+    {
+      "address": "0x6ff5693b99212da76ad316178a184ab56d299b43",
+      "chainIds": [8453],
+      "name": "Uniswap Universal Router v2 (Base)",
+      "role": "dex_router",
+      "verifiedSource": "Uniswap/universal-router deploy-addresses/base.json",
+      "note": "Canonical Uniswap Universal Router v2 on Base."
+    },
+    {
+      "address": "0x851116d9223fabed8e56c0e6b8ad0c31d98b3507",
+      "chainIds": [10],
+      "name": "Uniswap Universal Router v2 (OP Mainnet)",
+      "role": "dex_router",
+      "verifiedSource": "Uniswap/universal-router deploy-addresses/optimism.json",
+      "note": "Canonical Uniswap Universal Router v2 on OP Mainnet."
+    },
+    {
+      "address": "0x1095692a6237d83c6a72f3f5efedb9a670c49223",
+      "chainIds": [137],
+      "name": "Uniswap Universal Router v2 (Polygon PoS)",
+      "role": "dex_router",
+      "verifiedSource": "Uniswap/universal-router deploy-addresses/polygon.json",
+      "note": "Canonical Uniswap Universal Router v2 on Polygon PoS."
+    },
+    {
+      "address": "0x3a9d48ab9751398bbfa63ad67599bb04e4bdf98b",
+      "chainIds": [11155111],
+      "name": "Uniswap Universal Router v2 (Sepolia)",
+      "role": "dex_router",
+      "verifiedSource": "Uniswap/universal-router deploy-addresses/sepolia.json",
+      "note": "Canonical Uniswap Universal Router v2 on Sepolia."
+    },
+    {
+      "address": "0x4c82d1fbfe28c977cbb58d8c7ff8fcf9f70a2cca",
+      "chainIds": [1],
+      "name": "Uniswap Universal Router v2.1.1 (Ethereum Mainnet)",
+      "role": "dex_router",
+      "verifiedSource": "Uniswap/universal-router deploy-addresses/mainnet.json",
+      "note": "Canonical Uniswap Universal Router v2.1.1 on Ethereum Mainnet."
+    },
+    {
+      "address": "0x8b844f885672f333bc0042cb669255f93a4c1e6b",
+      "chainIds": [10, 137, 42161],
+      "name": "Uniswap Universal Router v2.1.1 (Arbitrum / OP / Polygon)",
+      "role": "dex_router",
+      "verifiedSource": "Uniswap/universal-router deploy-addresses (Arbitrum, OP Mainnet, Polygon)",
+      "note": "Canonical Uniswap Universal Router v2.1.1 across Arbitrum One, OP Mainnet, and Polygon PoS."
+    },
+    {
+      "address": "0xfdf682f51fe81aa4898f0ae2163d8a55c127fbc7",
+      "chainIds": [8453],
+      "name": "Uniswap Universal Router v2.1.1 (Base)",
+      "role": "dex_router",
+      "verifiedSource": "Uniswap/universal-router deploy-addresses/base.json",
+      "note": "Canonical Uniswap Universal Router v2.1.1 on Base."
+    },
+    {
+      "address": "0x7dfd4f31be6814d2906bde155c3e1b146eac1468",
+      "chainIds": [11155111],
+      "name": "Uniswap Universal Router v2.1.1 (Sepolia)",
+      "role": "dex_router",
+      "verifiedSource": "Uniswap/universal-router deploy-addresses/sepolia.json",
+      "note": "Canonical Uniswap Universal Router v2.1.1 on Sepolia."
+    },
+    {
+      "address": "0x23617e59a5925b2a4bf75d73ff6711cd0b29de85",
+      "chainIds": [1],
+      "name": "Uniswap Universal Router v2.1.2 (Ethereum Mainnet)",
+      "role": "dex_router",
+      "verifiedSource": "Sourcify exact match (#51203261) & Uniswap/universal-router deploy-addresses/mainnet.json",
+      "note": "Canonical Uniswap Universal Router v2.1.2 on Ethereum Mainnet. Executes swap commands and Permit2 pulls."
+    },
+    {
+      "address": "0x2d01411773c8c24805306e89a41f7855c3c4fe65",
+      "chainIds": [42161],
+      "name": "Uniswap Universal Router v2.1.2 (Arbitrum One)",
+      "role": "dex_router",
+      "verifiedSource": "Sourcify exact match (#51204064) & Uniswap/universal-router deploy-addresses/arbitrum.json",
+      "note": "Verified Uniswap Universal Router v2.1.2 on Arbitrum One. Executes swap commands using Permit2 allowances."
+    },
+    {
+      "address": "0xd6145b2d3f379919e8cdeda7b97e37c4b2ca9c40",
+      "chainIds": [8453],
+      "name": "Uniswap Universal Router v2.1.2 (Base)",
+      "role": "dex_router",
+      "verifiedSource": "Uniswap/universal-router deploy-addresses/base.json",
+      "note": "Canonical Uniswap Universal Router v2.1.2 on Base."
+    },
+    {
+      "address": "0xc09255d86db563cbc11c2fcf4a0c512e160111b4",
+      "chainIds": [10],
+      "name": "Uniswap Universal Router v2.1.2 (OP Mainnet)",
+      "role": "dex_router",
+      "verifiedSource": "Uniswap/universal-router deploy-addresses/optimism.json",
+      "note": "Canonical Uniswap Universal Router v2.1.2 on OP Mainnet."
+    },
+    {
+      "address": "0xdc264714f68d84cf29bc605589405e78bdbe7c9f",
+      "chainIds": [137],
+      "name": "Uniswap Universal Router v2.1.2 (Polygon PoS)",
+      "role": "dex_router",
+      "verifiedSource": "Uniswap/universal-router deploy-addresses/polygon.json",
+      "note": "Canonical Uniswap Universal Router v2.1.2 on Polygon PoS."
+    },
+    {
+      "address": "0x7e4f6c5e954da5c61b3423d81e2277431ac043f3",
+      "chainIds": [11155111],
+      "name": "Uniswap Universal Router v2.1.2 (Sepolia)",
+      "role": "dex_router",
+      "verifiedSource": "Uniswap/universal-router deploy-addresses/sepolia.json",
+      "note": "Canonical Uniswap Universal Router v2.1.2 on Sepolia."
     },
     {
       "address": "0x7a250d5630b4cf539739df2c5dacb4c659f2488d",
       "chainIds": [1],
       "name": "Uniswap V2 Router 02",
+      "role": "dex_router",
+      "verifiedSource": "Canonical Uniswap v2 Router02 Mainnet deployment",
       "note": "Canonical Uniswap V2 Router02 contract on Ethereum Mainnet."
     },
     {
       "address": "0x68b3465833fb72a70ecdf485e0e4c7bd8665fc45",
       "chainIds": [1, 10, 137, 42161],
       "name": "Uniswap SwapRouter02",
+      "role": "dex_router",
+      "verifiedSource": "Canonical Uniswap SwapRouter02 CREATE2 deployment",
       "note": "Canonical Uniswap SwapRouter02 contract on Mainnet, OP Mainnet, Polygon, and Arbitrum."
     },
     {
       "address": "0x2626664c2603336e57b271c5c0b26f421741e481",
       "chainIds": [8453],
       "name": "Uniswap SwapRouter02 (Base)",
+      "role": "dex_router",
+      "verifiedSource": "Canonical Uniswap SwapRouter02 Base deployment",
       "note": "Canonical Uniswap SwapRouter02 contract on Base."
     },
     {
       "address": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
       "chainIds": [8453],
       "name": "USDC (Base)",
+      "role": "canonical_token",
+      "verifiedSource": "Circle native USDC Base deployment",
       "symbol": "USDC",
       "decimals": 6,
       "note": "Circle Native USD Coin on Base (6 decimals)."
@@ -183,6 +405,8 @@
       "address": "0xaf88d065e77c8cc2239327c5edb3a432268e5831",
       "chainIds": [42161],
       "name": "USDC (Arbitrum One)",
+      "role": "canonical_token",
+      "verifiedSource": "Circle native USDC Arbitrum One deployment",
       "symbol": "USDC",
       "decimals": 6,
       "note": "Circle Native USD Coin on Arbitrum One (6 decimals)."
@@ -191,6 +415,8 @@
       "address": "0x0b2c639c533813f4aa9d7837caf62653d097ff85",
       "chainIds": [10],
       "name": "USDC (OP Mainnet)",
+      "role": "canonical_token",
+      "verifiedSource": "Circle native USDC OP Mainnet deployment",
       "symbol": "USDC",
       "decimals": 6,
       "note": "Circle Native USD Coin on OP Mainnet (6 decimals)."
@@ -199,6 +425,8 @@
       "address": "0x3c499c542cef5e3811e1192ce70d8cc03d5c3359",
       "chainIds": [137],
       "name": "USDC (Polygon PoS)",
+      "role": "canonical_token",
+      "verifiedSource": "Circle native USDC Polygon PoS deployment",
       "symbol": "USDC",
       "decimals": 6,
       "note": "Circle Native USD Coin on Polygon PoS (6 decimals)."
@@ -207,6 +435,8 @@
       "address": "0x4200000000000000000000000000000000000006",
       "chainIds": [10, 8453],
       "name": "WETH (OP Mainnet / Base)",
+      "role": "wrapped_native",
+      "verifiedSource": "Canonical OP Stack predeploy WETH",
       "symbol": "WETH",
       "decimals": 18,
       "note": "Canonical Wrapped Ether on OP Stack (OP Mainnet & Base, 18 decimals)."
@@ -215,6 +445,8 @@
       "address": "0x82af49447d8a07e3bd95bd0d56f35241523fbab1",
       "chainIds": [42161],
       "name": "WETH (Arbitrum One)",
+      "role": "wrapped_native",
+      "verifiedSource": "Canonical Arbitrum One WETH deployment",
       "symbol": "WETH",
       "decimals": 18,
       "note": "Canonical Wrapped Ether on Arbitrum One (18 decimals)."
@@ -223,6 +455,8 @@
       "address": "0x7ceb23fd6bc0add59e62ac25578270cff1b9f619",
       "chainIds": [137],
       "name": "WETH (Polygon PoS)",
+      "role": "wrapped_native",
+      "verifiedSource": "Canonical Polygon PoS PoS-Bridged WETH",
       "symbol": "WETH",
       "decimals": 18,
       "note": "Bridged Wrapped Ether on Polygon PoS (18 decimals)."
@@ -231,6 +465,8 @@
       "address": "0x0d500b1d8e8ef31e21c99d1db9a6444d3adf1270",
       "chainIds": [137],
       "name": "WPOL / WMATIC (Polygon PoS)",
+      "role": "wrapped_native",
+      "verifiedSource": "Canonical Polygon PoS WPOL deployment",
       "symbol": "WPOL",
       "decimals": 18,
       "note": "Canonical Wrapped POL on Polygon PoS (18 decimals)."
@@ -239,6 +475,8 @@
       "address": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
       "chainIds": [1],
       "name": "USDC (Ethereum Mainnet)",
+      "role": "canonical_token",
+      "verifiedSource": "Circle native USDC Mainnet deployment",
       "symbol": "USDC",
       "decimals": 6,
       "note": "Circle USD Coin on Ethereum Mainnet (6 decimals)."
@@ -247,6 +485,8 @@
       "address": "0xdac17f958d2ee523a2206206994597c13d831ec7",
       "chainIds": [1],
       "name": "USDT (Ethereum Mainnet)",
+      "role": "canonical_token",
+      "verifiedSource": "Tether USD Mainnet deployment",
       "symbol": "USDT",
       "decimals": 6,
       "note": "Tether USD on Ethereum Mainnet (6 decimals)."
@@ -255,6 +495,8 @@
       "address": "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
       "chainIds": [1],
       "name": "WETH (Ethereum Mainnet)",
+      "role": "wrapped_native",
+      "verifiedSource": "Canonical WETH9 Mainnet deployment",
       "symbol": "WETH",
       "decimals": 18,
       "note": "Wrapped Ether on Ethereum Mainnet (18 decimals)."
@@ -263,6 +505,8 @@
       "address": "0x6b175474e89094c44da98b954eedeac495271d0f",
       "chainIds": [1],
       "name": "DAI (Ethereum Mainnet)",
+      "role": "canonical_token",
+      "verifiedSource": "MakerDAO Multi-Collateral Dai Mainnet deployment",
       "symbol": "DAI",
       "decimals": 18,
       "note": "MakerDAO Dai Stablecoin on Ethereum Mainnet (18 decimals)."
@@ -271,6 +515,8 @@
       "address": "0x2260fac5e5542a773aa44fbcfedf7c193bc2c599",
       "chainIds": [1],
       "name": "WBTC (Ethereum Mainnet)",
+      "role": "canonical_token",
+      "verifiedSource": "BitGo Wrapped BTC Mainnet deployment",
       "symbol": "WBTC",
       "decimals": 8,
       "note": "Wrapped BTC on Ethereum Mainnet (8 decimals)."
@@ -279,6 +525,8 @@
       "address": "0x1c7d4b196cb0c7b01d743fbc6116a902379c7238",
       "chainIds": [11155111],
       "name": "USDC (Sepolia Testnet)",
+      "role": "canonical_token",
+      "verifiedSource": "Circle Sepolia Testnet USDC deployment",
       "symbol": "USDC",
       "decimals": 6,
       "note": "Circle Sepolia Testnet USDC (6 decimals)."

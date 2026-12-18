@@ -178,12 +178,14 @@ async function main() {
       badgeText?.includes('0.0000001') && badgeText?.includes('POL'),
       `Expected micro-amount "0.0000001 POL", got "${badgeText}"`,
     );
-    const detailLabels = await polReview.locator('.detail-ledger .detail-label').allTextContents();
+    const detailLabels = await polReview.locator('.decision-card .detail-label').allTextContents();
     assert(
       detailLabels.includes('Recipient') && !detailLabels.includes('Target contract'),
       `Expected non-duplicate Recipient without Target contract on native transfer, got ${JSON.stringify(detailLabels)}`,
     );
-    assert(detailLabels.includes('Max gas fee'), 'Expected honest Max gas fee row');
+    await polReview.getByRole('button', { name: /Transaction details/i }).click();
+    const drawerLabels = await polReview.locator('.details-drawer-card .detail-label').allTextContents();
+    assert(drawerLabels.includes('Max gas fee cap'), 'Expected honest Max gas fee cap row inside Transaction details');
     await clickDecisionAndWaitClose(polReview, 'Proceed to wallet');
     assert((await polOutP).startsWith('0x11'), 'Polygon native micro-transfer should succeed');
 
@@ -205,7 +207,7 @@ async function main() {
       deployTitle?.includes('deployment'),
       `Expected contract deployment title instead of unknown selector, got "${deployTitle}"`,
     );
-    await clickDecisionAndWaitClose(deployReview, /Block request/i);
+    await clickDecisionAndWaitClose(deployReview, 'Cancel / Block');
     assert((await deployOutP) === '4001', 'Expected 4001 on blocked deployment test');
 
     assert(

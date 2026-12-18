@@ -1,39 +1,45 @@
 # Approval Lens `v0.6.0-rc.1` — Development Status
 
-## Current Progress
-**Full Mainnet Migration (`v0.6.0-rc.1`, Mainnet Release Candidate) is complete on branch `feat/mainnet-rc`, with the frozen `v0.5.0-rc.1` Sepolia Closed Beta preserved untouched on `main` (`53097c4`, tag `v0.5.0-rc.1`) and in `release/`.**
+## Current candidate · 2026-12-18
 
-## Release Identities
-1. **Mainnet Release Candidate (`v0.6.0-rc.1` — Branch `feat/mainnet-rc`):**
-   - **Packaged Archive:** `release-mainnet/approval-lens-v0.6.0-rc.1-mainnet.zip` (`228,755` bytes, `16` audited files)
-   - **Deterministic SHA-256 (`release-mainnet/SHA256SUMS.txt`):** `49a31fd773e1d04acbdb52c668d49ae6e690361025690457dc36d99a96fa4a80`
-   - **Built Directory:** `dist-mainnet/` (`Approval Lens — Mainnet RC`, `permissions: ["storage"]`)
-2. **Preserved Sepolia Closed Beta (`v0.5.0-rc.1` — `main` @ `53097c4`, Tag `v0.5.0-rc.1`):**
-   - **Packaged Archive:** `release/approval-lens-v0.5.0-rc.1.zip` (`218,025` bytes)
-   - **Checksum (`release/SHA256SUMS.txt`):** `eca2527be417d16b9965efb2c484e253381f56b9c99613ff7e16d518bd9f9b09` (Verified `OK`)
+**Feature freeze** on `feat/mainnet-rc` following `7054b87`. See the [founder checklist](FOUNDER_ACCEPTANCE_CHECKLIST.md) and [known limitations and release blockers](KNOWN_LIMITATIONS.md). Build **#48cd1b57** replaces the previously packaged #2fea2970. Use the [founder report](FOUNDER_FINE_TUNING_REPORT.md) for the acceptance matrix, wallet status, limitations and current screenshots. No distribution is authorized.
 
-## Completed Mainnet Engineering & Fixes
-- **Network Registry & Native Currencies (`src/core/networks.ts`, `src/core/rpc.ts`, `src/core/format.ts`):** Explicit verified support for Ethereum (`1`, `ETH`), Base (`8453`, `ETH`), Arbitrum One (`42161`, `ETH`), OP Mainnet (`10`, `ETH`), Polygon PoS (`137`, `POL`), and Sepolia (`11155111`, `ETH`), plus explicit `UNVERIFIED_NETWORK` disclosure on unlisted chains.
-- **Protocol Coverage & Mainnet Policy (`src/core/decoders/`, `src/core/networkPolicy.ts`, `src/core/analyzer.ts`, `src/data/reputation.json`):** Chain-scoped contracts & decoders for Uniswap, Aave v3, Lido (`wstETH` local + `stETH.submit` Sourcify/proxy), CoW Protocol, Revoke.cash (`REVOKING_FLAGGED_SPENDER` prevents false `KNOWN_MALICIOUS` on `approve(0)`), and canonical L1/Across bridges; added `TX_CHAIN_MISMATCH`, `EIP712_MISSING_CHAIN_ID`, `SIWE_DOMAIN_MISMATCH`, `EXCESSIVE_GAS_FEE`, and `THIRD_PARTY_RECIPIENT`.
-- **All 5 Sepolia Testing Observations Addressed:**
-  1. Preserved non-zero fractional micro-amounts (`< 0.000001 ETH`/`POL`) and normalized `0X` / numeric value parsing (`0.0000001 ETH` / `POL` never truncates to `0`).
-  2. Detected omitted-`to` bytecode (`0x60806040...`) as `CONTRACT_DEPLOYMENT` (`CREATE`), skipping Sourcify/selector lookup.
-  3. Confirmed zero addresses were never fabricated by fallbacks and added explicit `ZERO_ADDRESS_INTERACTION` flagging.
-  4. Deduplicated redundant `Recipient` / `Target contract` rows in `src/ui/review/main.tsx`.
-  5. Added honest `Max gas fee` (`Estimated by wallet` vs. dApp-supplied max fee cap + excessive gas-fee detection).
-- **Optical Precision UI & Mainnet Onboarding (`src/ui/popup/main.tsx`, `src/ui/review/main.tsx`, `src/core/i18n.ts`):** Preserved Warm Oat Daytime & Nocturne, `Optical O`, original `APPROVAL LENS` wordmark, and sticky footer; added Mainnet risk-scope onboarding (`EN` / `PT-BR` / `ES`) enforced server-side before `ALLOW`.
+- Mainnet archive `release-mainnet/approval-lens-v0.6.0-rc.1-mainnet.zip`, 262,339 bytes, 16 files, SHA-256 `0069b2ba9f6e736cea44f659a750a158cf441e0ce1b88b6204f9226614ec7d5e`.
+- Local gates passed. Typecheck, 114/114 unit tests, 64/64 historical verdicts, 22/22 calibration checks, 28/28 browser tests, three build targets, production dependency audit and reproducible package checks.
+- The live review separates submission, duration, current allowance and one-time transfer authority. Partial routes disqualify neutral notices. Arbitrum v2.1.2 has a scoped Across deposit decoder. See [architecture](docs/ARCHITECTURE.md).
+- Frozen Sepolia `main` and tag `v0.5.0-rc.1` still resolve to `53097c4`. Its archive checksum is `eca2527be417d16b9965efb2c484e253381f56b9c99613ff7e16d518bd9f9b09`.
+- Founder retest and independent security review remain pending. The manual GPv2 order and bridge settlement have no new execution evidence.
 
-## Verified Local Baseline (Dec 15, 2026)
+## Historical notes for #2fea2970
+
+## Completed Mainnet Engineering & Calibration
+- **Financial Centerpiece & Uncluttered Review Layout (`src/core/format.ts`, `src/core/i18n.ts`, `src/ui/review/main.tsx`, `src/ui/styles.css`):**
+  - Elevated the verified numeric amount (`VALUE SENT TO CONTRACT`: large tabular `0.01 ETH`) alongside muted secondary output context (`→ min 29.5 USDC` when decoded, `Output unverified` when unverified — never fabricating market-price equivalences), fixed native-value detection when inner swap opcodes (e.g. `V4_SWAP`) remain undecoded, separated named contracts cleanly (`Contract` + `Address`), surfaced local registry reputation + qualified permissions, moved Solidity function names into `Transaction details +`, and converted `Technical evidence +` into a matching full-width drawer above a quiet `Local only · No EVM simulation` line.
+- **Risk Communication Clarity (`src/core/i18n.ts`, `src/core/format.ts`, `src/ui/review/main.tsx`, `tests/calibration.test.ts`):**
+  - Replaced generic alert-count verdict headers with qualified, plain-language conclusions across `EN`, `PT-BR`, and `ES`, excluded routine/limitation findings (`PARTIAL_PROTOCOL_DECODE`, `PAYABLE_CONTRACT_VALUE`, `INFO`) from security threat counts, paired partial Universal Router swaps with explicit `No high-risk indicators detected in the analyzed portions` + `Partial analysis` messaging without ever saying `"Safe"`, and guarded `UNANALYZED`, `CONTRACT_DEPLOYMENT`, `FOURBYTE_UNVERIFIED_GUESS`, anomaly findings, and `KNOWN_MALICIOUS` / `HIGH_RISK` requests against misleading reassurance.
+- **Canonical Multi-Chain Protocol Registry Sync (`src/data/reputation.json` `2026.12.17-mainnet-v3`):**
+  - Scoped `0x3fC9…7FAD` (`UniversalRouter v1.2`) strictly to `[1, 8453, 11155111]` and added verified `V1_2`, `V2`, `V2_1_1`, and `V2_1_2` Universal Router deployments across Ethereum Mainnet (including `0x23617e59A5925b2A4Bf75d73ff6711cD0b29De85`, Sourcify `#51203261`), Arbitrum One, Base, OP Mainnet, Polygon PoS, and Sepolia from official `Uniswap/universal-router/deploy-addresses/*.json`.
+- **Local Universal Router `Commands.sol` Decoder (`src/core/decoders/universalRouter.ts`, `src/core/decoders/calldata.ts`):**
+  - Decodes core inner commands (`V3_SWAP_EXACT_IN/OUT`, `V2_SWAP_EXACT_IN/OUT`, `WRAP_ETH`, `UNWRAP_WETH`, `SWEEP`, `TRANSFER`, `PERMIT2_TRANSFER_FROM`, `PERMIT2_PERMIT`, `PERMIT2_PERMIT_BATCH`, and partial `V4_SWAP`) locally with 0 external calls, elevating declared minimum output (`Declared min output`, never claiming simulated balance changes) and catching third-party output hijacks (`THIRD_PARTY_RECIPIENT`) or nested `PERMIT2_PERMIT` grants.
+- **Uncertainty vs. Affirmative Danger & Honest Exposure/Gas UI (`src/core/calibration.ts`, `src/ui/review/main.tsx`, `src/core/i18n.ts`):**
+  - Reserved crimson `btn-block-danger` (`"Block request (Recommended)"`) exclusively for `KNOWN_MALICIOUS`, `HIGH_RISK`, `CRITICAL` findings, and hard policy blocks (`isPolicyBlocked`); calibrated `REVIEW_NEEDED`, `PERMISSION_NOTICE`, and non-`HIGH` `UNANALYZED` controls to neutral buttons.
+  - Added `PermissionExposureClass = 'UNCONFIRMED_PARTIAL'` so partially decoded or unverified calls never claim `"No ongoing allowance"`.
+  - Distinguished `Gas limit` (`134,631 gas units (fee estimated by wallet)`) from monetary `Max gas fee cap` (`Up to … ETH`) when dApps omit fee price fields.
+- **Progressive Disclosure & Optical Precision Refinements (`src/ui/review/main.tsx`, `src/ui/styles.css`, `src/core/format.ts`, `src/core/i18n.ts`):**
+  - Preserved `<OpticalCrestWordmark />`, elevated verified protocol counterparties cleanly on swaps, replaced technical headers with decoded swap/approval intents (`Swap ETH for USDC`, `Approve USDC & swap` across `EN`/`PT-BR`/`ES`), trimmed repetitive intro copy via `buildCompactReviewLead`, clearly separated ERC-20 `until revoked` from Permit2 `expires …` permissions, kept all `CRITICAL`/`HIGH` and anomaly uncertainty findings expanded inline, and organized secondary gas limits, deadlines, operation steps, decoded parameters, and routine `INFO`/`MEDIUM` findings into an expandable `Transaction details +` CSS-grid drawer above `Technical evidence`.
+- **Risk Calibration & Account-Context Hardening (`src/core/calibration.ts`, `src/inpage/index.ts`, `src/core/analyzer.ts`):**
+  - Separated Counterparty Reputation, Permission Exposure, and Analysis Confidence (`simulationPerformed: false`), added `PERMISSION_NOTICE`, `SIGNER_CONTEXT_MISMATCH`, CAIP-25 per-scope account-change interrupts, and preserved all exposure findings and `CRITICAL` security controls.
+- **Separate 4-Strata Calibration Benchmark (`src/benchmark/calibration.ts`, `scripts/run-calibration-benchmark.mjs`):**
+  - Kept the 64-fixture historical baseline (`npm run benchmark`) intact (`64/64`) and expanded the separate 4-strata calibration benchmark to `18` scenarios (`npm run benchmark:calibration`, `docs/CALIBRATION_BENCHMARK.md`).
+
+## Verified Local Baseline (Dec 17–18, 2026 — Build `#2fea2970`)
+- `impeccable detect --json src/ui/review/main.tsx src/ui/styles.css`: **0 issues** (`[]`)
 - `npm run typecheck`: **Passed (`0` errors)**
-- `npm test`: **86/86 passed** (`8` Vitest files, including `tests/mainnet-migration.test.ts`)
+- `npm test`: **99/99 passed** (`10` Vitest files, including `tests/calibration.test.ts` `9/9`)
 - `npm run benchmark`: **64/64 exact verdicts** (`0/32` silent misses, `0/26` standard benign false alarms)
+- `npm run benchmark:calibration`: **18/18 passed** (`4/4` broad DeFi `PERMISSION_NOTICE`, `0/5` confirmed dangerous misses)
 - `npm audit --omit=dev`: **0 vulnerabilities**
-- `npm run build`: **Passed** (`dist/`, `dist-beta/`, and `dist-mainnet/`)
-- `npm run test:e2e`: **19/19 passed** (`7/7` `beta.spec.ts`, `9/9` `extension.spec.ts`, `3/3` `mainnet.spec.ts`)
-- `npm run verify:mainnet`: **Passed** (`SHA-256: 49a31fd773e1d04acbdb52c668d49ae6e690361025690457dc36d99a96fa4a80`, fresh Chrome profile verified)
+- `npm run build`: **Passed** (`dist/`, `dist-beta/`, and `dist-mainnet/` — `#2fea2970`)
+- `npm run test:e2e`: **22/22 passed** (`7/7` `beta.spec.ts`, `9/9` `extension.spec.ts`, `6/6` `mainnet.spec.ts`)
+- `npm run verify:mainnet`: **Passed** (`SHA-256: 62180b6e33de92b744f13f4686dca1d05f85fd4cd636bd88a57762cf1a5b93e8`, build `#2fea2970`)
 - Frozen Sepolia Archive (`release/SHA256SUMS.txt`): **Verified `OK`** (`eca2527be417d16b9965efb2c484e253381f56b9c99613ff7e16d518bd9f9b09`)
-
-## Remaining Release Blockers & Next Action
-1. **Independent Security & Release Review** of `feat/mainnet-rc` (`release-mainnet/approval-lens-v0.6.0-rc.1-mainnet.zip`).
-2. **Controlled Founder Live Wallet Testing** with real MetaMask / dApp frontends on Mainnet & L2s (keyless/manual review first; no autonomous signing).
-3. Update `docs/ARCHITECTURE.md` / `docs/THREAT_MODEL.md` sync if needed post-review before any public distribution or remote push.

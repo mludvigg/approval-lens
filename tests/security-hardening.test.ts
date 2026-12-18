@@ -418,6 +418,7 @@ describe('Step 1 Security Hardening — Regression Suite', () => {
           method?: string;
           params?: Array<{ data?: string }>;
         };
+        if (body.method === 'eth_chainId') return Response.json({ jsonrpc: '2.0', id: 1, result: '0x1' });
         if (body.method === 'eth_call') {
           const callData = body.params?.[0]?.data ?? '';
           // decimals() = 0x313ce567 -> malicious RPC tries to return 36 (0x24) instead of 6!

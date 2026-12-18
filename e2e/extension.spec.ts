@@ -242,9 +242,7 @@ test.describe('Approval Lens Chrome MV3 Extension — End-to-End Security Suite'
     // Progressive technical evidence drawer (compact) exposes aria-expanded state
     const techToggle = reviewPage.getByRole('button', { name: 'Technical evidence' });
     await techToggle.click();
-    await expect(
-      reviewPage.getByRole('button', { name: 'Hide technical evidence' }),
-    ).toHaveAttribute('aria-expanded', 'true');
+    await expect(techToggle).toHaveAttribute('aria-expanded', 'true');
 
     // Wide window adapts to the 2-column forensic layout without horizontal overflow
     await reviewPage.setViewportSize({ width: 960, height: 760 });
@@ -289,7 +287,9 @@ test.describe('Approval Lens Chrome MV3 Extension — End-to-End Security Suite'
 
     // Review Window shows the safe 100 USDC pre-mutation snapshot
     await expect(reviewPage.locator('.amount-badge')).toContainText('100 USDC');
-    await expect(reviewPage.locator('.impact-header')).toContainText('Understood');
+    await expect(reviewPage.locator('.impact-header')).toContainText(
+      'No high-risk indicators detected',
+    );
 
     // User clicks Proceed to wallet
     await clickDecisionAndWaitClose(reviewPage, 'Proceed to wallet');

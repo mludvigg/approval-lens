@@ -1349,7 +1349,12 @@ async function main() {
   }
 }
 
-main().catch((err) => {
+// The founder harness reuses browser helpers only. Importing this module must
+// never start the historical runner, which includes a broadcast step.
+export { startLocalTestLabServer, waitForApprovalLensReviewPage, inspectMetaMaskPendingApproval,
+  approvePendingMetaMaskRequest, clickReviewDecisionSafely, sha256File, sleep };
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main().catch((err) => {
   console.error('[real-metamask] Validation failed:', err);
   process.exit(1);
 });

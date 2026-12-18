@@ -1,6 +1,8 @@
 import { decodeFunctionData, parseAbi, type Hex } from 'viem';
+import { lookupKnownContract } from '../reputation';
 import { getNativeCurrencySymbol } from '../networks';
 import type { DecodedAction, GasEstimateInfo } from '../types';
+import { decodeUniversalRouterCommands } from './universalRouter';
 
 export const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000';
 const MAX_CALLDATA_CHARS = 256_000;
@@ -34,7 +36,8 @@ const KNOWN_ABI = parseAbi([
   // WETH wrap / unwrap
   'function deposit()',
   'function withdraw(uint256 wad)',
-  // Lido wstETH / WithdrawalQueue (stETH.submit resolves via proxy + Sourcify v2 when ABI lookup enabled)
+  // Lido stETH (canonical Mainnet staking), wstETH & WithdrawalQueue
+  'function submit(address _referral)',
   'function wrap(uint256 _stETHAmount)',
   'function unwrap(uint256 _wstETHAmount)',
   'function requestWithdrawals(uint256[] _amounts, address _owner)',
@@ -62,6 +65,28 @@ const KNOWN_ABI = parseAbi([
 ]);
 
 export const UNLIMITED_UINT160_THRESHOLD = 1n << 159n;
+
+// Registry 2026.12.18-mainnet-v4. docs.lido.fi/deployed-contracts/ and /contracts/lido/#submit
+const CANONICAL_LIDO_STETH_MAINNET = '0xae7ab96520de3a18e5e111b5eaab095312d7fe84';
+
+const CANONICAL_L1_BRIDGE_DESTINATIONS: Record<string, { protocol: string; destinationChainId: number }> = {
+  '0x99c9fc46f92e8a1c0dec1b1747d010903e884be1': {
+    protocol: 'OP Mainnet Standard Bridge',
+    destinationChainId: 10,
+  },
+  '0x3154cf16ccdb4c6d922629664174b904d80f2c35': {
+    protocol: 'Base L1StandardBridge',
+    destinationChainId: 8453,
+  },
+};
+
+const CANONICAL_ACROSS_SPOKEPOOLS: Record<number, string> = {
+  1: '0x5c7bcd6e7de5423a257d81b442095a1a6ced35c5',
+  10: '0x6f26bf09b1c792e3228e5467807a900a503c0281',
+  137: '0x9295ee1d8c5b022be115a2ad3c30c72e34e7f096',
+  8453: '0x09aea4b2242abc8bb4bb78d537a67a245a7bec64',
+  42161: '0xe35e9842fceaca96570b734083f4a58e8f7c5f2a',
+};
 
 export function isHexString(value: unknown): value is Hex {
   return typeof value === 'string' && /^0x[0-9a-fA-F]*$/.test(value);
@@ -245,7 +270,10 @@ export function decodeDirectAuthorization(params: unknown[]): DecodedAction {
   };
 }
 
-export function decodeWalletSendCalls(params: unknown[]): {
+export function decodeWalletSendCalls(
+  params: unknown[],
+  fallbackChainId?: number,
+): {
   decoded: DecodedAction;
   batchChainIdHex?: string;
 } {
@@ -254,6 +282,14 @@ export function decodeWalletSendCalls(params: unknown[]): {
   const owner = typeof payload.from === 'string' ? payload.from : undefined;
   const batchChainIdHex =
     typeof payload.chainId === 'string' ? payload.chainId : undefined;
+  const batchChainIdNum =
+    batchChainIdHex && /^0x[0-9a-f]+$/i.test(batchChainIdHex)
+      ? Number.parseInt(batchChainIdHex, 16)
+      : undefined;
+  const effectiveChainId =
+    batchChainIdNum !== undefined && Number.isFinite(batchChainIdNum) && batchChainIdNum > 0
+      ? batchChainIdNum
+      : fallbackChainId;
 
   const batchAuth = extractEip7702Details(payload);
   if (calls.length === 0 && !batchAuth.is7702) {
@@ -269,10 +305,13 @@ export function decodeWalletSendCalls(params: unknown[]): {
   }
 
   const subActions = calls.slice(0, 25).map((call) =>
-    decodeTransaction({
-      ...call,
-      from: call.from ?? owner,
-    }),
+    decodeTransaction(
+      {
+        ...call,
+        from: call.from ?? owner,
+      },
+      effectiveChainId,
+    ),
   );
   if (batchAuth.is7702) {
     subActions.unshift(
@@ -318,7 +357,9 @@ export function decodeTransaction(tx: TxLike, chainId?: number): DecodedAction {
   if (authInfo.is7702) {
     const primaryDelegate = authInfo.delegates[0];
     const hasInnerCalldata = Boolean(data && data !== '0x' && data !== '0x0');
-    const innerActions = hasInnerCalldata ? [decodeCalldata(data, target, 0)] : undefined;
+    const innerActions = hasInnerCalldata
+      ? [decodeCalldata(data, target, 0, owner, chainId)]
+      : undefined;
     return {
       kind: 'EIP7702_AUTHORIZATION',
       functionName: 'EIP-7702 type-0x04 EOA Delegation',
@@ -372,7 +413,7 @@ export function decodeTransaction(tx: TxLike, chainId?: number): DecodedAction {
     };
   }
 
-  const decoded = decodeCalldata(data, target, 0, owner);
+  const decoded = decodeCalldata(data, target, 0, owner, chainId);
   if (valBigInt > 0n || owner) {
     return {
       ...decoded,
@@ -388,6 +429,7 @@ export function decodeCalldata(
   targetContract?: string,
   depth = 0,
   txOwner?: string,
+  chainId?: number,
 ): DecodedAction {
   if (!isHexString(rawData) || rawData.length < 10) {
     return {
@@ -434,6 +476,7 @@ export function decodeCalldata(
             spender,
             amountRaw: amount.toString(),
             isUnlimited: unlimited,
+            allowanceScope: 'persistent_erc20',
             summary:
               amount === 0n
                 ? `Revoke ERC-20 allowance for ${shortAddr(spender)}`
@@ -458,6 +501,7 @@ export function decodeCalldata(
             amountRaw: amount.toString(),
             deadline: expiration.toString(),
             isUnlimited: unlimited,
+            allowanceScope: 'time_bounded_permit2',
             summary: unlimited
               ? `Grant UNLIMITED Permit2 on-chain approval for ${shortAddr(token)} to ${shortAddr(spender)}`
               : `Approve Permit2 on-chain allowance (${amount.toString()} raw units) for ${shortAddr(token)} to ${shortAddr(spender)}`,
@@ -479,6 +523,7 @@ export function decodeCalldata(
           spender,
           amountRaw: amount.toString(),
           isUnlimited: unlimited,
+          allowanceScope: 'persistent_erc20',
           summary: unlimited
             ? `Increase ERC-20 allowance by an UNLIMITED amount for ${shortAddr(spender)}`
             : `Increase ERC-20 allowance for ${shortAddr(spender)} by ${amount.toString()} raw units`,
@@ -584,7 +629,7 @@ export function decodeCalldata(
         }
         const subActions = callsArg
           .slice(0, 25)
-          .map((subCall) => decodeCalldata(subCall, targetContract, depth + 1));
+          .map((subCall) => decodeCalldata(subCall, targetContract, depth + 1, txOwner, chainId));
 
         return {
           kind: 'MULTICALL',
@@ -634,7 +679,7 @@ export function decodeCalldata(
               summary: `Send native currency (${subValue.toString()} wei) to ${shortAddr(subTarget)}`,
             };
           }
-          const subDecoded = decodeCalldata(subData, subTarget, depth + 1);
+          const subDecoded = decodeCalldata(subData, subTarget, depth + 1, txOwner, chainId);
           return subValue > 0n
             ? { ...subDecoded, nativeValueRaw: subValue.toString() }
             : subDecoded;
@@ -698,7 +743,34 @@ export function decodeCalldata(
         break;
       }
 
-      // Lido wstETH / Withdrawal Queue
+      // Lido canonical Ethereum Mainnet staking + wstETH / Withdrawal Queue
+      case 'submit': {
+        // Strict chain + contract provenance gate: never classify arbitrary `submit(address)` calls as Lido staking
+        if (
+          chainId !== 1 ||
+          rawData.length !== 74 ||
+          !targetContract ||
+          targetContract.toLowerCase() !== CANONICAL_LIDO_STETH_MAINNET
+        ) {
+          break;
+        }
+        const referral = String(args[0]);
+        const referralLabel =
+          referral.toLowerCase() === ZERO_ADDRESS ? 'none (0x0000…0000)' : shortAddr(referral);
+        return {
+          kind: 'PROTOCOL_CALL',
+          protocolName: 'Lido',
+          functionName: 'stETH.submit(address)',
+          selector,
+          targetContract,
+          owner: txOwner,
+          abiSource: 'local',
+          inputIsNative: true,
+          isPartialDecode: true,
+          decodedArgs: [{ name: '_referral', type: 'address', value: referral }],
+          summary: `Stake native ETH in Lido stETH (referral: ${referralLabel}; stETH output depends on pool state and is not simulated)`,
+        };
+      }
       case 'wrap': {
         const amt = BigInt(args[0] as bigint);
         return {
@@ -820,15 +892,29 @@ export function decodeCalldata(
             summary: `Deposit native ETH into Aave v3 for ${shortAddr(onBehalfOf)}`,
           };
         }
+        const l1Match =
+          chainId === 1 && targetContract
+            ? CANONICAL_L1_BRIDGE_DESTINATIONS[targetContract.toLowerCase()]
+            : undefined;
         return {
           kind: 'PROTOCOL_CALL',
-          protocolName: 'Canonical L1 Bridge',
+          protocolName: l1Match?.protocol ?? 'Bridge contract',
           functionName: 'Bridge.depositETH(uint32,bytes)',
           selector,
           targetContract,
           owner: txOwner,
           recipient: txOwner,
-          summary: `Bridge native ETH to L2 via ${shortAddr(targetContract)}`,
+          inputIsNative: true,
+          isPartialDecode: !l1Match,
+          bridgeDetails: {
+            bridgeProtocol: l1Match?.protocol ?? 'Unverified bridge contract',
+            sourceChainId: chainId,
+            destinationChainId: l1Match?.destinationChainId,
+            destinationKnown: Boolean(l1Match),
+          },
+          summary: l1Match
+            ? `Initiate ETH bridge deposit via ${l1Match.protocol} to chain ${l1Match.destinationChainId} (completion not simulated)`
+            : `Bridge depositETH call to ${shortAddr(targetContract)} (destination chain unverified)`,
         };
       }
       case 'withdrawETH': {
@@ -852,19 +938,44 @@ export function decodeCalldata(
         const commandsHex = typeof args[0] === 'string' ? args[0] : '0x';
         const inputs = (args[1] as readonly string[]) ?? [];
         const deadline = args.length === 3 ? String(args[2]) : undefined;
-        const cmdCount = Math.floor(Math.max(0, commandsHex.length - 2) / 2);
+        const deployment = chainId === undefined ? null : lookupKnownContract(targetContract, chainId);
+        const recognized = deployment?.role === 'dex_router' && deployment.name.startsWith('Uniswap Universal Router');
+        const cmdDetails = decodeUniversalRouterCommands({
+          commandsHex,
+          inputs,
+          routerAddress: targetContract,
+          chainId,
+          txOwner,
+        });
+        // Retain nested warnings even when execution at this address cannot be attributed to Uniswap.
+        if (!recognized) cmdDetails.unsupportedCommands.push('execute(bytes,bytes[])');
         return {
           kind: 'PROTOCOL_CALL',
-          protocolName: 'Uniswap Universal Router',
+          protocolName: recognized ? 'Uniswap Universal Router' : undefined,
           functionName:
             args.length === 3
               ? 'UniversalRouter.execute(bytes,bytes[],uint256)'
               : 'UniversalRouter.execute(bytes,bytes[])',
           selector,
           targetContract,
+          tokenAddress: cmdDetails.primaryTokenIn,
+          outputTokenAddress: cmdDetails.primaryTokenOut,
+          amountRaw: cmdDetails.primaryAmountInRaw,
+          minOutputRaw: cmdDetails.primaryMinOutputRaw,
+          minOutputIsNative: cmdDetails.primaryMinOutputIsNative,
+          inputIsNative: cmdDetails.primaryInputIsNative,
           owner: txOwner,
+          recipient: cmdDetails.primaryRecipient,
           deadline,
-          summary: `Uniswap Universal Router swap execution (${cmdCount} command(s), ${inputs.length} input(s))`,
+          isPartialDecode: cmdDetails.isPartialDecode,
+          commandCount: cmdDetails.commandCount,
+          inputCount: inputs.length,
+          unsupportedCommands:
+            cmdDetails.unsupportedCommands.length > 0
+              ? cmdDetails.unsupportedCommands
+              : undefined,
+          subActions: cmdDetails.subActions.length > 0 ? cmdDetails.subActions : undefined,
+          summary: `${recognized ? 'Uniswap Universal Router' : 'Unverified router'} execution (${cmdDetails.commandCount} command(s), ${inputs.length} input(s))`,
         };
       }
       case 'exactInputSingle': {
@@ -910,39 +1021,71 @@ export function decodeCalldata(
 
       // Canonical Bridges & Across v3
       case 'depositEth': {
+        const isArbInbox =
+          chainId === 1 &&
+          targetContract?.toLowerCase() === '0x4dbd4fc535ac27206064b68ffcf827b0a60bab3f';
         return {
           kind: 'PROTOCOL_CALL',
-          protocolName: 'Arbitrum Bridge',
+          protocolName: isArbInbox ? 'Arbitrum One Delayed Inbox' : 'Bridge contract',
           functionName: 'ArbitrumInbox.depositEth()',
           selector,
           targetContract,
           owner: txOwner,
           recipient: txOwner,
-          summary: `Bridge ETH to Arbitrum One via ${shortAddr(targetContract)}`,
+          inputIsNative: true,
+          isPartialDecode: !isArbInbox,
+          bridgeDetails: {
+            bridgeProtocol: isArbInbox ? 'Arbitrum One Delayed Inbox' : 'Unverified bridge contract',
+            sourceChainId: chainId,
+            destinationChainId: isArbInbox ? 42161 : undefined,
+            destinationKnown: isArbInbox,
+          },
+          summary: isArbInbox
+            ? `Initiate ETH bridge deposit to Arbitrum One via ${shortAddr(targetContract)} (completion not simulated)`
+            : `Call depositEth() on ${shortAddr(targetContract)} (destination chain unverified)`,
         };
       }
       case 'depositETHTo': {
         const to = String(args[0]);
+        const l1Match =
+          chainId === 1 && targetContract
+            ? CANONICAL_L1_BRIDGE_DESTINATIONS[targetContract.toLowerCase()]
+            : undefined;
         return {
           kind: 'PROTOCOL_CALL',
-          protocolName: 'Canonical L1 Bridge',
+          protocolName: l1Match?.protocol ?? 'Bridge contract',
           functionName: 'Bridge.depositETHTo(address,uint32,bytes)',
           selector,
           targetContract,
           owner: txOwner,
           recipient: to,
-          summary: `Bridge native ETH to ${shortAddr(to)} on L2`,
+          inputIsNative: true,
+          isPartialDecode: !l1Match,
+          bridgeDetails: {
+            bridgeProtocol: l1Match?.protocol ?? 'Unverified bridge contract',
+            sourceChainId: chainId,
+            destinationChainId: l1Match?.destinationChainId,
+            destinationKnown: Boolean(l1Match),
+          },
+          summary: l1Match
+            ? `Initiate ETH bridge deposit to ${shortAddr(to)} via ${l1Match.protocol}`
+            : `Bridge depositETHTo(${shortAddr(to)}) on ${shortAddr(targetContract)} (destination chain unverified)`,
         };
       }
       case 'depositERC20':
       case 'depositERC20To': {
         const l1Token = String(args[0]);
+        const l2Token = String(args[1]);
         const isTo = decoded.functionName === 'depositERC20To';
         const to = isTo ? String(args[2]) : txOwner;
         const amt = BigInt((isTo ? args[3] : args[2]) as bigint);
+        const l1Match =
+          chainId === 1 && targetContract
+            ? CANONICAL_L1_BRIDGE_DESTINATIONS[targetContract.toLowerCase()]
+            : undefined;
         return {
           kind: 'PROTOCOL_CALL',
-          protocolName: 'Canonical L1 Bridge',
+          protocolName: l1Match?.protocol ?? 'Bridge contract',
           functionName: `Bridge.${decoded.functionName}`,
           selector,
           targetContract,
@@ -950,28 +1093,61 @@ export function decodeCalldata(
           owner: txOwner,
           recipient: to,
           amountRaw: amt.toString(),
-          summary: `Bridge ${amt.toString()} raw units of ${shortAddr(l1Token)} to L2 recipient ${shortAddr(to)}`,
+          isPartialDecode: !l1Match,
+          bridgeDetails: {
+            bridgeProtocol: l1Match?.protocol ?? 'Unverified bridge contract',
+            sourceChainId: chainId,
+            destinationChainId: l1Match?.destinationChainId,
+            destinationKnown: Boolean(l1Match),
+            destinationTokenAddress: l2Token,
+          },
+          summary: l1Match
+            ? `Initiate bridge deposit of ${amt.toString()} raw units of ${shortAddr(l1Token)} via ${l1Match.protocol} to ${shortAddr(to)}`
+            : `Bridge ${amt.toString()} raw units of ${shortAddr(l1Token)} via ${shortAddr(targetContract)} (destination chain unverified)`,
         };
       }
       case 'depositV3': {
         const depositor = String(args[0]);
         const recipient = String(args[1]);
         const inputToken = String(args[2]);
+        const outputToken = String(args[3]);
         const inputAmount = BigInt(args[4] as bigint);
+        const outputAmount = BigInt(args[5] as bigint);
         const destChain = BigInt(args[6] as bigint);
         const fillDeadline = BigInt(args[9] as number | bigint);
+        const verifiedAcrossPool =
+          chainId !== undefined &&
+          targetContract !== undefined &&
+          CANONICAL_ACROSS_SPOKEPOOLS[chainId] === targetContract.toLowerCase();
+        const destChainNum =
+          destChain > 0n && destChain !== BigInt(chainId ?? 0) && destChain <= BigInt(Number.MAX_SAFE_INTEGER)
+            ? Number(destChain)
+            : undefined;
+        const destinationKnown = Boolean(verifiedAcrossPool && destChainNum !== undefined);
         return {
           kind: 'PROTOCOL_CALL',
-          protocolName: 'Across Protocol v3',
+          protocolName: verifiedAcrossPool ? 'Across Protocol v3' : 'Bridge contract (depositV3)',
           functionName: 'Across.depositV3',
           selector,
           targetContract,
           tokenAddress: inputToken,
+          outputTokenAddress: destinationKnown && outputToken !== ZERO_ADDRESS ? outputToken : undefined,
           owner: depositor,
           recipient,
           amountRaw: inputAmount.toString(),
           deadline: fillDeadline.toString(),
-          summary: `Across v3 bridge: deposit ${inputAmount.toString()} raw units of ${shortAddr(inputToken)} to chain ${destChain.toString()} recipient ${shortAddr(recipient)}`,
+          isPartialDecode: !destinationKnown || args[11] !== '0x',
+          bridgeDetails: {
+            bridgeProtocol: verifiedAcrossPool ? 'Across Protocol v3' : 'Unverified depositV3 target',
+            sourceChainId: chainId,
+            destinationChainId: destinationKnown ? destChainNum : undefined,
+            destinationKnown,
+            destinationTokenAddress: outputToken !== ZERO_ADDRESS ? outputToken : undefined,
+            destinationAmountRaw: outputAmount.toString(),
+          },
+          summary: destinationKnown
+            ? `Across v3 bridge initiation: deposit ${inputAmount.toString()} raw units of ${shortAddr(inputToken)} to chain ${destChain.toString()} recipient ${shortAddr(recipient)}`
+            : `depositV3 bridge call on ${shortAddr(targetContract)} (destination chain/contract unverified)`,
         };
       }
     }

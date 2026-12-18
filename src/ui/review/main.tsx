@@ -2,27 +2,34 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { countExecutedExternalQueries } from '../../core/abiLookup';
 import {
-  buildPlainEnglishSummary,
+  buildCompactReviewLead,
+  collectBridgeActions,
   extractDisplayAccount,
+  formatCurrentOnChainAllowance,
   formatDeadline,
   formatNetworkName,
+  formatPermit2Expiration,
   formatTokenAmount,
   resolveFocalMeasure,
   sortFindingsBySeverity,
 } from '../../core/format';
 import {
+  countSecurityThreatFindings,
+  getFindingBadgeLabel,
   getLocalizedAckCopy,
   getLocalizedImpactHeadline,
   getLocalizedRequestHeader,
   getMessages,
   isSupportedLocale,
+  localizeActionSummary,
   localizeFinding,
   localizeLimitation,
+  localizeNetworkLogEntry,
 } from '../../core/i18n';
 import { checkMaliciousAddress, lookupKnownContract } from '../../core/reputation';
 import { buildSanitizedReport, renderHtmlReport } from '../../core/report';
 import type { ExtensionSettings, InspectionResult, UserDecision } from '../../core/types';
-import { MAINNET_RELEASE, RESTRICTED_BETA } from '../../shared/protocol';
+import { BUILD_ID, MAINNET_RELEASE, RESTRICTED_BETA } from '../../shared/protocol';
 import {
   CheckIcon,
   CopyIcon,
@@ -54,6 +61,14 @@ function downloadFile(filename: string, content: string, mimeType: string) {
  * Split-Contrast Anti-Poisoning Address Display:
  * Emphasizes the leading 6 chars (0xBAd0) and trailing 4 chars (0Bad) in tabular monospace
  */
+const ROUTINE_SECONDARY_FINDING_IDS = new Set([
+  'PARTIAL_PROTOCOL_DECODE',
+  'PAYABLE_CONTRACT_VALUE',
+  'EIP1167_MINIMAL_PROXY',
+  'SOURCIFY_VERIFIED_DECODE',
+  'REVOKING_FLAGGED_SPENDER',
+]);
+
 function SplitAddress({
   address,
   danger = false,
@@ -110,6 +125,7 @@ function ReviewApp() {
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [acknowledgedDanger, setAcknowledgedDanger] = useState(false);
+  const [showTxDetails, setShowTxDetails] = useState(false);
   const [showTechDrawer, setShowTechDrawer] = useState(false);
   const [prefsOpen, setPrefsOpen] = useState(false);
 
@@ -439,13 +455,24 @@ function ReviewApp() {
 
   const { request, decoded, limitations, onChain, networkLog, gasEstimate } = result;
   const sortedFindings = sortFindingsBySeverity(result.findings);
-  const riskCount = sortedFindings.filter((f) => f.severity !== 'INFO').length;
+  const riskCount = countSecurityThreatFindings(sortedFindings);
   const isUnderstood = result.verdict === 'UNDERSTOOD';
+  const isPermissionNotice = result.verdict === 'PERMISSION_NOTICE';
   const isPolicyBlocked = Boolean(result.blockedByNetworkPolicy);
   const requiresDangerAck =
     !isPolicyBlocked &&
     (result.verdict === 'KNOWN_MALICIOUS' ||
       sortedFindings.some((f) => f.severity === 'CRITICAL'));
+  const requiresDangerRecommendation =
+    isPolicyBlocked ||
+    result.verdict === 'KNOWN_MALICIOUS' ||
+    result.verdict === 'HIGH_RISK' ||
+    sortedFindings.some((f) => f.severity === 'CRITICAL');
+
+  const gasRowLabel =
+    gasEstimate?.status === 'dapp_supplied' && !gasEstimate.maxPossibleFeeWei && gasEstimate.gasLimit
+      ? msg.gasLimitLabel
+      : msg.gasFeeLabel;
 
   const gasSummaryText = (() => {
     if (!gasEstimate || gasEstimate.status === 'not_applicable') return null;
@@ -463,15 +490,16 @@ function ReviewApp() {
       );
     }
     if (gasEstimate.gasLimit) {
-      return msg.gasLimitOnlyValue(gasEstimate.gasLimit);
+      const groupedLimit = gasEstimate.gasLimit.replace(/\B(?=(\d{3})+(?!\d))/g, locale === 'en' ? ',' : '.');
+      return msg.gasLimitOnlyValue(groupedLimit);
     }
     return msg.gasWalletEstimated;
   })();
 
   const originHost = request.origin.replace(/^https?:\/\//, '');
-  const reqHeader = getLocalizedRequestHeader(decoded, originHost, locale);
+  const reqHeader = getLocalizedRequestHeader(decoded, originHost, locale, onChain.chainId);
   const impactHeadline = getLocalizedImpactHeadline(result, riskCount, locale);
-  const plainEnglishSummary = buildPlainEnglishSummary(result, locale);
+  const compactReviewLead = buildCompactReviewLead(result, locale);
   const ackCopy = getLocalizedAckCopy(result, locale);
 
   const networkName = formatNetworkName(request.chainIdHex, onChain.chainId);
@@ -480,12 +508,35 @@ function ReviewApp() {
 
   const nativeValueHuman =
     decoded.nativeValueRaw && decoded.nativeValueRaw !== '0'
-      ? formatTokenAmount(decoded.nativeValueRaw, 18, 'ETH', false, false, locale)
+      ? formatTokenAmount(decoded.nativeValueRaw, 18, gasEstimate?.nativeSymbol ?? 'ETH', false, false, locale)
       : null;
-  const formattedExpiry = decoded.deadline ? formatDeadline(decoded.deadline, locale) : null;
-  const formattedSigExpiry = decoded.sigDeadline
-    ? formatDeadline(decoded.sigDeadline, locale)
+  const formattedExpiry = decoded.allowanceScope === 'time_bounded_permit2' && decoded.kind !== 'PERMIT2_BATCH'
+    ? formatPermit2Expiration(decoded.deadline, locale)
+    : decoded.deadline && decoded.kind !== 'PERMIT2_BATCH'
+    ? formatDeadline(decoded.deadline, locale, Date.now(), true)
     : null;
+  const formattedSigExpiry = decoded.sigDeadline
+    ? formatDeadline(decoded.sigDeadline, locale, Date.now(), true)
+    : null;
+  const currentAllowanceDisplay = formatCurrentOnChainAllowance(result, locale);
+
+  const knownMinOutToken =
+    decoded.minOutputRaw !== undefined && !decoded.minOutputIsNative
+      ? lookupKnownContract(decoded.outputTokenAddress, decoded.bridgeDetails ? decoded.bridgeDetails.destinationChainId : onChain.chainId)
+      : undefined;
+  const minOutputHuman =
+    decoded.minOutputRaw !== undefined
+      ? decoded.minOutputIsNative
+        ? formatTokenAmount(decoded.minOutputRaw, 18, gasEstimate?.nativeSymbol ?? 'ETH', false, false, locale)
+        : formatTokenAmount(
+            decoded.minOutputRaw,
+            knownMinOutToken?.decimals,
+            knownMinOutToken?.symbol,
+            false,
+            false,
+            locale,
+          )
+      : null;
 
   const knownCowBuy = decoded.cowOrderDetails
     ? lookupKnownContract(decoded.cowOrderDetails.buyToken, onChain.chainId)
@@ -501,8 +552,23 @@ function ReviewApp() {
       )
     : null;
 
-  const counterpartyAddr = focal.elevatedSpender ?? decoded.spender ?? decoded.recipient;
+  const hasThirdPartyProtocolRecipient =
+    decoded.kind === 'PROTOCOL_CALL' &&
+    Boolean(decoded.recipient) &&
+    Boolean(decoded.owner) &&
+    decoded.recipient!.toLowerCase() !== decoded.owner!.toLowerCase();
+
+  const counterpartyAddr =
+    focal.elevatedSpender ??
+    decoded.spender ??
+    (decoded.kind === 'PROTOCOL_CALL'
+      ? hasThirdPartyProtocolRecipient
+        ? decoded.recipient
+        : decoded.targetContract
+      : decoded.recipient);
   const isSpenderRole = Boolean(focal.elevatedSpender ?? decoded.spender);
+  const isProtocolCounterpartyRole =
+    !isSpenderRole && decoded.kind === 'PROTOCOL_CALL' && !hasThirdPartyProtocolRecipient;
   const badCounterparty = checkMaliciousAddress(counterpartyAddr);
   const knownCounterparty = lookupKnownContract(counterpartyAddr, onChain.chainId);
 
@@ -532,6 +598,11 @@ function ReviewApp() {
     Boolean(decoded.abiSource && decoded.abiSource !== 'local');
   const executedQueryCount = countExecutedExternalQueries(networkLog);
   const privacyExecutedLine = msg.privacyExecutedSummary(
+    executedQueryCount,
+    rpcConfigured,
+    abiConfigured,
+  );
+  const privacyCompactLine = msg.privacyCompactSummary(
     executedQueryCount,
     rpcConfigured,
     abiConfigured,
@@ -606,7 +677,7 @@ function ReviewApp() {
 
         {gasSummaryText && (
           <>
-            <span className="kv-label">{msg.gasFeeLabel}</span>
+            <span className="kv-label">{gasRowLabel}</span>
             <span className="kv-val">{gasSummaryText}</span>
           </>
         )}
@@ -639,15 +710,21 @@ function ReviewApp() {
           </>
         )}
 
-        {decoded.deadline && (
+        {decoded.deadline && decoded.kind !== 'PERMIT2_BATCH' && (
           <>
-            <span className="kv-label">{msg.kvRawDeadline}</span>
+            <span className="kv-label">{decoded.kind === 'EIP2612_PERMIT' ? msg.sigSubmissionDeadlineLabel : msg.kvRawDeadline}</span>
             <span className="kv-val mono">
-              {decoded.deadline} ({formatDeadline(decoded.deadline, locale)})
+              {decoded.deadline} ({formattedExpiry})
             </span>
           </>
         )}
 
+        {decoded.sigDeadline && decoded.kind !== 'EIP2612_PERMIT' && (
+          <>
+            <span className="kv-label">{msg.sigSubmissionDeadlineLabel}</span>
+            <span className="kv-val mono">{decoded.sigDeadline} ({formatDeadline(decoded.sigDeadline, locale)})</span>
+          </>
+        )}
         <span className="kv-label">{msg.kvFrozenSha256}</span>
         <span className="kv-val mono">{request.payloadHash}</span>
       </div>
@@ -682,12 +759,15 @@ function ReviewApp() {
       </div>
 
       <ul className="list-plain">
-        {networkLog.map((entry, idx) => (
-          <li key={idx}>
-            <code>[{entry.status}]</code> <code>{entry.target}</code> — {entry.purpose}
-            {entry.detail ? ` (${entry.detail})` : ''}
-          </li>
-        ))}
+        {networkLog.map((entry, idx) => {
+          const loc = localizeNetworkLogEntry(entry, locale);
+          return (
+            <li key={idx}>
+              <code>[{loc.statusLabel}]</code> <code>{entry.target}</code> — {loc.purpose}
+              {loc.detail ? ` (${loc.detail})` : ''}
+            </li>
+          );
+        })}
       </ul>
 
       <div
@@ -707,6 +787,43 @@ function ReviewApp() {
       </div>
     </>
   );
+
+  const isRoutineSecondaryFinding = (f: InspectionResult['findings'][number]): boolean => {
+    if (f.id === 'PARTIAL_PROTOCOL_DECODE') {
+      return !f.details?.unsupportedCommands;
+    }
+    return ROUTINE_SECONDARY_FINDING_IDS.has(f.id);
+  };
+
+  const materialFindings = sortedFindings.filter(
+    (f) =>
+      f.severity === 'CRITICAL' ||
+      f.severity === 'HIGH' ||
+      (f.severity !== 'INFO' && !isRoutineSecondaryFinding(f)),
+  );
+  const materialSet = new Set(materialFindings);
+  const secondaryFindings = sortedFindings.filter((f) => !materialSet.has(f));
+
+  const hasSecondaryDeadlines =
+    (decoded.kind === 'EIP2612_PERMIT' && Boolean(formattedSigExpiry || formattedExpiry)) ||
+    (decoded.kind === 'PERMIT2_TRANSFER_FROM' && Boolean(formattedSigExpiry || formattedExpiry)) ||
+    ((decoded.kind === 'PERMIT2_SINGLE' || decoded.kind === 'PERMIT2_BATCH') &&
+      Boolean(formattedSigExpiry || formattedExpiry)) ||
+    Boolean(formattedExpiry) ||
+    isPersistentOnChainApproval ||
+    result.verdict === 'UNANALYZED';
+
+  const hasSecondaryDetails =
+    Boolean(decoded.functionName) ||
+    Boolean(gasSummaryText) ||
+    Boolean(contractAddr && !sameCounterpartyAndContract) ||
+    Boolean(!onChain.rpcEnabled && currentAllowanceDisplay) ||
+    hasSecondaryDeadlines ||
+    Boolean(nativeValueHuman && decoded.kind !== 'NATIVE_TRANSFER') ||
+    Boolean(decoded.subActions && decoded.subActions.length > 0) ||
+    Boolean(decoded.decodedArgs && decoded.decodedArgs.length > 0) ||
+    secondaryFindings.length > 0 ||
+    sortedFindings.length === 0;
 
   return (
     <main className="app-shell">
@@ -751,119 +868,149 @@ function ReviewApp() {
                 <span>{impactHeadline}</span>
               </div>
               <h1 className="request-title-main">{reqHeader.title}</h1>
-              <p className="impact-body">{plainEnglishSummary}</p>
+              <p className="impact-body">{compactReviewLead}</p>
             </section>
 
-            {/* Level 3: Single Focal Measure Pod (Oat / Warm Taupe) */}
+            {/* Level 3: Focused 3-Second Measure Pod (Oat / Warm Taupe) */}
             <section className={`decision-card verdict-${result.verdict}`}>
               <div className="focal-measure-head">
                 <span className="focal-eyebrow">{focal.label}</span>
-                <div
-                  className={`amount-badge ${
-                    result.verdict === 'KNOWN_MALICIOUS' ? 'amount-badge-danger' : ''
-                  }`}
-                >
-                  {focal.value}
+                <div className="focal-amount-row">
+                  <span
+                    className={`amount-badge ${
+                      result.verdict === 'KNOWN_MALICIOUS' ? 'amount-badge-danger' : ''
+                    }`}
+                  >
+                    {focal.primaryValue ?? focal.value}
+                  </span>
+                  {focal.secondaryValue && (
+                    <span
+                      className={`focal-secondary ${
+                        focal.secondaryTone === 'danger' ? 'focal-secondary-danger' : ''
+                      }`}
+                    >
+                      {focal.secondaryValue}
+                    </span>
+                  )}
                 </div>
               </div>
 
               <div className="detail-ledger">
-                {counterpartyAddr && (
+                {counterpartyAddr && (knownCounterparty || badCounterparty) ? (
+                  <>
+                    <div className="detail-row">
+                      <span className="detail-label">
+                        {isSpenderRole
+                          ? msg.spenderLabel
+                          : isProtocolCounterpartyRole
+                            ? msg.contractLabel
+                            : msg.recipientLabel}
+                      </span>
+                      <span className="detail-val">
+                        {badCounterparty ? (
+                          <span className="inline-flag">{msg.maliciousDrainerFlag}</span>
+                        ) : (
+                          <span>{knownCounterparty!.name.split(' (')[0]}</span>
+                        )}
+                      </span>
+                    </div>
+                    <div className="detail-row">
+                      <span className="detail-label">{msg.addressLabel}</span>
+                      <span className="detail-val">
+                        <SplitAddress
+                          address={counterpartyAddr}
+                          danger={Boolean(badCounterparty)}
+                        />
+                        <CopyButton
+                          text={counterpartyAddr}
+                          title={msg.copyTitle(counterpartyAddr)}
+                        />
+                      </span>
+                    </div>
+                  </>
+                ) : counterpartyAddr ? (
                   <div className="detail-row">
                     <span className="detail-label">
-                      {isSpenderRole ? msg.spenderLabel : msg.recipientLabel}
+                      {isSpenderRole
+                        ? msg.spenderLabel
+                        : isProtocolCounterpartyRole
+                          ? msg.contractLabel
+                          : msg.recipientLabel}
                     </span>
                     <span className="detail-val">
-                      {badCounterparty ? (
-                        <span className="inline-flag">{msg.maliciousDrainerFlag} ·</span>
-                      ) : knownCounterparty ? (
-                        <span>{knownCounterparty.name.split(' (')[0]} ·</span>
-                      ) : isSpenderRole ? (
+                      {isSpenderRole && (
                         <span className="inline-unknown">{msg.unknownSpenderPrefix} ·</span>
-                      ) : null}
-                      <SplitAddress
-                        address={counterpartyAddr}
-                        danger={Boolean(badCounterparty)}
-                      />
+                      )}
+                      <SplitAddress address={counterpartyAddr} />
                       <CopyButton
                         text={counterpartyAddr}
                         title={msg.copyTitle(counterpartyAddr)}
                       />
                     </span>
                   </div>
-                )}
-
-                {contractAddr && !sameCounterpartyAndContract && (
-                  <div className="detail-row">
-                    <span className="detail-label">
-                      {knownContract?.symbol || onChain.tokenSymbol
-                        ? msg.tokenContractLabel
-                        : msg.interactingWithLabel}
-                    </span>
-                    <span className="detail-val">
-                      {knownContract && <span>{knownContract.name.split(' (')[0]} ·</span>}
-                      <SplitAddress address={contractAddr} />
-                      <CopyButton text={contractAddr} title={msg.copyTitle(contractAddr)} />
-                    </span>
-                  </div>
-                )}
-
-                {gasSummaryText && (
-                  <div className="detail-row">
-                    <span className="detail-label">{msg.gasFeeLabel}</span>
-                    <span className="detail-val">{gasSummaryText}</span>
-                  </div>
-                )}
-
-                {/* Distinguish Signature Validity Deadline from Persistent Permission Duration */}
-                {decoded.kind === 'EIP2612_PERMIT' && formattedExpiry ? (
-                  <>
-                    <div className="detail-row">
-                      <span className="detail-label">{msg.sigExpiryLabel}</span>
-                      <span className="detail-val">{formattedExpiry}</span>
-                    </div>
-                    <div className="detail-row">
-                      <span className="detail-label">{msg.durationLabel}</span>
-                      <span className="detail-val">{msg.untilRevokedValue}</span>
-                    </div>
-                  </>
-                ) : (decoded.kind === 'PERMIT2_SINGLE' || decoded.kind === 'PERMIT2_BATCH') &&
-                  (formattedSigExpiry || formattedExpiry) ? (
-                  <>
-                    {formattedSigExpiry && (
-                      <div className="detail-row">
-                        <span className="detail-label">{msg.sigExpiryLabel}</span>
-                        <span className="detail-val">{formattedSigExpiry}</span>
-                      </div>
-                    )}
-                    {formattedExpiry && (
-                      <div className="detail-row">
-                        <span className="detail-label">{msg.durationLabel}</span>
-                        <span className="detail-val">{formattedExpiry}</span>
-                      </div>
-                    )}
-                  </>
-                ) : formattedExpiry ? (
-                  <div className="detail-row">
-                    <span className="detail-label">{msg.deadlineLabel}</span>
-                    <span className="detail-val">{formattedExpiry}</span>
-                  </div>
-                ) : isPersistentOnChainApproval ? (
-                  <div className="detail-row">
-                    <span className="detail-label">{msg.durationLabel}</span>
-                    <span className="detail-val">{msg.untilRevokedValue}</span>
-                  </div>
-                ) : result.verdict === 'UNANALYZED' ? (
-                  <div className="detail-row">
-                    <span className="detail-label">{msg.durationLabel}</span>
-                    <span className="detail-val">{msg.unknownDurationValue}</span>
-                  </div>
                 ) : null}
 
-                {nativeValueHuman && decoded.kind !== 'NATIVE_TRANSFER' && (
+                {collectBridgeActions(decoded).map((action, i) => {
+                  const route = action.bridgeDetails!;
+                  const destination = route.destinationKnown ? route.destinationChainId : undefined;
+                  const input = lookupKnownContract(action.tokenAddress, route.sourceChainId);
+                  const output = destination ? lookupKnownContract(route.destinationTokenAddress, destination) : null;
+                  const inputAmount = action.amountRaw ?? action.nativeValueRaw;
+                  return (
+                    <div className="detail-row" key={i}>
+                      <span className="detail-label">{msg.bridgeRouteLabel}</span>
+                      <span className="detail-val">
+                        <span>{networkName} → {destination ? formatNetworkName(undefined, destination) : msg.unverifiedDestinationValue}</span>
+                        {action !== decoded && <span>{inputAmount
+                          ? formatTokenAmount(inputAmount, action.inputIsNative ? 18 : input?.decimals, action.inputIsNative ? 'ETH' : input?.symbol, false, false, locale)
+                          : msg.focalUnknownEffect}</span>}
+                        {destination && route.destinationTokenAddress && <span>
+                          {route.destinationAmountRaw && formatTokenAmount(route.destinationAmountRaw, output?.decimals, output?.symbol, false, false, locale)}
+                          {' '}<SplitAddress address={route.destinationTokenAddress} />
+                        </span>}
+                        {action.recipient && <span>{msg.recipientLabel} <SplitAddress address={action.recipient} /></span>}
+                      </span>
+                    </div>
+                  );
+                })}
+
+                {onChain.rpcEnabled && currentAllowanceDisplay && (
                   <div className="detail-row">
-                    <span className="detail-label">{msg.ethAttachedLabel}</span>
-                    <span className="detail-val">{nativeValueHuman}</span>
+                    <span className="detail-label">{msg.currentAllowanceLabel}</span>
+                    <span className="detail-val">
+                      <span>{currentAllowanceDisplay}</span>
+                    </span>
+                  </div>
+                )}
+
+                {(decoded.kind === 'EIP2612_PERMIT' ||
+                  decoded.kind === 'PERMIT2_SINGLE' ||
+                  decoded.kind === 'PERMIT2_BATCH' ||
+                  decoded.kind === 'PERMIT2_TRANSFER_FROM') &&
+                  (formattedSigExpiry || (decoded.kind === 'EIP2612_PERMIT' && formattedExpiry)) && (
+                    <div className="detail-row">
+                      <span className="detail-label">{msg.sigSubmissionDeadlineLabel}</span>
+                      <span className="detail-val">
+                        <span>{formattedSigExpiry ?? formattedExpiry}</span>
+                      </span>
+                    </div>
+                  )}
+
+                {decoded.kind === 'PROTOCOL_CALL' && !decoded.bridgeDetails && decoded.recipient && decoded.recipient !== counterpartyAddr && (
+                  <div className="detail-row">
+                    <span className="detail-label">{msg.recipientLabel}</span>
+                    <span className="detail-val"><SplitAddress address={decoded.recipient} /></span>
+                  </div>
+                )}
+                {minOutputHuman && !decoded.cowOrderDetails && (
+                  <div className="detail-row">
+                    <span className="detail-label">{msg.declaredMinOutputLabel}</span>
+                    <span className="detail-val">
+                      <span>{msg.declaredMinOutputValue(minOutputHuman)}</span>
+                      {decoded.outputTokenAddress && !decoded.minOutputIsNative && (
+                        <SplitAddress address={decoded.outputTokenAddress} />
+                      )}
+                    </span>
                   </div>
                 )}
 
@@ -902,67 +1049,93 @@ function ReviewApp() {
                     </span>
                   </div>
                 )}
+
+                {result.assessment && !isPolicyBlocked && (
+                  <div className="detail-ledger-group">
+                    <div className="detail-row">
+                      <span className="detail-label">{msg.reputationLabel}</span>
+                      <span className="detail-val">
+                        {result.assessment.counterparty.classification === 'KNOWN_MALICIOUS' ? (
+                          <span className="inline-flag">{msg.reputationMaliciousFlag}</span>
+                        ) : result.assessment.counterparty.classification ===
+                            'RECOGNIZED_PROTOCOL_ROLE' || Boolean(knownCounterparty) ? (
+                          <span className="inline-recognized">
+                            <CheckIcon size={13} />
+                            <span>{msg.reputationRecognizedLocal}</span>
+                          </span>
+                        ) : (
+                          <span>{msg.reputationUnverifiedLocal}</span>
+                        )}
+                      </span>
+                    </div>
+                    <div className="detail-row">
+                      <span className="detail-label">{msg.assessmentExposureLabel}</span>
+                      <span className="detail-val">
+                        {(() => {
+                          const exp = result.assessment.exposure;
+                          const expDate = exp.deadline
+                            ? formatDeadline(exp.deadline, locale)
+                            : undefined;
+                          switch (exp.classification) {
+                            case 'BROAD_PERSISTENT':
+                              return (
+                                <span className="inline-unknown-note">
+                                  {exp.hasPersistentApproval && exp.hasPermit2Allowance && expDate
+                                    ? msg.exposureBatchMixed(expDate)
+                                    : msg.exposureBroadPersistent}
+                                </span>
+                              );
+                            case 'NFT_COLLECTION_WIDE':
+                            case 'ACCOUNT_DELEGATION':
+                              return (
+                                <span className="inline-flag">{msg.exposureBroadPersistent}</span>
+                              );
+                            case 'BROAD_TIME_BOUNDED':
+                              return (
+                                <span className="inline-unknown-note">
+                                  {msg.exposureBroadTimeBounded(expDate)}
+                                </span>
+                              );
+                            case 'ONE_TIME_PERMIT':
+                              return exp.isUnlimited ? (
+                                <span className="inline-unknown-note">
+                                  {msg.exposureOneTimePermit}
+                                </span>
+                              ) : (
+                                msg.exposureOneTimePermit
+                              );
+                            case 'CAPPED_TEMPORARY':
+                              return msg.exposureCappedTemp;
+                            case 'CAPPED_PERSISTENT':
+                              return msg.exposureCappedPerm;
+                            case 'UNCONFIRMED_PARTIAL':
+                              return (
+                                <span className="inline-unknown-note">
+                                  {msg.exposureUnconfirmedPartial}
+                                </span>
+                              );
+                            case 'NONE':
+                            default:
+                              return msg.exposureNone;
+                          }
+                        })()}
+                      </span>
+                    </div>
+                  </div>
+                )}
               </div>
             </section>
 
-            {/* Ordered Nested Batch Operations (when applicable) */}
-            {decoded.subActions && decoded.subActions.length > 0 && (
+            {/* Always-Visible Material Security Findings & Mandatory Uncertainty Warnings */}
+            {materialFindings.length > 0 && (
               <section className="findings-section">
                 <div className="section-header-row">
                   <h2 className="section-eyebrow">
-                    {msg.nestedOpsHeading(decoded.subActions.length)}
+                    {msg.securityEvidenceHeading(materialFindings.length)}
                   </h2>
                 </div>
-                <div className="sub-calls-list">
-                  {decoded.subActions.map((sub, idx) => (
-                    <div className="sub-call" key={idx}>
-                      <span className="sub-call-index">
-                        {String(idx + 1).padStart(2, '0')}
-                      </span>
-                      <span>{sub.summary}</span>
-                    </div>
-                  ))}
-                </div>
-              </section>
-            )}
-
-            {/* Dynamically Decoded Arguments (Sourcify v2 / 4byte) */}
-            {decoded.decodedArgs && decoded.decodedArgs.length > 0 && (
-              <section className="findings-section">
-                <div className="section-header-row">
-                  <h2 className="section-eyebrow">
-                    {msg.decodedParamsHeading(decoded.decodedArgs.length)}
-                  </h2>
-                </div>
-                <div className="sub-calls-list">
-                  {decoded.decodedArgs.map((arg, idx) => (
-                    <div className="sub-call" key={idx}>
-                      <span>
-                        <strong>{arg.name}</strong>{' '}
-                        <span className="muted">({arg.type})</span>:{' '}
-                        <span className="mono">{arg.value}</span>
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </section>
-            )}
-
-            {/* Level 4: Deduplicated Security Findings (CRITICAL -> HIGH -> MEDIUM -> LOW -> INFO) */}
-            <section className="findings-section">
-              <div className="section-header-row">
-                <h2 className="section-eyebrow">
-                  {msg.securityEvidenceHeading(sortedFindings.length)}
-                </h2>
-              </div>
-
-              {sortedFindings.length === 0 ? (
-                <p className="muted" style={{ margin: 0, fontSize: 12 }}>
-                  {msg.noRiskRulesMatched}
-                </p>
-              ) : (
                 <div className="findings-stack">
-                  {sortedFindings.map((f, i) => {
+                  {materialFindings.map((f, i) => {
                     const locFinding = localizeFinding(f, locale);
                     return (
                       <div className={`finding-row finding-${f.severity}`} key={`${f.id}-${i}`}>
@@ -971,50 +1144,258 @@ function ReviewApp() {
                             <SeverityIcon severity={f.severity} size={15} />
                             <span className="finding-title">{locFinding.title}</span>
                           </div>
-                          <span className="sev-label">{msg.severityLabels[f.severity]}</span>
+                          <span className="sev-label">{getFindingBadgeLabel(f, locale)}</span>
                         </div>
                         <p className="finding-desc">{locFinding.explanation}</p>
                       </div>
                     );
                   })}
                 </div>
-              )}
-            </section>
+              </section>
+            )}
 
-            {/* Level 5: Always-Visible Analysis Scope + Progressive Technical Evidence */}
-            <section className="scope-privacy-block">
-              <p
-                className="scope-disclosure-line"
-                title={limitations.map((l) => localizeLimitation(l, locale)).join(' ')}
-              >
-                {msg.scopeSummaryLine}
-              </p>
-
-              <div className="tech-disclosure-bar">
-                <span className="privacy-exec-note">
-                  <LockPrivacyIcon size={12} />
-                  <span>{privacyExecutedLine}</span>
-                </span>
+            {/* Progressive Disclosure: Expandable Transaction Details + */}
+            {hasSecondaryDetails && (
+              <section className="details-disclosure-wrap">
                 <button
                   type="button"
-                  className="text-link-btn compact-only"
-                  onClick={() => setShowTechDrawer((prev) => !prev)}
-                  aria-expanded={showTechDrawer}
+                  className="details-disclosure-btn"
+                  aria-expanded={showTxDetails}
+                  onClick={() => setShowTxDetails((prev) => !prev)}
                 >
-                  <span>{showTechDrawer ? msg.hideTechProof : msg.showTechProof}</span>
-                  <PlusMinusIcon open={showTechDrawer} size={12} />
+                  <span className="details-disclosure-title-wrap">
+                    <span>{msg.txDetailsHeading}</span>
+                    <span className="details-hint">{msg.txDetailsHintDefault}</span>
+                  </span>
+                  <PlusMinusIcon open={showTxDetails} size={12} />
                 </button>
-              </div>
-
-              <div className="compact-only">
-                <div className={`drawer-grid ${showTechDrawer ? 'open' : ''}`}>
+                <div className={`drawer-grid ${showTxDetails ? 'open' : ''}`}>
                   <div className="drawer-inner">
-                    <div className="forensic-ledger" style={{ marginTop: 8 }}>
-                      {renderForensicKeyValueGrid()}
+                    <div className="details-drawer-card">
+                      {(Boolean(decoded.functionName) ||
+                        Boolean(contractAddr && !sameCounterpartyAndContract) ||
+                        Boolean(!onChain.rpcEnabled && currentAllowanceDisplay) ||
+                        Boolean(gasSummaryText) ||
+                        hasSecondaryDeadlines ||
+                        Boolean(nativeValueHuman && decoded.kind !== 'NATIVE_TRANSFER')) && (
+                        <div className="details-drawer-ledger">
+                          {decoded.functionName && (
+                            <div className="detail-row">
+                              <span className="detail-label">{msg.functionLabel}</span>
+                              <span className="detail-val mono">{decoded.functionName}</span>
+                            </div>
+                          )}
+                          {!onChain.rpcEnabled && currentAllowanceDisplay && (
+                            <div className="detail-row">
+                              <span className="detail-label">{msg.currentAllowanceLabel}</span>
+                              <span className="detail-val">{currentAllowanceDisplay}</span>
+                            </div>
+                          )}
+                          {contractAddr && !sameCounterpartyAndContract && (
+                            <div className="detail-row">
+                              <span className="detail-label">
+                                {knownContract?.symbol || onChain.tokenSymbol
+                                  ? msg.tokenContractLabel
+                                  : msg.interactingWithLabel}
+                              </span>
+                              <span className="detail-val">
+                                {knownContract && (
+                                  <span>{knownContract.name.split(' (')[0]} ·</span>
+                                )}
+                                <SplitAddress address={contractAddr} />
+                                <CopyButton
+                                  text={contractAddr}
+                                  title={msg.copyTitle(contractAddr)}
+                                />
+                              </span>
+                            </div>
+                          )}
+
+                          {gasSummaryText && (
+                            <div className="detail-row">
+                              <span className="detail-label">{gasRowLabel}</span>
+                              <span className="detail-val">{gasSummaryText}</span>
+                            </div>
+                          )}
+
+                          {decoded.kind === 'EIP2612_PERMIT' && (formattedSigExpiry || formattedExpiry) ? (
+                            <>
+                              <div className="detail-row">
+                                <span className="detail-label">{msg.sigSubmissionDeadlineLabel}</span>
+                                <span className="detail-val">{formattedSigExpiry ?? formattedExpiry}</span>
+                              </div>
+                              <div className="detail-row">
+                                <span className="detail-label">{msg.allowanceDurationLabel}</span>
+                                <span className="detail-val">
+                                  {decoded.isUnlimited
+                                    ? msg.untilRevokedValue
+                                    : msg.untilConsumedOrRevokedValue}
+                                </span>
+                              </div>
+                            </>
+                          ) : decoded.kind === 'PERMIT2_TRANSFER_FROM' &&
+                            (formattedSigExpiry || formattedExpiry) ? (
+                            <>
+                              <div className="detail-row">
+                                <span className="detail-label">{msg.sigSubmissionDeadlineLabel}</span>
+                                <span className="detail-val">{formattedSigExpiry ?? formattedExpiry}</span>
+                              </div>
+                              <div className="detail-row">
+                                <span className="detail-label">{msg.allowanceDurationLabel}</span>
+                                <span className="detail-val">{msg.oneTimeNonceTransferValue}</span>
+                              </div>
+                            </>
+                          ) : (decoded.kind === 'PERMIT2_SINGLE' ||
+                              decoded.kind === 'PERMIT2_BATCH') &&
+                            (formattedSigExpiry || formattedExpiry) ? (
+                            <>
+                              {formattedSigExpiry && (
+                                <div className="detail-row">
+                                  <span className="detail-label">{msg.sigSubmissionDeadlineLabel}</span>
+                                  <span className="detail-val">{formattedSigExpiry}</span>
+                                </div>
+                              )}
+                              {formattedExpiry && (
+                                <div className="detail-row">
+                                  <span className="detail-label">{msg.deadlineLabel}</span>
+                                  <span className="detail-val">{formattedExpiry}</span>
+                                </div>
+                              )}
+                            </>
+                          ) : formattedExpiry ? (
+                            <div className="detail-row">
+                              <span className="detail-label">{msg.deadlineLabel}</span>
+                              <span className="detail-val">{formattedExpiry}</span>
+                            </div>
+                          ) : isPersistentOnChainApproval ? (
+                            <div className="detail-row">
+                              <span className="detail-label">{msg.durationLabel}</span>
+                              <span className="detail-val">{msg.untilRevokedValue}</span>
+                            </div>
+                          ) : result.verdict === 'UNANALYZED' ? (
+                            <div className="detail-row">
+                              <span className="detail-label">{msg.durationLabel}</span>
+                              <span className="detail-val">{msg.unknownDurationValue}</span>
+                            </div>
+                          ) : null}
+
+                          {nativeValueHuman && decoded.kind !== 'NATIVE_TRANSFER' && (
+                            <div className="detail-row">
+                              <span className="detail-label">{msg.ethAttachedLabel}</span>
+                              <span className="detail-val">{nativeValueHuman}</span>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {decoded.subActions && decoded.subActions.length > 0 && (
+                        <div className="findings-section">
+                          <div className="section-header-row">
+                            <h2 className="section-eyebrow">
+                              {msg.nestedOpsHeading(decoded.subActions.length)}
+                            </h2>
+                          </div>
+                          <div className="sub-calls-list">
+                            {decoded.subActions.map((sub, idx) => (
+                              <div className="sub-call" key={idx}>
+                                <span className="sub-call-index">
+                                  {String(idx + 1).padStart(2, '0')}
+                                </span>
+                                <span>
+                                  {localizeActionSummary(sub, locale, (addr) =>
+                                    lookupKnownContract(addr, onChain.chainId),
+                                  )}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {decoded.decodedArgs && decoded.decodedArgs.length > 0 && (
+                        <div className="findings-section">
+                          <div className="section-header-row">
+                            <h2 className="section-eyebrow">
+                              {msg.decodedParamsHeading(decoded.decodedArgs.length)}
+                            </h2>
+                          </div>
+                          <div className="sub-calls-list">
+                            {decoded.decodedArgs.map((arg, idx) => (
+                              <div className="sub-call" key={idx}>
+                                <span>
+                                  <strong>{arg.name}</strong>{' '}
+                                  <span className="muted">({arg.type})</span>:{' '}
+                                  <span className="mono">{arg.value}</span>
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {secondaryFindings.length > 0 ? (
+                        <div className="secondary-findings-stack">
+                          {secondaryFindings.map((f, i) => {
+                            const locFinding = localizeFinding(f, locale);
+                            return (
+                              <div
+                                className={`finding-row finding-${f.severity}`}
+                                key={`${f.id}-sec-${i}`}
+                              >
+                                <div className="finding-head">
+                                  <div className="finding-title-wrap">
+                                    <SeverityIcon severity={f.severity} size={15} />
+                                    <span className="finding-title">{locFinding.title}</span>
+                                  </div>
+                                  <span className="sev-label">
+                                    {getFindingBadgeLabel(f, locale)}
+                                  </span>
+                                </div>
+                                <p className="finding-desc">{locFinding.explanation}</p>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ) : sortedFindings.length === 0 ? (
+                        <p className="muted" style={{ margin: 0, fontSize: 12 }}>
+                          {msg.noRiskRulesMatched}
+                        </p>
+                      ) : null}
                     </div>
                   </div>
                 </div>
+              </section>
+            )}
+
+            {/* Level 5: Expandable Technical Evidence + Calm Local Privacy Status */}
+            <section className="details-disclosure-wrap compact-only">
+              <button
+                type="button"
+                className="details-disclosure-btn"
+                onClick={() => setShowTechDrawer((prev) => !prev)}
+                aria-expanded={showTechDrawer}
+              >
+                <span>{msg.showTechProof}</span>
+                <PlusMinusIcon open={showTechDrawer} size={12} />
+              </button>
+              <div className={`drawer-grid ${showTechDrawer ? 'open' : ''}`}>
+                <div className="drawer-inner">
+                  <div className="forensic-ledger" style={{ marginTop: 8 }}>
+                    <p className="scope-disclosure-line">{msg.scopeSummaryLine}</p>
+                    {renderForensicKeyValueGrid()}
+                  </div>
+                </div>
               </div>
+            </section>
+
+            <section className="scope-privacy-block">
+              <span
+                className="privacy-exec-note"
+                title={limitations.map((l) => localizeLimitation(l, locale)).join(' ')}
+              >
+                <LockPrivacyIcon size={12} />
+                <span>{privacyCompactLine}</span>
+              </span>
             </section>
           </div>
 
@@ -1024,7 +1405,7 @@ function ReviewApp() {
               <div className="forensic-header">
                 <h2 className="forensic-title">{msg.technicalEvidenceHeading}</h2>
                 <span className="mono" style={{ fontSize: 11, color: 'var(--brand-link)' }}>
-                  {msg.sha256Frozen}
+                  {msg.sha256Frozen} · #{BUILD_ID}
                 </span>
               </div>
               {renderForensicKeyValueGrid()}
@@ -1053,13 +1434,15 @@ function ReviewApp() {
           <div className={`btn-row ${isPolicyBlocked ? 'btn-row-single' : ''}`}>
             <button
               type="button"
-              className={isUnderstood && !isPolicyBlocked ? 'btn-block-calm' : 'btn-block-danger'}
+              className={requiresDangerRecommendation ? 'btn-block-danger' : 'btn-block-calm'}
               disabled={submitting}
               onClick={() => submitDecision('BLOCK')}
             >
-              {isUnderstood && !isPolicyBlocked
-                ? msg.blockRequestCalm
-                : msg.blockRequestRecommended}
+              {requiresDangerRecommendation
+                ? msg.blockRequestRecommended
+                : isPermissionNotice || result.verdict === 'REVIEW_NEEDED'
+                  ? msg.cancelBlockNeutral
+                  : msg.blockRequestCalm}
             </button>
             {!isPolicyBlocked && (
               <button

@@ -1,9 +1,13 @@
 # Approval Lens `v0.6.0-rc.1` — Mainnet Release Readiness Assessment
 
-**Date:** December 15, 2026
-**Release Candidate:** `v0.6.0-rc.1` (`Approval Lens — Mainnet RC`)
-**Branch:** `feat/mainnet-rc` *(frozen Sepolia RC `v0.5.0-rc.1` preserved untouched on `main` @ `53097c4` & tag `v0.5.0-rc.1`, plus `release/approval-lens-v0.5.0-rc.1.zip`)*
-**Distribution Status:** **Mainnet Release Candidate Built & Verified Offline/E2E — Ready for Independent Security Review & Controlled Founder Acceptance (Not Yet Publicly Distributed)**
+**December 18, 2026 · Local review only**
+`feat/mainnet-rc` · build `#48cd1b57` · 262,339-byte ZIP · SHA-256 `0069b2ba9f6e736cea44f659a750a158cf441e0ce1b88b6204f9226614ec7d5e`
+
+Typecheck, 114 unit tests, 64 historical verdicts, 22 calibration cases and 28 browser tests passed. All three build targets compiled. The production dependency audit reported zero known vulnerabilities. Packaging reproduced the same ZIP twice and the fresh-profile verifier passed. Frozen `main` and `v0.5.0-rc.1` remain at `53097c4`.
+
+The [founder report](../FOUNDER_FINE_TUNING_REPORT.md) records Test 10 separately. See the [founder checklist](../FOUNDER_ACCEPTANCE_CHECKLIST.md) and [current release blockers](../KNOWN_LIMITATIONS.md), including review of multi-token Permit2 summaries. No publication or distribution.
+
+The sections below retain the previous candidate's engineering record. The current [architecture](ARCHITECTURE.md) and [calibration results](CALIBRATION_BENCHMARK.md) supersede earlier descriptions of allowance deadlines, static route coverage and permission notices.
 
 ---
 
@@ -18,6 +22,11 @@ Every issue observed during personal Sepolia testing was investigated in source 
 | **3. Unknown interaction showed zero address (`0x0000…0000`)** | **Confirmed payload origin (not synthesized by Approval Lens):** Grep & source audit proved Approval Lens never substitutes `0x0000…0000` (`shortAddr(undefined)` returns `'unknown'`). Zero addresses only appeared when present in the original `tx.to` / RPC field. | Added `ZERO_ADDRESS_INTERACTION` rule in `analyzer.ts` (`CRITICAL` on value/token burns, `HIGH` on explicit `tx.to === 0x0000…0000`), explicitly clarifying the zero address came from the request payload itself (excluding Seaport native-token `0x000…000` sentinels). |
 | **4. Recipient and target contract rows were redundant** | `decodeTransaction` set both `targetContract` and `recipient` to `tx.to` on native transfers, and `review/main.tsx` rendered both rows identically (`Recipient: 0x061b…C3aD` + `Target contract: 0x061b…C3aD`). | Added `sameCounterpartyAndContract` / `sameNativeTargetAndRecipient` deduplication in `review/main.tsx` so identical address rows are collapsed cleanly without losing contract labels on token/protocol calls. |
 | **5. Gas costs & unavailable fee estimates uncommunicated** | Gas limit (`gas`), `maxFeePerGas`, `maxPriorityFeePerGas`, and `gasPrice` were ignored, giving no indication when fees were omitted (`wallet_estimated`) or maliciously inflated. | Added `extractTxGasEstimate` (`dapp_supplied` max cap calculation vs explicit `"Estimated by wallet"` disclosure) in `calldata.ts` + UI rows in `review/main.tsx`, plus `EXCESSIVE_GAS_FEE` (`HIGH`) detection on abusive gas fee caps (`>= 0.05` native or `>= 500 gwei`). |
+
+### MetaMask Connect / `CAIP-348` Acceptance Finding Resolved (`app.uniswap.org` Arbitrum Swap)
+- **Root Cause Confirmed:** Manual acceptance testing on official `app.uniswap.org` (Arbitrum One `USDC -> ETH`) revealed MetaMask opening directly with `"Includes 3 transactions"` and `"Switching to Smart account"` (`< 1 of 2 >`) while Approval Lens showed `0` reviewed requests. Inspection of MetaMask `v13.60.0.0` (`caip294:wallet_announce` / `caip-348`) and Uniswap's `@wagmi/connectors` (`metaMaskSDK`) + `@metamask/connect-evm` / `@metamask/connect-multichain` client confirmed that Uniswap deduplicates its MetaMask wallet option onto the SDK multichain connector rather than `window.ethereum` / `EIP-6963`, sending `wallet_invokeMethod` (`{ scope: 'eip155:42161', request: { method: 'wallet_sendCalls', params: [...] } }`) over `chrome.runtime.connect(metamaskExtensionId)` (`caip-348`) or `window.postMessage` (`metamask-contentscript` / `metamask-multichain-provider`).
+- **Fix & Regression Coverage:** Added [src/inpage/multichainTransport.ts](../src/inpage/multichainTransport.ts) and transport hooks in [src/inpage/index.ts](../src/inpage/index.ts) covering `chrome.runtime.connect`, `chrome.runtime.sendMessage`, and `window.postMessage` (`metamask-multichain-provider` and unapproved `metamask-provider` frames), propagating `batchChainIdHex` into `decodeWalletSendCalls` sub-actions, gating pre-approved `wrapProvider` forwards with single-use `canonicalJson` credits, and verifying against both Playwright CI (`tests/multichain-transport.test.ts`, `e2e/mainnet.spec.ts`) and co-loaded real MetaMask `v13.60.0.0`.
+- **Wallet-Internal Boundary:** Approval Lens intercepts the dApp's `wallet_sendCalls` batch *before* MetaMask receives it; MetaMask's internal **EIP-7702 `"Switching to Smart account"`** upgrade handling or paired internal confirmation UI (`< 1 of 2 >`) occurs inside MetaMask's own extension pipeline after handoff and cannot be separately intercepted at the page boundary.
 
 ---
 
@@ -36,28 +45,28 @@ Every issue observed during personal Sepolia testing was investigated in source 
 The following limitations and gates **must remain visible** rather than hidden behind passing offline tests:
 
 ### Pre-Distribution Blockers & Required Human Acceptance
-1. **Unverified Live Mainnet Wallet & Real-dApp Co-Loading Run:** By strict project constraints, no live Mainnet transactions were signed or broadcast and no funded wallets were accessed during migration. Controlled founder manual testing against live **Uniswap, Aave, Lido, CoW Swap, Revoke.cash, and bridge** frontends with real MetaMask/Rabby (inspecting & rejecting, or testing small personal amounts under founder control) + an independent security review remain mandatory before external release.
-2. **Wallet Matrix Scope:** Provider hooks follow `EIP-1193` and `EIP-6963`, but only MetaMask (`v13.60.0.0`) has historical real-extension co-loading evidence (on `v0.5.0-rc.1`). Rabby, Coinbase Wallet, and Rainbow have not undergone dedicated real-extension runs.
+1. **Live Mainnet Wallet & Real-dApp Re-Validation After CAIP-348 Fix:** By strict project constraints, no live Mainnet transactions were signed or broadcast and no funded wallets were accessed during verification. Re-running controlled founder acceptance on **Uniswap (Arbitrum swap), Aave, Lido, CoW Swap, Revoke.cash, and bridge** frontends against the updated `v0.6.0-rc.1` ZIP (`8c785c84...`) plus an independent security review remain mandatory before external release.
+2. **Wallet Matrix Scope:** `EIP-1193`, `EIP-6963`, and `CAIP-348` / MetaMask Connect multichain transports were verified with `v0.6.0-rc.1` alongside unpacked MetaMask (`v13.60.0.0`) using an unfunded ephemeral profile. Rabby, Coinbase Wallet, and Rainbow have not undergone dedicated real-extension co-loading runs.
 
 ### Structural Architectural Limitations
 1. **No Full EVM Execution Simulation / Trace Diffing:** Approval Lens performs static ABI/schema decoding, local reputation matching, and opt-in read-only RPC/Sourcify checks. It **cannot** predict arbitrary internal state mutations, oracle manipulation, sandwich slippage, or custom contract backdoors (`UNDERSTOOD` never means `"100% Safe"`).
-2. **Shared `MAIN`-World Provider Boundary:** `inpage.js` captures intrinsics and pairs a private `MessageChannel` at `document_start`, yet web page scripts and wallet providers share the page's `MAIN` JS context. A custom dApp speaking a proprietary wallet stream directly (bypassing `EIP-1193`/`EIP-6963`) bypasses Approval Lens pre-review (though the wallet extension itself still prompts).
+2. **Shared `MAIN`-World Provider & Wallet-Internal Boundary:** `inpage.js` captures intrinsics, pairs a private `MessageChannel`, and wraps `EIP-1193`, `EIP-6963`, `chrome.runtime.connect`/`sendMessage` (`CAIP-348`), and `metamask-contentscript` `window.postMessage` streams at `document_start`. However, an unrelated proprietary transport or **wallet-internal** extension operations initiated inside the wallet's own UI (such as MetaMask's internal EIP-7702 `"Switching to Smart account"` upgrade confirmation attached during atomic `wallet_sendCalls` processing) fall outside dApp-to-provider interception (though the wallet extension itself still prompts).
 3. **Static Offline Phishing Intelligence Freshness:** `reputation.json` (`2026.12.15-mainnet-v1`) and `community-domains.json` (`2,500` entries synced `2026-11-24`) are build-time static snapshots (`0` background auto-updates for privacy). Zero-day domains/addresses rely on structural risk heuristics rather than blocklists until the next release/sync.
 4. **Protocol Decode Depth:** Complex multi-step router commands inside `UniversalRouter.execute(bytes commands, ...)` display command count and deadline locally; full inner swap path decoding still depends on contract simulation or opt-in inspection.
 
 ---
 
-## 4. Verification Results (`v0.6.0-rc.1` Mainnet RC)
+## 4. Historical verification results (`v0.6.0-rc.1` Mainnet RC — Build `#2fea2970`)
 
-Run after all code changes on December 15, 2026 (plus full verification re-confirmed after packaging script update):
+Run after financial-centerpiece hierarchy refinements (`VALUE SENT TO CONTRACT` focal numeric layout + muted output context, moving Solidity function signatures into `Transaction details +`, separating `Contract`/`Address`/`Reputation`/`Permissions`, and matching full-width `Technical evidence +`), risk communication clarity refinements (`countSecurityThreatFindings`, qualified plain-language verdict headlines, and explicit partial-analysis conclusions across `EN`/`PT-BR`/`ES`), canonical Universal Router sync, `Commands.sol` static decoding, `REVIEW_NEEDED` neutral CTA alignment, Progressive Disclosure (`Transaction details +`), `UNCONFIRMED_PARTIAL` exposure disclosure, and gas-limit vs. fee-cap distinction:
+- **Frozen Sepolia RC Integrity (`release/SHA256SUMS.txt`):** `approval-lens-v0.5.0-rc.1.zip: OK`
 - **TypeScript (`npm run typecheck`):** Passed (`0` errors)
-- **Vitest (`npm test`):** **86/86 passed** across `8` test files (including `tests/mainnet-migration.test.ts`)
-- **64-Fixture Benchmark (`npm run benchmark`):** **64/64 exact verdict matches** (`0/32` silent misses, `0/26` benign false alarms)
+- **Vitest (`npm test`):** **99/99 passed** across `10` test files (including `tests/calibration.test.ts`, `tests/mainnet-migration.test.ts`, and `tests/multichain-transport.test.ts`)
+- **64-Fixture Baseline Benchmark (`npm run benchmark`):** **64/64 exact verdict matches** (`0/32` silent misses, `0/26` benign false alarms)
+- **4-Strata Calibration Benchmark (`npm run benchmark:calibration`):** **18/18 passed** (`4/4` legitimate broad-permission DeFi `PERMISSION_NOTICE`, `0/5` dangerous misses)
 - **Production Dependencies (`npm audit --omit=dev`):** **`0` vulnerabilities**
-- **Triple-Target Builds (`npm run build`):** Built `--dev` (`dist/`), `--beta` (`dist-beta/`), and `--mainnet` (`dist-mainnet/`) cleanly
-- **Playwright MV3 E2E (`npm run test:e2e`):** **19/19 passed** (`7/7` `beta.spec.ts` + `9/9` `extension.spec.ts` + `3/3` `mainnet.spec.ts`)
-- **Deterministic Packaging & Fresh-Profile Verification (`npm run verify:mainnet`):** **Passed**
-  - **Archive Location:** `release-mainnet/approval-lens-v0.6.0-rc.1-mainnet.zip` (`228,755` bytes, `16` audited files)
-  - **Checksum File (`release-mainnet/SHA256SUMS.txt`):** `49a31fd773e1d04acbdb52c668d49ae6e690361025690457dc36d99a96fa4a80`
+- **Triple-Target Builds (`npm run build`):** Built `--dev` (`dist/`), `--beta` (`dist-beta/`), and `--mainnet` (`dist-mainnet/`, build `#2fea2970`) cleanly
+- **Playwright MV3 E2E (`npm run test:e2e`):** **22/22 passed** (`7/7` `beta.spec.ts` + `9/9` `extension.spec.ts` + `6/6` `mainnet.spec.ts`, including Arbitrum Uniswap `PERMISSION_NOTICE` & Ethereum `UniversalRouter v2.1.2` `ETH -> USDC` Financial Centerpiece, Progressive Disclosure & Risk Communication)
+- **Account-Context Investigation Note (`app.uniswap.org` Arbitrum Screenshot):** Confirmed `app.uniswap.org` submitted `wallet_sendCalls` with a sender different from the account visible in MetaMask’s paused Home view. Added `SIGNER_CONTEXT_MISMATCH` (`MEDIUM`) and CAIP-25 scope-account change interrupts (`src/inpage/index.ts`) for any genuine signer/account conflict.
+- **Deterministic Packaging & Fresh-Profile Verification (`npm run verify:mainnet`):** **Passed** (`release-mainnet/approval-lens-v0.6.0-rc.1-mainnet.zip`, `249,588` bytes, `16` audited files, build `#2fea2970`, `SHA-256: 62180b6e33de92b744f13f4686dca1d05f85fd4cd636bd88a57762cf1a5b93e8`, `permissions: ["storage"]`)
   - **Manifest Permissions / CSP:** `["storage"]` only (`0` `host_permissions`), `script-src 'self'; object-src 'none'; base-uri 'none';`
-  - **Fresh-Profile Checks:** Onboarding (`Continue` disabled until ack -> `Mainnet & L2 protection enabled`), Polygon PoS `0.0000001 POL` micro-transfer formatting, non-duplicate `Recipient` + `Max gas fee` (`Estimated by wallet`), and `0x60806040` `CONTRACT_DEPLOYMENT` detection.

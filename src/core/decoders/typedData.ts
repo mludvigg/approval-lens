@@ -25,7 +25,7 @@ export interface TypedDataDecodeOutput {
 
 function parseBigIntSafe(value: unknown): bigint | null {
   if (typeof value === 'bigint') return value;
-  if (typeof value === 'number' && Number.isFinite(value)) return BigInt(Math.trunc(value));
+  if (typeof value === 'number' && Number.isSafeInteger(value)) return BigInt(value);
   if (typeof value === 'string' && value.trim().length > 0) {
     try {
       return BigInt(value.trim());
@@ -99,7 +99,8 @@ export function decodeTypedData(params: unknown[]): TypedDataDecodeOutput {
   ) {
     const spender = msg.spender;
     const owner = typeof msg.owner === 'string' ? msg.owner : undefined;
-    const deadline = msg.deadline !== undefined ? String(msg.deadline) : undefined;
+    const deadline = (typeof msg.allowed === 'boolean' ? msg.expiry : msg.deadline);
+    const submission = deadline !== undefined ? String(deadline) : undefined;
 
     // DAI-style Permit uses `allowed: true/false` (unlimited if true)
     if (typeof msg.allowed === 'boolean') {
@@ -115,18 +116,24 @@ export function decodeTypedData(params: unknown[]): TypedDataDecodeOutput {
           tokenAddress: verifyingContract,
           owner,
           spender,
-          deadline,
+          sigDeadline: submission === '0' ? ((1n << 256n) - 1n).toString() : submission,
+          allowanceScope: 'persistent_erc20',
           approved: msg.allowed,
           isUnlimited: msg.allowed,
           summary: msg.allowed
-            ? `Gasless Permit: grant UNLIMITED spending rights to ${shortAddr(spender)}`
+            ? `Gasless Permit: authorize ${shortAddr(spender)} for UNLIMITED spending (ongoing once submitted)`
             : `Gasless Permit: revoke spending rights for ${shortAddr(spender)}`,
         },
       };
     }
 
     const val = parseBigIntSafe(msg.value);
-    const unlimited = val !== null ? isUnlimitedAmount(val, 256) : false;
+    if (val === null || val < 0n || val >= 1n << 256n) {
+      return { domainChainId, verifyingContract, domainName, primaryType,
+        decoded: { kind: 'TYPED_DATA_GENERIC', targetContract: verifyingContract, spender,
+          summary: 'Cannot verify permit amount' } };
+    }
+    const unlimited = isUnlimitedAmount(val, 256);
     return {
       domainChainId,
       verifyingContract,
@@ -140,11 +147,12 @@ export function decodeTypedData(params: unknown[]): TypedDataDecodeOutput {
         owner,
         spender,
         amountRaw: val !== null ? val.toString() : String(msg.value),
-        deadline,
+        sigDeadline: submission,
+        allowanceScope: 'persistent_erc20',
         isUnlimited: unlimited,
         summary: unlimited
-          ? `Gasless EIP-2612 Permit: grant UNLIMITED token approval to ${shortAddr(spender)}`
-          : `Gasless EIP-2612 Permit: approve ${shortAddr(spender)} for ${val !== null ? val.toString() : String(msg.value)} raw units`,
+          ? `Gasless EIP-2612 Permit: authorize ${shortAddr(spender)} for UNLIMITED token spending (ongoing once submitted)`
+          : `Gasless EIP-2612 Permit: authorize ${shortAddr(spender)} to spend up to ${val !== null ? val.toString() : String(msg.value)} raw units`,
       },
     };
   }
@@ -159,11 +167,13 @@ export function decodeTypedData(params: unknown[]): TypedDataDecodeOutput {
     const details = msg.details as Record<string, unknown>;
     const token = typeof details.token === 'string' ? details.token : undefined;
     const amount = parseBigIntSafe(details.amount);
+    if (amount === null || amount < 0n || amount >= 1n << 160n) {
+      return { domainChainId, verifyingContract, domainName, primaryType,
+        decoded: { kind: 'TYPED_DATA_GENERIC', targetContract: verifyingContract, spender: msg.spender,
+          summary: 'Cannot verify Permit2 amount' } };
+    }
     const expiration = details.expiration !== undefined ? String(details.expiration) : undefined;
     const sigDeadline = msg.sigDeadline !== undefined ? String(msg.sigDeadline) : undefined;
-    // Primary deadline shown to user MUST be the allowance expiration (`details.expiration`),
-    // NOT `sigDeadline` — otherwise a 5-minute `sigDeadline` hides an eternal `MAX_UINT48` allowance!
-    const effectiveAllowanceDeadline = expiration ?? sigDeadline;
     const unlimited = amount !== null ? isUnlimitedAmount(amount, 160) : false;
 
     return {
@@ -176,10 +186,12 @@ export function decodeTypedData(params: unknown[]): TypedDataDecodeOutput {
         functionName: 'Permit2.PermitSingle',
         targetContract: verifyingContract,
         tokenAddress: token,
+        owner: signerAddress,
         spender: msg.spender,
         amountRaw: amount !== null ? amount.toString() : String(details.amount ?? ''),
-        deadline: effectiveAllowanceDeadline,
+        deadline: expiration,
         sigDeadline,
+        allowanceScope: 'time_bounded_permit2',
         isUnlimited: unlimited,
         summary: unlimited
           ? `Gasless Permit2 signature: grant UNLIMITED allowance on ${shortAddr(token)} to ${shortAddr(msg.spender)}`
@@ -210,6 +222,9 @@ export function decodeTypedData(params: unknown[]): TypedDataDecodeOutput {
         spender: msg.spender as string,
         amountRaw: amt?.toString(),
         deadline: itemExp,
+        allowanceScope: 'time_bounded_permit2',
+        targetContract: verifyingContract,
+        sigDeadline: msg.sigDeadline !== undefined ? String(msg.sigDeadline) : undefined,
         isUnlimited: unl,
         summary: unl
           ? `UNLIMITED Permit2 allowance for token ${shortAddr(token)}`
@@ -233,28 +248,33 @@ export function decodeTypedData(params: unknown[]): TypedDataDecodeOutput {
         kind: 'PERMIT2_BATCH',
         functionName: 'Permit2.PermitBatch',
         targetContract: verifyingContract,
+        owner: signerAddress,
         spender: msg.spender,
         isUnlimited: hasUnlimited,
-        deadline: batchMaxExpiration !== null ? batchMaxExpiration.toString() : sigDeadline,
+        deadline: batchMaxExpiration !== null ? batchMaxExpiration.toString() : undefined,
         sigDeadline,
+        allowanceScope: 'time_bounded_permit2',
         subActions,
         summary: `Gasless Permit2 BATCH signature approving ${items.length} token(s) to ${shortAddr(msg.spender)}`,
       },
     };
   }
 
-  // 4. Uniswap Permit2 — PermitTransferFrom / PermitBatchTransferFrom
+  // 4. Uniswap Permit2 — PermitTransferFrom / PermitBatchTransferFrom (SignatureTransfer: one-time nonce-bound transfer, NOT an ongoing standing allowance)
   if (
     (primaryType === 'PermitTransferFrom' || primaryType === 'PermitBatchTransferFrom') &&
     typeof msg.spender === 'string'
   ) {
     const permitted = msg.permitted as Record<string, unknown> | Record<string, unknown>[] | undefined;
-    const token =
-      permitted && !Array.isArray(permitted) && typeof permitted.token === 'string'
-        ? permitted.token
-        : undefined;
-    const amount =
-      permitted && !Array.isArray(permitted) ? parseBigIntSafe(permitted.amount) : null;
+    const items = Array.isArray(permitted) ? permitted : permitted ? [permitted] : [];
+    const first = items[0];
+    const token = first && typeof first.token === 'string' ? first.token : undefined;
+    const amount = first ? parseBigIntSafe(first.amount) : null;
+    const hasUnlimited = items.some((it) => {
+      const a = parseBigIntSafe(it?.amount);
+      return a !== null && isUnlimitedAmount(a, 256);
+    });
+    const subDeadline = msg.deadline !== undefined ? String(msg.deadline) : undefined;
 
     return {
       domainChainId,
@@ -266,10 +286,15 @@ export function decodeTypedData(params: unknown[]): TypedDataDecodeOutput {
         functionName: `Permit2.${primaryType}`,
         targetContract: verifyingContract,
         tokenAddress: token,
+        owner: signerAddress,
         spender: msg.spender,
         amountRaw: amount?.toString(),
-        deadline: msg.deadline !== undefined ? String(msg.deadline) : undefined,
-        summary: `Gasless Permit2 signature-based token transfer authorized to ${shortAddr(msg.spender)}`,
+        isUnlimited: hasUnlimited,
+        sigDeadline: subDeadline,
+        allowanceScope: 'one_time_permit2_transfer',
+        summary: hasUnlimited
+          ? `Gasless Permit2 one-time SignatureTransfer authorizing UNLIMITED pull by ${shortAddr(msg.spender)}`
+          : `Gasless Permit2 one-time SignatureTransfer (${items.length > 1 ? `${items.length} tokens` : `${amount?.toString() ?? 'unknown'} raw units`}) by ${shortAddr(msg.spender)}`,
       },
     };
   }

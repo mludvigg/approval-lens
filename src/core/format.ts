@@ -1,6 +1,6 @@
 import { formatUnits } from 'viem';
-import { shortAddr } from './decoders/calldata';
-import { getMessages } from './i18n';
+import { isUnlimitedAmount, shortAddr } from './decoders/calldata';
+import { getMessages, localizeActionSummary } from './i18n';
 import { formatNetworkDisplayName, getNativeCurrencySymbol } from './networks';
 import { checkMaliciousAddress, lookupKnownContract } from './reputation';
 import type {
@@ -43,7 +43,7 @@ export function formatTokenAmount(
   if (decimals !== undefined) {
     try {
       const formatted = formatUnits(BigInt(raw), decimals);
-      const clean = addThousandsSeparators(formatted);
+      const clean = addThousandsSeparators(formatted, locale);
       const base = `${clean}${symbol ? ` ${symbol}` : ''}`;
       return includeRaw ? `${base} (raw: ${raw})` : base;
     } catch {
@@ -53,32 +53,24 @@ export function formatTokenAmount(
   return `${raw} ${msg.rawUnitsWord}`;
 }
 
-function addThousandsSeparators(numStr: string): string {
+function addThousandsSeparators(numStr: string, locale: Locale = 'en'): string {
   const [intPart, fracPart] = numStr.split('.');
-  const formattedInt = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  const thousandsSep = locale === 'en' ? ',' : '.';
+  const decimalSep = locale === 'en' ? '.' : ',';
+  const formattedInt = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, thousandsSep);
   if (!fracPart) return formattedInt;
 
-  // Never silently truncate non-zero micro-amounts (< 0.000001) down to "0"
-  let sliceLen = 6;
-  if (intPart === '0' && /^0{4,}/.test(fracPart)) {
-    const firstNonZero = fracPart.search(/[1-9]/);
-    if (firstNonZero !== -1) {
-      sliceLen = Math.min(fracPart.length, firstNonZero + 4);
-    }
-  }
-
-  const trimmedFrac = fracPart.slice(0, sliceLen).replace(/0+$/, '');
-  return trimmedFrac ? `${formattedInt}.${trimmedFrac}` : formattedInt;
+  return `${formattedInt}${decimalSep}${fracPart}`;
 }
 
-const YEAR_2100_UNIX_SECONDS = 4102444800n;
+const MAX_UINT48 = (1n << 48n) - 1n;
+const MAX_UINT256 = (1n << 256n) - 1n;
 
 export function parseDeadlineEpochSeconds(deadline?: string): bigint | null {
   if (!deadline || !deadline.trim()) return null;
   try {
     const val = BigInt(deadline.trim());
-    if (val <= 0n) return 0n;
-    return val > 1_000_000_000_000n && val < 4_102_444_800_000n ? val / 1000n : val;
+    return val < 0n || val > MAX_UINT256 ? null : val;
   } catch {
     return null;
   }
@@ -88,39 +80,145 @@ export function isDeadlineExpired(deadline?: string, nowMs: number = Date.now())
   const seconds = parseDeadlineEpochSeconds(deadline);
   if (seconds === null) return false;
   if (seconds <= 0n) return true;
-  if (seconds >= YEAR_2100_UNIX_SECONDS) return false;
   const nowSec = BigInt(Math.floor(nowMs / 1000));
   return seconds < nowSec;
+}
+
+function formatRelativeDuration(diffSec: bigint, locale: Locale, isPast: boolean): string {
+  const abs = diffSec < 0n ? -diffSec : diffSec;
+  let qty: string;
+  if (abs < 60n) {
+    qty = locale === 'en' ? '<1m' : '<1 min';
+  } else if (abs < 3600n) {
+    const m = abs / 60n;
+    qty = locale === 'en' ? `${m}m` : `${m} min`;
+  } else if (abs < 86400n) {
+    const h = abs / 3600n;
+    qty = `${h}h`;
+  } else if (abs < 31536000n) {
+    const d = abs / 86400n;
+    qty = `${d}d`;
+  } else {
+    const y = abs / 31536000n;
+    qty = locale === 'en' ? `~${y}y` : locale === 'pt-BR' ? `~${y}a` : `~${y}a`;
+  }
+
+  if (isPast) {
+    if (locale === 'pt-BR') return `Expirado há ${qty}`;
+    if (locale === 'es') return `Expirado hace ${qty}`;
+    return `Expired ${qty} ago`;
+  }
+  if (locale === 'pt-BR') return `em ${qty}`;
+  if (locale === 'es') return `en ${qty}`;
+  return `in ${qty}`;
 }
 
 export function formatDeadline(
   deadline?: string,
   locale: Locale = 'en',
   nowMs: number = Date.now(),
+  includeRelative = false,
 ): string {
   if (!deadline || !deadline.trim()) return '—';
   const msg = getMessages(locale);
   const trimmed = deadline.trim();
   const seconds = parseDeadlineEpochSeconds(trimmed);
-  if (seconds === null) return trimmed;
-  if (seconds <= 0n) return msg.immediateExpired;
-  if (seconds >= YEAR_2100_UNIX_SECONDS) {
-    return msg.neverExpires;
+  if (seconds === MAX_UINT48 || seconds === MAX_UINT256) return msg.neverExpires;
+  if (seconds === null || seconds > 8640000000000n) {
+    return locale === 'pt-BR' ? 'Data inválida ou fora do intervalo'
+      : locale === 'es' ? 'Fecha no válida o fuera de rango' : 'Invalid or out-of-range date';
   }
+  if (seconds === 0n) return msg.immediateExpired;
   const date = new Date(Number(seconds) * 1000);
   if (Number.isNaN(date.getTime())) return trimmed;
   const intlLocale = locale === 'en' ? 'en-US' : locale;
-  const formatted = new Intl.DateTimeFormat(intlLocale, {
+  const datePart = new Intl.DateTimeFormat(intlLocale, {
     month: 'short',
     day: 'numeric',
     year: 'numeric',
     timeZone: 'UTC',
   }).format(date);
+  const timePart = new Intl.DateTimeFormat('en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: seconds % 60n ? '2-digit' : undefined,
+    hour12: false,
+    timeZone: 'UTC',
+  }).format(date);
+  const formatted = `${datePart}, ${timePart} UTC`;
 
-  const expiredTag = locale === 'en' ? 'Expired' : 'Expirado';
-  return seconds < BigInt(Math.floor(nowMs / 1000))
-    ? `${formatted} (${expiredTag})`
-    : formatted;
+  const nowSec = BigInt(Math.floor(nowMs / 1000));
+  if (seconds < nowSec) {
+    return `${formatted} (${formatRelativeDuration(nowSec - seconds, locale, true)})`;
+  }
+  if (includeRelative) {
+    return `${formatted} (${formatRelativeDuration(seconds - nowSec, locale, false)})`;
+  }
+  return formatted;
+}
+
+export function formatPermit2Expiration(raw: string | undefined, locale: Locale): string {
+  if (!raw) return getMessages(locale).unknownDurationValue;
+  if (raw === '0') return locale === 'pt-BR' ? 'No bloco de execução' :
+    locale === 'es' ? 'En el bloque de ejecución' : 'At the execution block timestamp';
+  const seconds = parseDeadlineEpochSeconds(raw);
+  if (seconds === null || seconds > MAX_UINT48) return getMessages(locale).unknownDurationValue;
+  return formatDeadline(raw, locale);
+}
+
+export function formatCurrentOnChainAllowance(
+  result: InspectionResult,
+  locale: Locale = 'en',
+): string | null {
+  const { decoded, onChain } = result;
+  const isTokenAllowanceRequest =
+    decoded.kind === 'ERC20_APPROVE' ||
+    decoded.kind === 'ERC20_INCREASE_ALLOWANCE' ||
+    decoded.kind === 'ERC20_DECREASE_ALLOWANCE' ||
+    decoded.kind === 'EIP2612_PERMIT';
+  if (!isTokenAllowanceRequest || decoded.allowanceScope === 'time_bounded_permit2') return null;
+
+  if (!onChain.rpcEnabled) {
+    if (locale === 'pt-BR') return 'Não consultada (modo local)';
+    if (locale === 'es') return 'No consultado (modo local)';
+    return 'Not queried (local-only mode)';
+  }
+
+  if (onChain.currentAllowanceRaw === undefined) {
+    if (locale === 'pt-BR') return 'Indisponível (consulta RPC falhou ou não suportada)';
+    if (locale === 'es') return 'No disponible (falló la consulta RPC o no soportada)';
+    return 'Unavailable (RPC query failed or unsupported)';
+  }
+
+  try {
+    const rawBig = BigInt(onChain.currentAllowanceRaw);
+    const sym =
+      onChain.tokenSymbol ??
+      lookupKnownContract(onChain.allowanceToken ?? decoded.tokenAddress, onChain.chainId)?.symbol;
+    const dec =
+      onChain.tokenDecimals ??
+      lookupKnownContract(onChain.allowanceToken ?? decoded.tokenAddress, onChain.chainId)?.decimals;
+    if (rawBig === 0n) {
+      const zeroStr = `0${sym ? ` ${sym}` : ''}`;
+      if (locale === 'pt-BR') return `${zeroStr} (nenhuma ativa)`;
+      if (locale === 'es') return `${zeroStr} (ninguno activo)`;
+      return `${zeroStr} (none active)`;
+    }
+    const unlim = isUnlimitedAmount(rawBig, 256);
+    const formatted = formatTokenAmount(
+      onChain.currentAllowanceRaw,
+      dec,
+      sym,
+      unlim,
+      false,
+      locale,
+    );
+    if (locale === 'pt-BR') return `${formatted} (já ativa on-chain)`;
+    if (locale === 'es') return `${formatted} (ya activo on-chain)`;
+    return `${formatted} (currently active on-chain)`;
+  } catch {
+    return onChain.currentAllowanceRaw;
+  }
 }
 
 function describeActor(
@@ -134,6 +232,28 @@ function describeActor(
   const known = lookupKnownContract(address, chainId);
   if (known) return `${known.name} (${shortAddr(address)})`;
   return shortAddr(address);
+}
+
+export function collectBridgeActions(action: DecodedAction): DecodedAction[] {
+  return [action, ...collectNestedActions(action)].filter(a => a.bridgeDetails);
+}
+
+function routeLimitations(action: DecodedAction, locale: Locale): string {
+  const all = [action, ...collectNestedActions(action)];
+  const v4 = all.some(a => a.functionName === 'V4_SWAP');
+  const partial = all.some(a => a.unsupportedCommands?.length);
+  const bridge = all.some(a => a.bridgeDetails);
+  if (!partial && !bridge) return '';
+  const prefix = v4 ? 'Uniswap V4 · ' : '';
+  const unresolved = locale === 'pt-BR' ? 'Comandos internos não foram verificados. O resultado não foi simulado.'
+    : locale === 'es' ? 'Algunos comandos no fueron verificados. El resultado no fue simulado.'
+    : 'Internal commands were not verified. The outcome was not simulated.';
+  const destination = bridge
+    ? (locale === 'pt-BR' ? 'Depósito via ponte solicitado. Entrega não confirmada.' : locale === 'es'
+      ? 'Depósito por puente solicitado. Entrega sin confirmar.' : 'Bridge deposit requested. Delivery unconfirmed.')
+    : (locale === 'pt-BR' ? 'Rota e rede de destino não verificadas.' : locale === 'es'
+      ? 'Ruta y red de destino sin verificar.' : 'Route and destination network unverified.');
+  return prefix + (partial ? unresolved + ' ' : '') + destination;
 }
 
 export function buildPlainEnglishSummary(
@@ -160,12 +280,52 @@ export function buildPlainEnglishSummary(
     chainId,
   );
   const expiry = decoded.deadline ? formatDeadline(decoded.deadline, locale) : null;
+  if (decoded.kind === 'EIP2612_PERMIT') {
+    const submission = decoded.sigDeadline ?? decoded.deadline;
+    const date = submission ? formatDeadline(submission, locale) : msg.unknownDurationValue;
+    const scope = decoded.isUnlimited ? (symbol ?? 'tokens') : formattedAmt;
+    const revoked = decoded.approved === false || decoded.amountRaw === '0';
+    const timing = `${msg.sigSubmissionDeadlineLabel}: ${date}.`;
+    if (locale === 'pt-BR') {
+      if (revoked) return `Esta assinatura pode revogar a permissão de ${actor}. ${timing}`;
+      return decoded.isUnlimited
+        ? `Esta assinatura pode autorizar ${actor} a gastar ${scope} sem limite. ${timing} Após o envio, a permissão pode incluir saldos futuros, conforme a lógica do contrato, até ser alterada ou revogada.`
+        : `Esta assinatura pode autorizar ${actor} a gastar até ${scope}. ${timing} A permissão não expira automaticamente nessa data. Vale até o uso, alteração ou revogação.`;
+    }
+    if (locale === 'es') {
+      if (revoked) return `Esta firma puede revocar el permiso de ${actor}. ${timing}`;
+      return decoded.isUnlimited
+        ? `Esta firma puede autorizar a ${actor} a gastar ${scope} sin límite. ${timing} Una vez enviada, el permiso puede incluir saldos futuros, según el contrato, hasta que se cambie o revoque.`
+        : `Esta firma puede autorizar a ${actor} a gastar hasta ${scope}. ${timing} El permiso no vence automáticamente en esa fecha. Sigue vigente hasta su uso, cambio o revocación.`;
+    }
+    if (revoked) return `This signature can revoke the allowance for ${actor}. ${timing}`;
+    return decoded.isUnlimited
+      ? `This signature can authorize ${actor} to spend unlimited ${scope}, including future balances where contract behavior permits. ${timing} Once submitted, the allowance can persist until changed or revoked.`
+      : `This signature can authorize ${actor} to spend up to ${scope}. ${timing} The allowance does not automatically expire at that deadline. It lasts until used, changed or revoked.`;
+  }
   const deadlineAlreadyPast = isDeadlineExpired(decoded.deadline);
   const nativeEthClause =
     decoded.nativeValueRaw && decoded.nativeValueRaw !== '0'
       ? formatTokenAmount(decoded.nativeValueRaw, 18, nativeSymbol, false, false, locale)
       : null;
 
+  if (decoded.kind === 'ERC20_APPROVE' && decoded.allowanceScope === 'time_bounded_permit2') {
+    const end = formatPermit2Expiration(decoded.deadline, locale);
+    if (locale === 'pt-BR') return `Permissão Permit2 para ${actor} de ${formattedAmt}. Validade da permissão: ${end}.`;
+    if (locale === 'es') return `Permiso Permit2 para ${actor} de ${formattedAmt}. Vencimiento del permiso: ${end}.`;
+    return `Permit2 allowance for ${actor} of ${formattedAmt}. Allowance expiration: ${end}.`;
+  }
+  if (decoded.kind === 'PERMIT2_BATCH') {
+    const steps = decoded.subActions?.map(action =>
+      localizeActionSummary(action, locale, addr => lookupKnownContract(addr, chainId))).join('. ');
+    return `${msg.sigSubmissionDeadlineLabel}: ${formatDeadline(decoded.sigDeadline, locale)}. ${steps ?? msg.unknownDurationValue}`;
+  }
+  if (decoded.kind === 'MULTICALL' && result.verdict !== 'KNOWN_MALICIOUS' &&
+      !result.findings.some(f => f.severity === 'CRITICAL')) {
+    const stages = (decoded.subActions ?? []).map(action =>
+      localizeActionSummary(action, locale, addr => lookupKnownContract(addr, chainId)));
+    if (stages.length) return [...stages, routeLimitations(decoded, locale)].filter(Boolean).join('. ');
+  }
   const formatCowBuyAmount = (): string => {
     if (!decoded.cowOrderDetails) return '?';
     const knownBuy = lookupKnownContract(decoded.cowOrderDetails.buyToken, chainId);
@@ -215,18 +375,19 @@ export function buildPlainEnglishSummary(
           : `Você está revogando o acesso de ${actor} para transferir seus NFTs da coleção ${shortAddr(decoded.targetContract)}.`;
       case 'NFT_TRANSFER':
         return `Você está transferindo o NFT #${decoded.amountRaw ?? '?'} diretamente para ${describeActor(decoded.recipient, locale)}.`;
-      case 'EIP2612_PERMIT':
+      case 'PERMIT2_SINGLE': {
+        const sigText = decoded.sigDeadline ? formatDeadline(decoded.sigDeadline, locale) : null;
+        const allowExp = formatPermit2Expiration(decoded.deadline, locale);
         return decoded.isUnlimited
-          ? `Você está assinando um Permit sem gás que permite a ${actor} gastar TODO o seu saldo de ${symbol ?? 'tokens'}${expiryClause} sem pagar taxa agora.`
-          : `Você está assinando um Permit sem gás autorizando ${actor} a gastar até ${formattedAmt} da sua carteira${expiryClause}.`;
-      case 'PERMIT2_SINGLE':
-        return decoded.isUnlimited
-          ? `Você está assinando uma aprovação Permit2 sem gás dando a ${actor} acesso ILIMITADO aos seus ${symbol ?? 'tokens'}${expiryClause}.`
-          : `Você está assinando uma aprovação Permit2 sem gás autorizando ${actor} a retirar até ${formattedAmt}${expiryClause}.`;
-      case 'PERMIT2_BATCH':
-        return `Você está assinando uma aprovação Permit2 em lote dando a ${actor} direitos de gasto sobre ${decoded.subActions?.length ?? 'múltiplos'} tokens de uma só vez${expiryClause}.`;
-      case 'PERMIT2_TRANSFER_FROM':
-        return `Você está autorizando ${actor} a retirar imediatamente ${formattedAmt} da sua carteira via assinatura Permit2 sem gás.`;
+          ? `Esta assinatura Permit2 pode conceder a ${actor} permissão ILIMITADA sobre seus ${symbol ?? 'tokens'}${allowExp && allowExp !== '—' ? ` (expiração da permissão: ${allowExp})` : ''}${sigText && sigText !== '—' ? `, enviável até ${sigText}` : ''}.`
+          : `Esta assinatura Permit2 pode autorizar ${actor} a retirar até ${formattedAmt}${allowExp && allowExp !== '—' ? ` (expiração da permissão: ${allowExp})` : ''}${sigText && sigText !== '—' ? `, enviável até ${sigText}` : ''}.`;
+      }
+      case 'PERMIT2_TRANSFER_FROM': {
+        const sigText = (decoded.sigDeadline ?? decoded.deadline)
+          ? formatDeadline(decoded.sigDeadline ?? decoded.deadline, locale)
+          : null;
+        return `Esta assinatura Permit2 (SignatureTransfer) pode autorizar ${actor} a movimentar até ${formattedAmt} uma única vez por nonce (não cria permissão contínua)${sigText && sigText !== '—' ? `, enviável até ${sigText}` : ''}.`;
+      }
       case 'SEAPORT_ORDER':
         if (decoded.seaportDetails?.zeroConsiderationToOfferer) {
           return `PERIGO: Você está oferecendo ${decoded.seaportDetails.offerCount} ativo(s) em uma ordem Seaport que paga 0 de volta para sua carteira — padrão clássico de golpe phishing de NFT.`;
@@ -257,11 +418,34 @@ export function buildPlainEnglishSummary(
             : describeActor(decoded.targetContract, locale)
         }${nativeEthClause ? ` e enviando ${nativeEthClause} da sua carteira` : ''}. Revise os parâmetros decodificados abaixo antes de assinar.`;
       case 'MULTICALL':
-        return `Você está executando um lote agrupado de ${decoded.subActions?.length ?? 'várias'} operações em uma única transação. Confira cada etapa aninhada em busca de aprovações ocultas.`;
+        return `Você está executando um lote agrupado de ${decoded.subActions?.length ?? 'várias'} operações em uma única transação. Confira cada etapa, ativo e escopo de permissão abaixo.`;
       case 'CONTRACT_DEPLOYMENT':
         return `Você está implantando um novo contrato inteligente on-chain (${decoded.bytecodeBytes ?? 0} bytes de bytecode)${nativeEthClause ? ` enviando ${nativeEthClause}` : ''}. Bytecode de inicialização não é auditado estaticamente.`;
-      case 'PROTOCOL_CALL':
+      case 'PROTOCOL_CALL': {
+        if (
+          decoded.functionName?.startsWith('UniversalRouter.execute') &&
+          decoded.minOutputRaw !== undefined
+        ) {
+          const outKnown = decoded.minOutputIsNative
+            ? null
+            : lookupKnownContract(decoded.outputTokenAddress, decoded.bridgeDetails ? decoded.bridgeDetails.destinationChainId : onChain.chainId);
+          const minHuman = decoded.minOutputIsNative
+            ? formatTokenAmount(decoded.minOutputRaw, 18, nativeSymbol, false, false, locale)
+            : formatTokenAmount(
+                decoded.minOutputRaw,
+                outKnown?.decimals,
+                outKnown?.symbol ?? shortAddr(decoded.outputTokenAddress),
+                false,
+                false,
+                locale,
+              );
+          const inputPart = nativeEthClause
+            ? ` enviando ${nativeEthClause}`
+            : '';
+          return `Você está executando uma troca no Uniswap Universal Router${inputPart} com saída mínima declarada de ${minHuman} (não simulado; taxas de rede aplicadas à parte).`;
+        }
         return `${decoded.summary}${nativeEthClause ? ` (enviando ${nativeEthClause})` : ''}. Verifique os valores e o destinatário abaixo.`;
+      }
       case 'NATIVE_TRANSFER':
         return decoded.amountRaw && decoded.amountRaw !== '0'
           ? `Você está enviando ${formatTokenAmount(decoded.amountRaw, 18, nativeSymbol, false, false, locale)} diretamente para ${describeActor(decoded.recipient, locale)}.`
@@ -311,18 +495,19 @@ export function buildPlainEnglishSummary(
           : `Estás revocando el acceso de ${actor} para transferir tus NFTs de la colección ${shortAddr(decoded.targetContract)}.`;
       case 'NFT_TRANSFER':
         return `Estás transfiriendo el NFT #${decoded.amountRaw ?? '?'} directamente a ${describeActor(decoded.recipient, locale)}.`;
-      case 'EIP2612_PERMIT':
+      case 'PERMIT2_SINGLE': {
+        const sigText = decoded.sigDeadline ? formatDeadline(decoded.sigDeadline, locale) : null;
+        const allowExp = formatPermit2Expiration(decoded.deadline, locale);
         return decoded.isUnlimited
-          ? `Estás firmando un Permit sin gas que permite a ${actor} gastar TODO tu saldo de ${symbol ?? 'tokens'}${expiryClause} sin pagar gas ahora.`
-          : `Estás firmando un Permit sin gas autorizando a ${actor} a gastar hasta ${formattedAmt} de tu billetera${expiryClause}.`;
-      case 'PERMIT2_SINGLE':
-        return decoded.isUnlimited
-          ? `Estás firmando una aprobación Permit2 sin gas dando a ${actor} acceso ILIMITADO a tus ${symbol ?? 'tokens'}${expiryClause}.`
-          : `Estás firmando una aprobación Permit2 sin gas permitiendo a ${actor} retirar hasta ${formattedAmt}${expiryClause}.`;
-      case 'PERMIT2_BATCH':
-        return `Estás firmando una aprobación Permit2 por lotes dando a ${actor} derechos de gasto sobre ${decoded.subActions?.length ?? 'múltiples'} tokens a la vez${expiryClause}.`;
-      case 'PERMIT2_TRANSFER_FROM':
-        return `Estás autorizando a ${actor} a retirar inmediatamente ${formattedAmt} de tu billetera mediante una firma Permit2 sin gas.`;
+          ? `Esta firma Permit2 puede otorgar a ${actor} permiso ILIMITADO sobre tus ${symbol ?? 'tokens'}${allowExp && allowExp !== '—' ? ` (vencimiento del permiso: ${allowExp})` : ''}${sigText && sigText !== '—' ? `, enviable hasta ${sigText}` : ''}.`
+          : `Esta firma Permit2 puede autorizar a ${actor} a retirar hasta ${formattedAmt}${allowExp && allowExp !== '—' ? ` (vencimiento del permiso: ${allowExp})` : ''}${sigText && sigText !== '—' ? `, enviable hasta ${sigText}` : ''}.`;
+      }
+      case 'PERMIT2_TRANSFER_FROM': {
+        const sigText = (decoded.sigDeadline ?? decoded.deadline)
+          ? formatDeadline(decoded.sigDeadline ?? decoded.deadline, locale)
+          : null;
+        return `Esta firma Permit2 (SignatureTransfer) puede autorizar a ${actor} a mover hasta ${formattedAmt} una sola vez por nonce (no otorga permiso continuo)${sigText && sigText !== '—' ? `, enviable hasta ${sigText}` : ''}.`;
+      }
       case 'SEAPORT_ORDER':
         if (decoded.seaportDetails?.zeroConsiderationToOfferer) {
           return `PELIGRO: Estás ofreciendo ${decoded.seaportDetails.offerCount} activo(s) en una orden Seaport que paga 0 de vuelta a tu billetera — coincide con un robo phishing de NFT.`;
@@ -353,11 +538,34 @@ export function buildPlainEnglishSummary(
             : describeActor(decoded.targetContract, locale)
         }${nativeEthClause ? ` y enviando ${nativeEthClause} desde tu billetera` : ''}. Revisa los parámetros decodificados abajo antes de firmar.`;
       case 'MULTICALL':
-        return `Estás ejecutando un lote agrupado de ${decoded.subActions?.length ?? 'múltiples'} operaciones en una sola transacción. Revisa cada paso anidado en busca de aprobaciones ocultas.`;
+        return `Estás ejecutando un lote agrupado de ${decoded.subActions?.length ?? 'múltiples'} operaciones en una sola transacción. Revisa cada paso, activo y alcance de permiso abajo.`;
       case 'CONTRACT_DEPLOYMENT':
         return `Estás desplegando un nuevo contrato inteligente en la blockchain (${decoded.bytecodeBytes ?? 0} bytes de bytecode)${nativeEthClause ? ` enviando ${nativeEthClause}` : ''}. El bytecode de creación no se audita estáticamente.`;
-      case 'PROTOCOL_CALL':
+      case 'PROTOCOL_CALL': {
+        if (
+          decoded.functionName?.startsWith('UniversalRouter.execute') &&
+          decoded.minOutputRaw !== undefined
+        ) {
+          const outKnown = decoded.minOutputIsNative
+            ? null
+            : lookupKnownContract(decoded.outputTokenAddress, decoded.bridgeDetails ? decoded.bridgeDetails.destinationChainId : onChain.chainId);
+          const minHuman = decoded.minOutputIsNative
+            ? formatTokenAmount(decoded.minOutputRaw, 18, nativeSymbol, false, false, locale)
+            : formatTokenAmount(
+                decoded.minOutputRaw,
+                outKnown?.decimals,
+                outKnown?.symbol ?? shortAddr(decoded.outputTokenAddress),
+                false,
+                false,
+                locale,
+              );
+          const inputPart = nativeEthClause
+            ? ` enviando ${nativeEthClause}`
+            : '';
+          return `Estás ejecutando un swap en Uniswap Universal Router${inputPart} con salida mínima declarada de ${minHuman} (sin simular; las tarifas de red aplican aparte).`;
+        }
         return `${decoded.summary}${nativeEthClause ? ` (enviando ${nativeEthClause})` : ''}. Revisa los importes y el destinatario abajo.`;
+      }
       case 'NATIVE_TRANSFER':
         return decoded.amountRaw && decoded.amountRaw !== '0'
           ? `Estás enviando ${formatTokenAmount(decoded.amountRaw, 18, nativeSymbol, false, false, locale)} directamente a ${describeActor(decoded.recipient, locale)}.`
@@ -413,21 +621,27 @@ export function buildPlainEnglishSummary(
     case 'NFT_TRANSFER':
       return `You are transferring NFT #${decoded.amountRaw ?? '?'} directly to ${describeActor(decoded.recipient, locale)}.`;
 
-    case 'EIP2612_PERMIT':
+    case 'PERMIT2_SINGLE': {
+      const sigText = decoded.sigDeadline ? formatDeadline(decoded.sigDeadline, locale) : null;
+      const allowExp = formatPermit2Expiration(decoded.deadline, locale);
+      const allowExpLabel =
+        allowExp && allowExp !== '—'
+          ? allowExp === msg.neverExpires ? ' with no expiration date' : deadlineAlreadyPast && decoded.deadline !== '0'
+            ? ` (allowance ALREADY EXPIRED: ${allowExp})`
+            : ` (allowance expiration: ${allowExp})`
+          : '';
       return decoded.isUnlimited
-        ? `You are signing a gasless permit that lets ${actor} spend your ENTIRE ${symbol ?? 'token'} balance${expiryClause} without paying gas now.`
-        : `You are signing a gasless permit allowing ${actor} to spend up to ${formattedAmt} from your wallet${expiryClause}.`;
+        ? `This Permit2 signature can grant ${actor} UNLIMITED allowance on your ${symbol ?? 'tokens'}${allowExpLabel}${sigText && sigText !== '—' ? `, submittable until ${sigText}` : ''}.`
+        : `This Permit2 signature can authorize ${actor} to pull up to ${formattedAmt}${allowExpLabel}${sigText && sigText !== '—' ? `, submittable until ${sigText}` : ''}.`;
+    }
 
-    case 'PERMIT2_SINGLE':
-      return decoded.isUnlimited
-        ? `You are signing a gasless Permit2 approval giving ${actor} UNLIMITED access to pull your ${symbol ?? 'tokens'}${expiryClause}.`
-        : `You are signing a gasless Permit2 approval allowing ${actor} to pull up to ${formattedAmt}${expiryClause}.`;
 
-    case 'PERMIT2_BATCH':
-      return `You are signing a gasless Permit2 batch approval giving ${actor} spending rights across ${decoded.subActions?.length ?? 'multiple'} tokens at once${expiryClause}.`;
-
-    case 'PERMIT2_TRANSFER_FROM':
-      return `You are authorizing ${actor} to immediately pull ${formattedAmt} from your wallet via a gasless Permit2 signature.`;
+    case 'PERMIT2_TRANSFER_FROM': {
+      const sigText = (decoded.sigDeadline ?? decoded.deadline)
+        ? formatDeadline(decoded.sigDeadline ?? decoded.deadline, locale)
+        : null;
+      return `This one-time Permit2 SignatureTransfer authorizes ${actor} to pull ${formattedAmt} using a single-use nonce (not an ongoing standing allowance)${sigText && sigText !== '—' ? `, submittable until ${sigText}` : ''}.`;
+    }
 
     case 'SEAPORT_ORDER':
       if (decoded.seaportDetails?.zeroConsiderationToOfferer) {
@@ -464,13 +678,36 @@ export function buildPlainEnglishSummary(
       }${nativeEthClause ? ` and sending ${nativeEthClause} from your wallet` : ''}. Review the decoded parameters below before signing.`;
 
     case 'MULTICALL':
-      return `You are executing a bundled batch of ${decoded.subActions?.length ?? 'multiple'} operations in a single transaction. Check every nested step for hidden approvals.`;
+      return `You are executing a bundled batch of ${decoded.subActions?.length ?? 'multiple'} operations in a single transaction. Review each step, asset, and permission scope below.`;
 
     case 'CONTRACT_DEPLOYMENT':
       return `You are deploying a new smart contract to the blockchain (${decoded.bytecodeBytes ?? 0} bytes initcode)${nativeEthClause ? ` while attaching ${nativeEthClause}` : ''}. Constructor bytecode is not simulated or audited statically.`;
 
-    case 'PROTOCOL_CALL':
+    case 'PROTOCOL_CALL': {
+      if (
+        decoded.functionName?.startsWith('UniversalRouter.execute') &&
+        decoded.minOutputRaw !== undefined
+      ) {
+        const outKnown = decoded.minOutputIsNative
+          ? null
+          : lookupKnownContract(decoded.outputTokenAddress, decoded.bridgeDetails ? decoded.bridgeDetails.destinationChainId : onChain.chainId);
+        const minHuman = decoded.minOutputIsNative
+          ? formatTokenAmount(decoded.minOutputRaw, 18, nativeSymbol, false, false, locale)
+          : formatTokenAmount(
+              decoded.minOutputRaw,
+              outKnown?.decimals,
+              outKnown?.symbol ?? shortAddr(decoded.outputTokenAddress),
+              false,
+              false,
+              locale,
+            );
+        const inputPart = nativeEthClause
+          ? ` sending ${nativeEthClause}`
+          : '';
+        return `You are executing a Uniswap Universal Router swap${inputPart} with a declared minimum output of ${minHuman} (not simulated; gas fees apply separately).`;
+      }
       return `${decoded.summary}${nativeEthClause ? ` (attaching ${nativeEthClause})` : ''}. Verify tokens, amounts, and recipient below before signing.`;
+    }
 
     case 'NATIVE_TRANSFER':
       return decoded.amountRaw && decoded.amountRaw !== '0'
@@ -534,6 +771,9 @@ function collectNestedActions(action: DecodedAction): DecodedAction[] {
 export interface FocalMeasureInfo {
   label: string;
   value: string;
+  primaryValue?: string;
+  secondaryValue?: string;
+  secondaryTone?: 'muted' | 'danger';
   elevatedSpender?: string;
   elevatedToken?: string;
 }
@@ -578,7 +818,8 @@ export function resolveFocalMeasure(
       };
     }
 
-    const unlimitedSub = nested.find((a) => a.isUnlimited);
+    const unlimitedSub = nested.find(a => a.isUnlimited && a.kind === 'ERC20_APPROVE' &&
+      a.allowanceScope !== 'time_bounded_permit2') ?? nested.find(a => a.isUnlimited && a.kind !== 'PERMIT2_BATCH');
     if (unlimitedSub) {
       if (unlimitedSub.kind === 'NFT_SET_APPROVAL_FOR_ALL') {
         return {
@@ -592,16 +833,22 @@ export function resolveFocalMeasure(
         unlimitedSub.tokenAddress ?? unlimitedSub.targetContract,
         chainId,
       );
-      const sym = subKnown?.symbol ?? onChain.tokenSymbol;
+      const sym = subKnown?.symbol ?? shortAddr(unlimitedSub.tokenAddress);
       return {
         label: msg.focalLabelBatch,
         value: formatTokenAmount(unlimitedSub.amountRaw, subKnown?.decimals, sym, true, false, locale),
+        secondaryValue: `${(decoded.subActions?.length ?? nested.length) || 0} ops`,
         elevatedSpender: unlimitedSub.spender,
         elevatedToken: unlimitedSub.tokenAddress ?? unlimitedSub.targetContract,
       };
     }
 
-    const amountSub = nested.find((a) => a.amountRaw && a.amountRaw !== '0');
+    const amounts = nested.filter(a => a.amountRaw && /^[0-9]+$/.test(a.amountRaw) && a.amountRaw !== '0');
+    const grants = amounts.filter(a => a.kind === 'ERC20_APPROVE' || a.kind === 'PERMIT2_SINGLE' || a.kind === 'ERC20_INCREASE_ALLOWANCE');
+    // Raw quantities are comparable only for the same asset.
+    const amountSub = grants.length ? grants.reduce((best, next) =>
+      next.tokenAddress?.toLowerCase() === best.tokenAddress?.toLowerCase() &&
+      BigInt(next.amountRaw!) > BigInt(best.amountRaw!) ? next : best) : amounts[0];
     if (amountSub) {
       const subKnown = lookupKnownContract(
         amountSub.tokenAddress ?? amountSub.targetContract,
@@ -611,14 +858,15 @@ export function resolveFocalMeasure(
         label: msg.focalLabelBatch,
         value: formatTokenAmount(
           amountSub.amountRaw,
-          amountSub.kind === 'NATIVE_TRANSFER' ? 18 : (subKnown?.decimals ?? onChain.tokenDecimals),
+          amountSub.kind === 'NATIVE_TRANSFER' ? 18 : subKnown?.decimals,
           amountSub.kind === 'NATIVE_TRANSFER'
             ? nativeSymbol
-            : (subKnown?.symbol ?? onChain.tokenSymbol),
+            : subKnown?.symbol,
           false,
           false,
           locale,
         ),
+        secondaryValue: `${(decoded.subActions?.length ?? nested.length) || 0} ops`,
         elevatedSpender: amountSub.spender ?? amountSub.recipient,
         elevatedToken: amountSub.tokenAddress ?? amountSub.targetContract,
       };
@@ -646,24 +894,66 @@ export function resolveFocalMeasure(
   }
 
   if (decoded.kind === 'CONTRACT_DEPLOYMENT') {
+    const primary = nativeAttached ?? `0 ${nativeSymbol}`;
+    const bytecodeNote = `${decoded.bytecodeBytes ?? 0}B CREATE`;
     return {
-      label: msg.focalLabelEffect,
-      value: nativeAttached
-        ? `${nativeAttached} · ${decoded.bytecodeBytes ?? 0}B CREATE`
-        : `${decoded.bytecodeBytes ?? 0}B CREATE`,
+      label: nativeAttached ? msg.focalLabelValueSent : msg.focalLabelEffect,
+      value: nativeAttached ? `${nativeAttached} · ${bytecodeNote}` : bytecodeNote,
+      primaryValue: nativeAttached ? primary : bytecodeNote,
+      secondaryValue: nativeAttached ? bytecodeNote : undefined,
     };
   }
 
   if (decoded.kind === 'PROTOCOL_CALL') {
-    const fnLabel = (decoded.functionName ?? 'call').split('(')[0];
+    const minWord = locale === 'en' ? 'min' : 'mín.';
+    if (nativeAttached) {
+      if (decoded.minOutputRaw !== undefined) {
+        const outKnown = decoded.minOutputIsNative
+          ? null
+          : lookupKnownContract(decoded.outputTokenAddress, decoded.bridgeDetails ? decoded.bridgeDetails.destinationChainId : chainId);
+        const minHuman = decoded.minOutputIsNative
+          ? formatTokenAmount(decoded.minOutputRaw, 18, nativeSymbol, false, false, locale)
+          : formatTokenAmount(
+              decoded.minOutputRaw,
+              outKnown?.decimals,
+              outKnown?.symbol ?? shortAddr(decoded.outputTokenAddress),
+              false,
+              false,
+              locale,
+            );
+        return {
+          label: msg.focalLabelValueSent,
+          value: `${nativeAttached} → ${minWord} ${minHuman}`,
+          primaryValue: nativeAttached,
+          secondaryValue: `→ ${minWord} ${minHuman}`,
+        };
+      }
+      const unverifiedOutput = Boolean(
+        decoded.functionName?.startsWith('UniversalRouter.execute') ||
+          decoded.unsupportedCommands?.length,
+      );
+      return {
+        label: msg.focalLabelValueSent,
+        value: unverifiedOutput
+          ? `${nativeAttached} · ${msg.focalOutputUnverified}`
+          : nativeAttached,
+        primaryValue: nativeAttached,
+        secondaryValue: unverifiedOutput ? msg.focalOutputUnverified : undefined,
+      };
+    }
+    if (directAmount !== '—') {
+      return {
+        label: msg.focalLabelAmount,
+        value: directAmount,
+        primaryValue: directAmount,
+      };
+    }
+    const zeroNative = `0 ${nativeSymbol}`;
     return {
-      label: msg.focalLabelEffect,
-      value:
-        directAmount !== '—'
-          ? `${directAmount} · ${fnLabel}()`
-          : nativeAttached
-            ? `${nativeAttached} · ${fnLabel}()`
-            : `${decoded.protocolName ?? fnLabel}`,
+      label: msg.focalLabelValueSent,
+      value: zeroNative,
+      primaryValue: zeroNative,
+      secondaryValue: decoded.protocolName ?? undefined,
     };
   }
 
@@ -721,11 +1011,12 @@ export function resolveFocalMeasure(
   }
 
   if (decoded.kind === 'SOURCIFY_DECODED') {
+    const fnLabel = `${(decoded.functionName ?? 'call').split('(')[0]}()`;
     return {
-      label: msg.focalLabelEffect,
-      value: nativeAttached
-        ? `${nativeAttached} · ${(decoded.functionName ?? 'call').split('(')[0]}()`
-        : `${(decoded.functionName ?? 'call').split('(')[0]}()`,
+      label: nativeAttached ? msg.focalLabelValueSent : msg.focalLabelEffect,
+      value: nativeAttached ? `${nativeAttached} · ${fnLabel}` : fnLabel,
+      primaryValue: nativeAttached ?? `0 ${nativeSymbol}`,
+      secondaryValue: nativeAttached ? msg.focalOutputUnverified : fnLabel,
     };
   }
 
@@ -738,7 +1029,114 @@ export function resolveFocalMeasure(
 
   // 4. Unanalyzed / Opaque calldata / Generic EIP-712
   return {
-    label: msg.focalLabelEffect,
+    label: nativeAttached ? msg.focalLabelValueSent : msg.focalLabelEffect,
     value: nativeAttached ? `${nativeAttached} + ${msg.focalUnknownEffect}` : msg.focalUnknownEffect,
+    primaryValue: nativeAttached ?? msg.focalUnknownEffect,
+    secondaryValue: nativeAttached ? msg.focalUnknownEffect : undefined,
   };
+}
+
+/**
+ * Generates a concise 1-sentence intent/limitation lead for Progressive Disclosure
+ * without repeating exact token/currency amounts already emphasized in the focal pod.
+ * Always preserves explicit critical/malicious warnings untouched.
+ */
+export function buildCompactReviewLead(
+  result: InspectionResult,
+  locale: Locale = 'en',
+): string {
+  const { decoded, verdict } = result;
+
+  if (
+    verdict === 'KNOWN_MALICIOUS' ||
+    result.findings.some((f) => f.severity === 'CRITICAL')
+  ) {
+    return buildPlainEnglishSummary(result, locale);
+  }
+
+  if (decoded.kind === 'MULTICALL') {
+    const actions = collectNestedActions(decoded);
+    const grants = actions.filter(s => s.amountRaw !== '0' &&
+      ['ERC20_APPROVE', 'ERC20_INCREASE_ALLOWANCE', 'PERMIT2_SINGLE'].includes(s.kind));
+    const scope = grants.map(action => localizeActionSummary(action, locale,
+      addr => lookupKnownContract(addr, result.onChain.chainId))).join('. ');
+    const limitation = routeLimitations(decoded, locale);
+    if (scope || limitation) return [scope && scope + '.', limitation].filter(Boolean).join(' ');
+    return buildPlainEnglishSummary(result, locale);
+  }
+
+  if (decoded.kind === 'PROTOCOL_CALL' && decoded.bridgeDetails) {
+    const destKnown = decoded.bridgeDetails.destinationKnown && decoded.bridgeDetails.destinationChainId;
+    const destName = destKnown
+      ? formatNetworkDisplayName(undefined, decoded.bridgeDetails.destinationChainId)
+      : null;
+    if (locale === 'pt-BR') {
+      return destName
+        ? `Inicia depósito cross-chain para ${destName}. A liquidação e entrega final na rede de destino não são verificadas nem simuladas.`
+        : 'Inicia chamada de ponte cross-chain, mas a rede de destino e a entrega final não puderam ser verificadas estaticamente.';
+    }
+    if (locale === 'es') {
+      return destName
+        ? `Inicia depósito cross-chain hacia ${destName}. La liquidación y entrega final en la red destino no se verifican ni simulan.`
+        : 'Inicia llamada de puente cross-chain, pero la red destino y la entrega final no pudieron verificarse estáticamente.';
+    }
+    return destName
+      ? `Initiates a cross-chain bridge deposit toward ${destName}. Destination settlement and final delivery are not verified or simulated.`
+      : 'Initiates a bridge call, but the destination chain and final settlement could not be statically verified.';
+  }
+
+  if (decoded.kind === 'PROTOCOL_CALL' && decoded.functionName === 'stETH.submit(address)') {
+    if (locale === 'pt-BR') {
+      return 'Solicita stake de ETH no contrato Lido stETH. A quantidade de stETH emitida depende do estado do protocolo e não foi simulada.';
+    }
+    if (locale === 'es') {
+      return 'Solicita stake de ETH en el contrato Lido stETH. La cantidad de stETH emitida depende del estado del protocolo y no fue simulada.';
+    }
+    return 'Requests ETH staking on the canonical Lido stETH contract. Minted stETH depends on protocol pool state and is not simulated.';
+  }
+
+  if (decoded.kind === 'PROTOCOL_CALL' && decoded.functionName?.startsWith('UniversalRouter.execute')) {
+    const limits = routeLimitations(decoded, locale);
+    if (limits) return limits;
+    if (locale === 'pt-BR') return 'Parâmetros da troca lidos localmente. O resultado final não foi simulado.';
+    if (locale === 'es') return 'Parámetros del swap leídos localmente. El resultado final no fue simulado.';
+    return 'Declared swap parameters were checked locally. The final swap outcome was not simulated.';
+  }
+
+  if (
+    decoded.kind === 'PROTOCOL_CALL' &&
+    result.findings.some((f) => f.id === 'PARTIAL_PROTOCOL_DECODE')
+  ) {
+    if (locale === 'pt-BR') {
+      return 'Análise parcial — chamada externa verificada estaticamente; execução interna e saldos finais não são simulados.';
+    }
+    if (locale === 'es') {
+      return 'Análisis parcial — llamada externa verificada estáticamente; la ejecución interna y los saldos finales no se simulan.';
+    }
+    return 'Partial analysis — outer protocol call verified statically; internal execution and final balances are not simulated.';
+  }
+
+  if (decoded.kind === 'ERC20_APPROVE' && decoded.amountRaw === '0') {
+    if (locale === 'pt-BR') return 'Redefine a permissão de gasto deste endereço para zero on-chain.';
+    if (locale === 'es') return 'Restablece a cero el permiso de gasto de esta dirección on-chain.';
+    return 'Resets this spender allowance to zero on-chain.';
+  }
+
+  if (
+    (decoded.kind === 'ERC20_APPROVE' || decoded.kind === 'ERC20_INCREASE_ALLOWANCE') &&
+    decoded.allowanceScope !== 'time_bounded_permit2' &&
+    !decoded.isUnlimited
+  ) {
+    if (locale === 'pt-BR') return 'Limita quanto este endereço pode movimentar da sua carteira sem nova confirmação.';
+    if (locale === 'es') return 'Limita cuánto puede mover esta dirección de tu billetera sin pedir confirmación adicional.';
+    return 'Caps how much this spender can pull from your wallet without asking again.';
+  }
+
+  if (decoded.kind === 'NATIVE_TRANSFER' || decoded.kind === 'ERC20_TRANSFER') {
+    if (locale === 'pt-BR') return 'Transferência direta de ativos ao destinatário; não cria permissão contínua de gasto.';
+    if (locale === 'es') return 'Transferencia directa de activos al destinatario; no otorga permisos continuos de gasto.';
+    return 'Direct asset transfer to recipient; grants no ongoing spending allowance.';
+  }
+
+  return buildPlainEnglishSummary(result, locale);
 }

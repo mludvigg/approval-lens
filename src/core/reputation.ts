@@ -14,10 +14,33 @@ export interface MaliciousAddressMatch {
   reason: string;
 }
 
+export type KnownContractRole =
+  | 'permit2_escrow'
+  | 'dex_router'
+  | 'lending_pool'
+  | 'liquid_staking'
+  | 'settlement_relayer'
+  | 'bridge_inbox'
+  | 'nft_marketplace'
+  | 'multicall_router'
+  | 'wrapped_native'
+  | 'canonical_token';
+
+export const RECOGNIZED_DEFI_SPENDER_ROLES: ReadonlyArray<KnownContractRole> = [
+  'permit2_escrow',
+  'dex_router',
+  'lending_pool',
+  'liquid_staking',
+  'settlement_relayer',
+  'bridge_inbox',
+];
+
 export interface KnownContractMatch {
   address: string;
   chainIds?: number[];
   name: string;
+  role?: KnownContractRole;
+  verifiedSource?: string;
   note: string;
   symbol?: string;
   decimals?: number;
@@ -124,6 +147,28 @@ export function lookupKnownContract(
   return (
     entries.find((e) => !e.chainIds || e.chainIds.length > 1) ?? null
   );
+}
+
+/**
+ * Verifies whether `address` matches an independently verified, chain-scoped contract
+ * carrying one of the expected protocol spender roles (excluding plain tokens, NFTs, and generic multicalls).
+ */
+export function isRecognizedProtocolSpender(
+  address?: string,
+  chainId?: number,
+  allowedRoles: readonly KnownContractRole[] = RECOGNIZED_DEFI_SPENDER_ROLES,
+): KnownContractMatch | null {
+  if (!address || chainId === undefined || !Number.isFinite(chainId)) {
+    return null;
+  }
+  const match = lookupKnownContract(address, chainId);
+  if (!match || !match.role || !match.verifiedSource) {
+    return null;
+  }
+  if (!match.chainIds || !match.chainIds.includes(chainId)) {
+    return null;
+  }
+  return allowedRoles.includes(match.role) ? match : null;
 }
 
 /**

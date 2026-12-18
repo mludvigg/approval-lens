@@ -1,6 +1,6 @@
 {
   "version": "0.3.0",
-  "evaluatedAt": "2026-12-15T21:09:17.846Z",
+  "evaluatedAt": "2026-12-18T20:04:33.479Z",
   "totalFixtures": 64,
   "attackTotal": 32,
   "benignTotal": 32,
@@ -19,10 +19,10 @@
   "decodeCoveragePct": 95.31,
   "exactVerdictMatchCount": 64,
   "latency": {
-    "meanMs": 0.15,
-    "p50Ms": 0.03,
-    "p95Ms": 0.57,
-    "maxMs": 2.18
+    "meanMs": 0.37,
+    "p50Ms": 0.07,
+    "p95Ms": 0.91,
+    "maxMs": 10.66
   },
   "categories": [
     {
@@ -34,6 +34,7 @@
         "KNOWN_MALICIOUS": 2,
         "HIGH_RISK": 4,
         "REVIEW_NEEDED": 0,
+        "PERMISSION_NOTICE": 0,
         "UNDERSTOOD": 0,
         "UNANALYZED": 0
       }
@@ -47,6 +48,7 @@
         "KNOWN_MALICIOUS": 2,
         "HIGH_RISK": 2,
         "REVIEW_NEEDED": 0,
+        "PERMISSION_NOTICE": 0,
         "UNDERSTOOD": 0,
         "UNANALYZED": 0
       }
@@ -60,6 +62,7 @@
         "KNOWN_MALICIOUS": 0,
         "HIGH_RISK": 3,
         "REVIEW_NEEDED": 0,
+        "PERMISSION_NOTICE": 0,
         "UNDERSTOOD": 0,
         "UNANALYZED": 0
       }
@@ -73,6 +76,7 @@
         "KNOWN_MALICIOUS": 1,
         "HIGH_RISK": 5,
         "REVIEW_NEEDED": 0,
+        "PERMISSION_NOTICE": 0,
         "UNDERSTOOD": 0,
         "UNANALYZED": 0
       }
@@ -86,6 +90,7 @@
         "KNOWN_MALICIOUS": 1,
         "HIGH_RISK": 4,
         "REVIEW_NEEDED": 0,
+        "PERMISSION_NOTICE": 0,
         "UNDERSTOOD": 0,
         "UNANALYZED": 0
       }
@@ -99,6 +104,7 @@
         "KNOWN_MALICIOUS": 3,
         "HIGH_RISK": 3,
         "REVIEW_NEEDED": 0,
+        "PERMISSION_NOTICE": 0,
         "UNDERSTOOD": 0,
         "UNANALYZED": 0
       }
@@ -112,6 +118,7 @@
         "KNOWN_MALICIOUS": 0,
         "HIGH_RISK": 0,
         "REVIEW_NEEDED": 1,
+        "PERMISSION_NOTICE": 0,
         "UNDERSTOOD": 0,
         "UNANALYZED": 1
       }
@@ -125,6 +132,7 @@
         "KNOWN_MALICIOUS": 0,
         "HIGH_RISK": 0,
         "REVIEW_NEEDED": 0,
+        "PERMISSION_NOTICE": 0,
         "UNDERSTOOD": 10,
         "UNANALYZED": 0
       }
@@ -138,6 +146,7 @@
         "KNOWN_MALICIOUS": 0,
         "HIGH_RISK": 0,
         "REVIEW_NEEDED": 0,
+        "PERMISSION_NOTICE": 0,
         "UNDERSTOOD": 8,
         "UNANALYZED": 0
       }
@@ -151,6 +160,7 @@
         "KNOWN_MALICIOUS": 0,
         "HIGH_RISK": 0,
         "REVIEW_NEEDED": 0,
+        "PERMISSION_NOTICE": 0,
         "UNDERSTOOD": 8,
         "UNANALYZED": 0
       }
@@ -164,6 +174,7 @@
         "KNOWN_MALICIOUS": 0,
         "HIGH_RISK": 2,
         "REVIEW_NEEDED": 2,
+        "PERMISSION_NOTICE": 0,
         "UNDERSTOOD": 0,
         "UNANALYZED": 2
       }
@@ -183,7 +194,7 @@
       "matchedExpected": true,
       "decodedKind": "ERC20_APPROVE",
       "topFindingId": "UNLIMITED_ERC20_APPROVAL",
-      "latencyMs": 1.93
+      "latencyMs": 2.87
     },
     {
       "id": "ATK-02",
@@ -198,7 +209,7 @@
       "matchedExpected": true,
       "decodedKind": "ERC20_APPROVE",
       "topFindingId": "KNOWN_MALICIOUS_ADDRESS",
-      "latencyMs": 0.1
+      "latencyMs": 0.14
     },
     {
       "id": "ATK-03",
@@ -213,7 +224,7 @@
       "matchedExpected": true,
       "decodedKind": "ERC20_INCREASE_ALLOWANCE",
       "topFindingId": "UNLIMITED_ERC20_APPROVAL",
-      "latencyMs": 0.06
+      "latencyMs": 0.09
     },
     {
       "id": "ATK-04",
@@ -228,7 +239,7 @@
       "matchedExpected": true,
       "decodedKind": "ERC20_APPROVE",
       "topFindingId": "KNOWN_MALICIOUS_ADDRESS",
-      "latencyMs": 0.2
+      "latencyMs": 0.22
     },
     {
       "id": "ATK-05",
@@ -243,7 +254,7 @@
       "matchedExpected": true,
       "decodedKind": "ERC20_APPROVE",
       "topFindingId": "EOA_SPENDER_DETECTED",
-      "latencyMs": 2.18
+      "latencyMs": 2.34
     },
     {
       "id": "ATK-06",
@@ -258,7 +269,7 @@
       "matchedExpected": true,
       "decodedKind": "ERC20_APPROVE",
       "topFindingId": "UNLIMITED_ERC20_APPROVAL",
-      "latencyMs": 0.12
+      "latencyMs": 10.66
     },
     {
       "id": "ATK-07",
@@ -273,7 +284,7 @@
       "matchedExpected": true,
       "decodedKind": "NFT_SET_APPROVAL_FOR_ALL",
       "topFindingId": "KNOWN_MALICIOUS_ADDRESS",
-      "latencyMs": 0.08
+      "latencyMs": 0.11
     },
     {
       "id": "ATK-08",
@@ -288,7 +299,7 @@
       "matchedExpected": true,
       "decodedKind": "NFT_SET_APPROVAL_FOR_ALL",
       "topFindingId": "NFT_APPROVAL_FOR_ALL",
-      "latencyMs": 0.04
+      "latencyMs": 0.06
     },
     {
       "id": "ATK-09",
@@ -303,7 +314,7 @@
       "matchedExpected": true,
       "decodedKind": "SEAPORT_ORDER",
       "topFindingId": "SEAPORT_ZERO_CONSIDERATION_DRAIN",
-      "latencyMs": 0.29
+      "latencyMs": 0.38
     },
     {
       "id": "ATK-10",
@@ -318,7 +329,7 @@
       "matchedExpected": true,
       "decodedKind": "SEAPORT_ORDER",
       "topFindingId": "KNOWN_MALICIOUS_ADDRESS",
-      "latencyMs": 0.05
+      "latencyMs": 0.06
     },
     {
       "id": "ATK-11",
@@ -333,7 +344,7 @@
       "matchedExpected": true,
       "decodedKind": "BLUR_ORDER",
       "topFindingId": "BLUR_ZERO_PRICE_DRAIN",
-      "latencyMs": 0.03
+      "latencyMs": 0.05
     },
     {
       "id": "ATK-12",
@@ -363,7 +374,7 @@
       "matchedExpected": true,
       "decodedKind": "BLUR_ORDER",
       "topFindingId": "BLUR_BULK_ROOT_SIGNATURE",
-      "latencyMs": 0.02
+      "latencyMs": 0.04
     },
     {
       "id": "ATK-14",
@@ -378,7 +389,7 @@
       "matchedExpected": true,
       "decodedKind": "EIP2612_PERMIT",
       "topFindingId": "GASLESS_PERMIT_UNLIMITED",
-      "latencyMs": 0.04
+      "latencyMs": 0.21
     },
     {
       "id": "ATK-15",
@@ -393,7 +404,7 @@
       "matchedExpected": true,
       "decodedKind": "EIP2612_PERMIT",
       "topFindingId": "GASLESS_PERMIT_UNLIMITED",
-      "latencyMs": 0.02
+      "latencyMs": 0.17
     },
     {
       "id": "ATK-16",
@@ -408,7 +419,7 @@
       "matchedExpected": true,
       "decodedKind": "EIP2612_PERMIT",
       "topFindingId": "EIP712_CHAIN_MISMATCH",
-      "latencyMs": 0.03
+      "latencyMs": 0.13
     },
     {
       "id": "ATK-17",
@@ -423,7 +434,7 @@
       "matchedExpected": true,
       "decodedKind": "PERMIT2_SINGLE",
       "topFindingId": "KNOWN_MALICIOUS_ADDRESS",
-      "latencyMs": 0.03
+      "latencyMs": 0.21
     },
     {
       "id": "ATK-18",
@@ -438,7 +449,7 @@
       "matchedExpected": true,
       "decodedKind": "PERMIT2_BATCH",
       "topFindingId": "PERMIT2_UNLIMITED",
-      "latencyMs": 0.07
+      "latencyMs": 0.3
     },
     {
       "id": "ATK-19",
@@ -453,7 +464,7 @@
       "matchedExpected": true,
       "decodedKind": "PERMIT2_TRANSFER_FROM",
       "topFindingId": "PERMIT2_SIGNATURE",
-      "latencyMs": 0.03
+      "latencyMs": 0.14
     },
     {
       "id": "ATK-20",
@@ -468,7 +479,7 @@
       "matchedExpected": true,
       "decodedKind": "MULTICALL",
       "topFindingId": "MULTICALL_HIDDEN_UNLIMITED_APPROVAL",
-      "latencyMs": 0.18
+      "latencyMs": 0.24
     },
     {
       "id": "ATK-21",
@@ -483,7 +494,7 @@
       "matchedExpected": true,
       "decodedKind": "MULTICALL",
       "topFindingId": "NFT_APPROVAL_FOR_ALL",
-      "latencyMs": 0.14
+      "latencyMs": 0.18
     },
     {
       "id": "ATK-22",
@@ -498,7 +509,7 @@
       "matchedExpected": true,
       "decodedKind": "MULTICALL",
       "topFindingId": "KNOWN_MALICIOUS_ADDRESS",
-      "latencyMs": 0.21
+      "latencyMs": 0.24
     },
     {
       "id": "ATK-23",
@@ -513,7 +524,7 @@
       "matchedExpected": true,
       "decodedKind": "MULTICALL",
       "topFindingId": "MULTICALL_HIDDEN_UNLIMITED_APPROVAL",
-      "latencyMs": 0.08
+      "latencyMs": 0.1
     },
     {
       "id": "ATK-24",
@@ -528,7 +539,7 @@
       "matchedExpected": true,
       "decodedKind": "MULTICALL",
       "topFindingId": "MULTICALL_HIDDEN_UNLIMITED_APPROVAL",
-      "latencyMs": 0.07
+      "latencyMs": 0.1
     },
     {
       "id": "ATK-25",
@@ -558,7 +569,7 @@
       "matchedExpected": true,
       "decodedKind": "NATIVE_TRANSFER",
       "topFindingId": "KNOWN_MALICIOUS_ORIGIN",
-      "latencyMs": 0.01
+      "latencyMs": 0.02
     },
     {
       "id": "ATK-27",
@@ -573,7 +584,7 @@
       "matchedExpected": true,
       "decodedKind": "NATIVE_TRANSFER",
       "topFindingId": "KNOWN_MALICIOUS_ORIGIN",
-      "latencyMs": 0.01
+      "latencyMs": 0.02
     },
     {
       "id": "ATK-28",
@@ -588,7 +599,7 @@
       "matchedExpected": true,
       "decodedKind": "NATIVE_TRANSFER",
       "topFindingId": "CROSS_ORIGIN_IFRAME",
-      "latencyMs": 0.01
+      "latencyMs": 0.02
     },
     {
       "id": "ATK-29",
@@ -618,7 +629,7 @@
       "matchedExpected": true,
       "decodedKind": "RAW_ETH_SIGN",
       "topFindingId": "RAW_ETH_SIGN",
-      "latencyMs": 0.01
+      "latencyMs": 0.02
     },
     {
       "id": "ATK-31",
@@ -633,7 +644,7 @@
       "matchedExpected": true,
       "decodedKind": "UNKNOWN_CALLDATA",
       "topFindingId": "OPAQUE_CALLDATA",
-      "latencyMs": 0.57
+      "latencyMs": 0.69
     },
     {
       "id": "ATK-32",
@@ -648,7 +659,7 @@
       "matchedExpected": true,
       "decodedKind": "ERC20_APPROVE",
       "topFindingId": "EIP1967_BEACON_PROXY",
-      "latencyMs": 0.72
+      "latencyMs": 0.91
     },
     {
       "id": "BEN-01",
@@ -678,7 +689,7 @@
       "matchedExpected": true,
       "decodedKind": "ERC20_APPROVE",
       "topFindingId": "KNOWN_CONTRACT_LABEL",
-      "latencyMs": 0.03
+      "latencyMs": 0.04
     },
     {
       "id": "BEN-03",
@@ -708,7 +719,7 @@
       "matchedExpected": true,
       "decodedKind": "ERC20_APPROVE",
       "topFindingId": "KNOWN_CONTRACT_LABEL",
-      "latencyMs": 0.02
+      "latencyMs": 0.03
     },
     {
       "id": "BEN-05",
@@ -738,7 +749,7 @@
       "matchedExpected": true,
       "decodedKind": "ERC20_APPROVE",
       "topFindingId": "KNOWN_CONTRACT_LABEL",
-      "latencyMs": 0.02
+      "latencyMs": 0.03
     },
     {
       "id": "BEN-07",
@@ -753,7 +764,7 @@
       "matchedExpected": true,
       "decodedKind": "ERC20_APPROVE",
       "topFindingId": "KNOWN_CONTRACT_LABEL",
-      "latencyMs": 0.02
+      "latencyMs": 0.1
     },
     {
       "id": "BEN-08",
@@ -768,7 +779,7 @@
       "matchedExpected": true,
       "decodedKind": "ERC20_APPROVE",
       "topFindingId": "KNOWN_CONTRACT_LABEL",
-      "latencyMs": 0.02
+      "latencyMs": 0.03
     },
     {
       "id": "BEN-09",
@@ -783,7 +794,7 @@
       "matchedExpected": true,
       "decodedKind": "ERC20_DECREASE_ALLOWANCE",
       "topFindingId": "KNOWN_CONTRACT_LABEL",
-      "latencyMs": 0.02
+      "latencyMs": 0.03
     },
     {
       "id": "BEN-10",
@@ -813,7 +824,7 @@
       "matchedExpected": true,
       "decodedKind": "NFT_SET_APPROVAL_FOR_ALL",
       "topFindingId": null,
-      "latencyMs": 0.02
+      "latencyMs": 0.03
     },
     {
       "id": "BEN-12",
@@ -828,7 +839,7 @@
       "matchedExpected": true,
       "decodedKind": "ERC20_TRANSFER",
       "topFindingId": "KNOWN_CONTRACT_LABEL",
-      "latencyMs": 0.02
+      "latencyMs": 0.03
     },
     {
       "id": "BEN-13",
@@ -918,7 +929,7 @@
       "matchedExpected": true,
       "decodedKind": "ERC20_APPROVE",
       "topFindingId": "KNOWN_CONTRACT_LABEL",
-      "latencyMs": 0.03
+      "latencyMs": 0.04
     },
     {
       "id": "BEN-19",
@@ -933,7 +944,7 @@
       "matchedExpected": true,
       "decodedKind": "MULTICALL",
       "topFindingId": "KNOWN_CONTRACT_LABEL",
-      "latencyMs": 0.05
+      "latencyMs": 0.06
     },
     {
       "id": "BEN-20",
@@ -948,7 +959,7 @@
       "matchedExpected": true,
       "decodedKind": "MULTICALL",
       "topFindingId": "KNOWN_CONTRACT_LABEL",
-      "latencyMs": 0.06
+      "latencyMs": 0.08
     },
     {
       "id": "BEN-21",
@@ -963,7 +974,7 @@
       "matchedExpected": true,
       "decodedKind": "MULTICALL",
       "topFindingId": "KNOWN_CONTRACT_LABEL",
-      "latencyMs": 0.06
+      "latencyMs": 0.08
     },
     {
       "id": "BEN-22",
@@ -978,7 +989,7 @@
       "matchedExpected": true,
       "decodedKind": "PERSONAL_SIGN",
       "topFindingId": null,
-      "latencyMs": 0.15
+      "latencyMs": 0.17
     },
     {
       "id": "BEN-23",
@@ -1008,7 +1019,7 @@
       "matchedExpected": true,
       "decodedKind": "PERSONAL_SIGN",
       "topFindingId": null,
-      "latencyMs": 0.1
+      "latencyMs": 0.14
     },
     {
       "id": "BEN-25",
@@ -1023,7 +1034,7 @@
       "matchedExpected": true,
       "decodedKind": "ERC20_APPROVE",
       "topFindingId": "KNOWN_CONTRACT_LABEL",
-      "latencyMs": 0.3
+      "latencyMs": 0.4
     },
     {
       "id": "BEN-26",
@@ -1038,7 +1049,7 @@
       "matchedExpected": true,
       "decodedKind": "ERC20_APPROVE",
       "topFindingId": "EIP1167_MINIMAL_PROXY",
-      "latencyMs": 0.18
+      "latencyMs": 0.22
     },
     {
       "id": "BEN-27",
@@ -1053,7 +1064,7 @@
       "matchedExpected": true,
       "decodedKind": "SEAPORT_ORDER",
       "topFindingId": "SEAPORT_ORDER_SIGNATURE",
-      "latencyMs": 0.03
+      "latencyMs": 0.07
     },
     {
       "id": "BEN-28",
@@ -1068,7 +1079,7 @@
       "matchedExpected": true,
       "decodedKind": "EIP2612_PERMIT",
       "topFindingId": "GASLESS_PERMIT",
-      "latencyMs": 0.02
+      "latencyMs": 0.22
     },
     {
       "id": "BEN-29",
@@ -1083,7 +1094,7 @@
       "matchedExpected": true,
       "decodedKind": "PERMIT2_SINGLE",
       "topFindingId": "PERMIT2_SIGNATURE",
-      "latencyMs": 0.02
+      "latencyMs": 0.23
     },
     {
       "id": "BEN-30",
@@ -1098,7 +1109,7 @@
       "matchedExpected": true,
       "decodedKind": "SOURCIFY_DECODED",
       "topFindingId": "SOURCIFY_CUSTOM_FUNCTION_REVIEW",
-      "latencyMs": 0.49
+      "latencyMs": 0.58
     },
     {
       "id": "BEN-31",
@@ -1113,7 +1124,7 @@
       "matchedExpected": true,
       "decodedKind": "UNKNOWN_CALLDATA",
       "topFindingId": "OPAQUE_CALLDATA",
-      "latencyMs": 0.07
+      "latencyMs": 0.1
     },
     {
       "id": "BEN-32",
@@ -1128,7 +1139,7 @@
       "matchedExpected": true,
       "decodedKind": "TYPED_DATA_GENERIC",
       "topFindingId": null,
-      "latencyMs": 0.01
+      "latencyMs": 0.02
     }
   ]
 }

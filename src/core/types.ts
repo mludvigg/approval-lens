@@ -2,6 +2,7 @@ export type Verdict =
   | 'KNOWN_MALICIOUS'
   | 'HIGH_RISK'
   | 'REVIEW_NEEDED'
+  | 'PERMISSION_NOTICE'
   | 'UNDERSTOOD'
   | 'UNANALYZED';
 
@@ -126,13 +127,27 @@ export interface DecodedAction {
   approved?: boolean;
   deadline?: string;
   sigDeadline?: string;
+  allowanceScope?:
+    | 'persistent_erc20'
+    | 'time_bounded_permit2'
+    | 'offchain_permit'
+    | 'one_time_permit2_transfer';
   tokenAddress?: string;
+  outputTokenAddress?: string;
+  minOutputRaw?: string;
+  minOutputIsNative?: boolean;
+  inputIsNative?: boolean;
   subActions?: DecodedAction[];
   rawPreview?: string;
   decodedArgs?: DecodedArgEntry[];
   abiSource?: 'local' | 'sourcify_exact' | 'sourcify_partial' | 'fourbyte_unverified';
   contractName?: string;
   protocolName?: string;
+  isPartialDecode?: boolean;
+  commandCount?: number;
+  inputCount?: number;
+  commandOpcode?: string;
+  unsupportedCommands?: string[];
   bytecodeBytes?: number;
   siweDetails?: {
     domain?: string;
@@ -142,6 +157,14 @@ export interface DecodedAction {
   seaportDetails?: SeaportOrderDetails;
   cowOrderDetails?: CowOrderDetails;
   eip7702Details?: Eip7702Details;
+  bridgeDetails?: {
+    bridgeProtocol: string;
+    sourceChainId?: number;
+    destinationChainId?: number;
+    destinationKnown: boolean;
+    destinationTokenAddress?: string;
+    destinationAmountRaw?: string;
+  };
 }
 
 export interface OnChainContext {
@@ -150,8 +173,12 @@ export interface OnChainContext {
   tokenSymbol?: string;
   tokenDecimals?: number;
   currentAllowanceRaw?: string;
+  allowanceToken?: string;
+  allowanceOwner?: string;
+  allowanceSpender?: string;
   spenderIsContract?: boolean | null;
   targetIsProxy?: boolean | null;
+  proxyTargetAddress?: string;
   proxyKind?: ProxyKind | null;
   proxyImplementation?: string | null;
   beaconAddress?: string | null;
@@ -184,6 +211,61 @@ export interface GasEstimateInfo {
   nativeSymbol: string;
 }
 
+export type CounterpartyReputationClass =
+  | 'KNOWN_MALICIOUS'
+  | 'RECOGNIZED_PROTOCOL_ROLE'
+  | 'UNVERIFIED_EXTERNAL';
+
+export type PermissionExposureClass =
+  | 'NONE'
+  | 'UNCONFIRMED_PARTIAL'
+  | 'ONE_TIME_PERMIT'
+  | 'CAPPED_TEMPORARY'
+  | 'CAPPED_PERSISTENT'
+  | 'BROAD_TIME_BOUNDED'
+  | 'BROAD_PERSISTENT'
+  | 'NFT_COLLECTION_WIDE'
+  | 'ACCOUNT_DELEGATION';
+
+export type AnalysisConfidenceClass =
+  | 'DECODED_STATIC'
+  | 'PARTIAL_DECODE'
+  | 'UNVERIFIED_CALL';
+
+export interface CounterpartyAssessment {
+  classification: CounterpartyReputationClass;
+  address?: string;
+  name?: string;
+  role?: string;
+  verifiedSource?: string;
+  chainScoped: boolean;
+}
+
+export interface ExposureAssessment {
+  classification: PermissionExposureClass;
+  isUnlimited: boolean;
+  isTimeBounded: boolean;
+  deadline?: string;
+  sigDeadline?: string;
+  hasPersistentApproval?: boolean;
+  hasPermit2Allowance?: boolean;
+  tokenAddress?: string;
+  tokenSymbol?: string;
+  amountRaw?: string;
+}
+
+export interface AnalysisConfidenceAssessment {
+  classification: AnalysisConfidenceClass;
+  unresolvedItems: string[];
+}
+
+export interface AssessmentSummary {
+  counterparty: CounterpartyAssessment;
+  exposure: ExposureAssessment;
+  confidence: AnalysisConfidenceAssessment;
+  simulationPerformed: false;
+}
+
 export interface InspectionResult {
   blockedByNetworkPolicy?: boolean;
   policyMode?: 'mainnet' | 'sepolia_closed_beta' | 'dev';
@@ -191,6 +273,7 @@ export interface InspectionResult {
   verdict: Verdict;
   headline: string;
   decoded: DecodedAction;
+  assessment?: AssessmentSummary;
   findings: RiskFinding[];
   limitations: string[];
   onChain: OnChainContext;

@@ -4,7 +4,7 @@ import { buildPlainEnglishSummary } from '../../core/format';
 import { getMessages, isSupportedLocale, localizeRpcError } from '../../core/i18n';
 import { buildSanitizedReport, renderHtmlReport } from '../../core/report';
 import type { ExtensionSettings, HistoryRecord } from '../../core/types';
-import { MAINNET_RELEASE, RESTRICTED_BETA } from '../../shared/protocol';
+import { BUILD_ID, MAINNET_RELEASE, RESTRICTED_BETA } from '../../shared/protocol';
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -140,11 +140,12 @@ function PopupApp() {
     : MAINNET_RELEASE
       ? msg.mainnetProtectionEnabledTitle
       : msg.protectionEnabledTitle;
-  const footerNoteText = RESTRICTED_BETA
+  const baseFooterNoteText = RESTRICTED_BETA
     ? msg.closedBetaNote
     : MAINNET_RELEASE
       ? msg.mainnetFooterNote
       : 'v0.6.0-rc.1 · Dev Build';
+  const footerNoteText = `${baseFooterNoteText} · #${BUILD_ID}`;
 
   const hasExternalPaths = settings.rpcEnrichmentEnabled || settings.abiLookupEnabled;
   const themeSummaryLabel =
@@ -225,6 +226,12 @@ function PopupApp() {
               </button>
             </div>
           </section>
+          <footer className="popup-footer">
+            <span>{footerNoteText}</span>
+            <span>
+              {themeSummaryLabel} · {locale === 'pt-BR' ? 'PT' : locale === 'es' ? 'ES' : 'EN'}
+            </span>
+          </footer>
         </div>
       ) : view === 'home' ? (
         <div className="popup-view-home">

@@ -1,0 +1,81 @@
+{
+  "baselineCount": 82,
+  "candidateCount": 86,
+  "changes": [
+    {
+      "id": "CAL-DEFI-01",
+      "before": {
+        "verdict": "PERMISSION_NOTICE",
+        "findings": [
+          "KNOWN_CONTRACT_LABEL INFO",
+          "KNOWN_CONTRACT_LABEL INFO",
+          "KNOWN_CONTRACT_LABEL INFO",
+          "MULTICALL_HIDDEN_UNLIMITED_APPROVAL HIGH",
+          "MULTICALL_HIDDEN_UNLIMITED_APPROVAL HIGH",
+          "PARTIAL_PROTOCOL_DECODE MEDIUM"
+        ]
+      },
+      "after": {
+        "verdict": "HIGH_RISK",
+        "findings": [
+          "KNOWN_CONTRACT_LABEL INFO",
+          "KNOWN_CONTRACT_LABEL INFO",
+          "KNOWN_CONTRACT_LABEL INFO",
+          "MULTICALL_HIDDEN_UNLIMITED_APPROVAL HIGH",
+          "MULTICALL_HIDDEN_UNLIMITED_APPROVAL HIGH",
+          "PARTIAL_PROTOCOL_DECODE MEDIUM"
+        ]
+      }
+    },
+    {
+      "id": "CAL-AAVE-PERMIT",
+      "before": null,
+      "after": {
+        "verdict": "REVIEW_NEEDED",
+        "findings": [
+          "GASLESS_PERMIT MEDIUM",
+          "KNOWN_CONTRACT_LABEL INFO",
+          "KNOWN_CONTRACT_LABEL INFO"
+        ]
+      }
+    },
+    {
+      "id": "CAL-COW-PERMIT",
+      "before": null,
+      "after": {
+        "verdict": "HIGH_RISK",
+        "findings": [
+          "GASLESS_PERMIT_UNLIMITED HIGH",
+          "KNOWN_CONTRACT_LABEL INFO",
+          "KNOWN_CONTRACT_LABEL INFO"
+        ]
+      }
+    },
+    {
+      "id": "CAL-LIDO",
+      "before": null,
+      "after": {
+        "verdict": "REVIEW_NEEDED",
+        "findings": [
+          "KNOWN_CONTRACT_LABEL INFO",
+          "PARTIAL_PROTOCOL_DECODE MEDIUM",
+          "PAYABLE_CONTRACT_VALUE MEDIUM"
+        ]
+      }
+    },
+    {
+      "id": "CAL-V4-TWO",
+      "before": null,
+      "after": {
+        "verdict": "HIGH_RISK",
+        "findings": [
+          "KNOWN_CONTRACT_LABEL INFO",
+          "KNOWN_CONTRACT_LABEL INFO",
+          "KNOWN_CONTRACT_LABEL INFO",
+          "MULTICALL_HIDDEN_UNLIMITED_APPROVAL HIGH",
+          "PARTIAL_PROTOCOL_DECODE MEDIUM"
+        ]
+      }
+    }
+  ]
+}

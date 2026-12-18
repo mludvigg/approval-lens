@@ -1,0 +1,13 @@
+
+> approval-lens@0.6.0-rc.1 verify:sepolia-cancel
+> node scripts/verify-sepolia-cancel.mjs
+
+RC 0069b2ba9f6e736cea44f659a750a158cf441e0ce1b88b6204f9226614ec7d5e MetaMask 13.60.0, temporary profile, Sepolia RPC 11155111
+Ephemeral wallet created locally. No account imports.
+Verified loopback lab, single fresh account, balance 0, nonce 0, MetaMask 0xaa36a7
+Wallet probe rendered_idle_wallet_home
+BLOCK: Test Lab NFT fixture, locked, 4001, zero wallet popups, pending nonce 0
+Wallet probe rendered_idle_wallet_home
+Wallet shows loopback host, self-transfer and 0.00001 SepoliaETH: true
+Wallet probe rendered_idle_wallet_home
+PROCEED: self-transfer shown in MetaMask, cancelled 4001, pending nonce 0, balance 0

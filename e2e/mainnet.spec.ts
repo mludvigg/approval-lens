@@ -1,6 +1,6 @@
 import { chromium, expect, test, type BrowserContext, type Page } from '@playwright/test';
 import path from 'node:path';
-import { encodeFunctionData, parseAbi } from 'viem';
+import { concatHex, encodeAbiParameters, encodeFunctionData, maxUint256, parseAbi, parseAbiParameters } from 'viem';
 import { fileURLToPath } from 'node:url';
 
 const mainnetDist = fileURLToPath(new URL('../dist-mainnet/', import.meta.url));
@@ -122,8 +122,10 @@ async function completeOnboarding(view: Page) {
 test('Mainnet onboarding gates server-side ALLOW and supports Ethereum Mainnet & Base protocols', async () => {
   const popup = await context.newPage();
   await popup.goto(base + '/popup.html');
+  await expect(popup.locator('.popup-footer')).toContainText(/#[0-9a-f]{8}/);
   await completeOnboarding(popup);
   await expect(popup.locator('.protection-title')).toContainText('Mainnet & L2 protection enabled');
+  await expect(popup.locator('.popup-footer')).toContainText(/#[0-9a-f]{8}/);
 
   // Aave v3 Supply on Base (8453)
   await page.evaluate(() => window.mainnetFixture.setChain('0x2105'));
@@ -138,7 +140,8 @@ test('Mainnet onboarding gates server-side ALLOW and supports Ethereum Mainnet &
   ]);
   await expect(review.locator('.context-net-wallet')).toContainText('Base');
   await expect(review.locator('.decision-card')).toContainText('250 USDC');
-  await expect(review.locator('.detail-ledger')).toContainText('Estimated by wallet');
+  await review.getByRole('button', { name: /Transaction details/i }).click();
+  await expect(review.locator('.details-drawer-card')).toContainText('Estimated by wallet');
 
   await clickDecisionAndWaitClose(review, 'Proceed to wallet');
   expect(await outcome).toMatch(/^0xaa/);
@@ -161,7 +164,7 @@ test('Revoke.cash drainer revocation passes cleanly while Mainnet drainer approv
   const rev = await startRequest('eth_sendTransaction', [
     { from: account, to: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', data: revokeData },
   ]);
-  await expect(rev.review.locator('.intent-block')).toContainText('Understood');
+  await expect(rev.review.locator('.intent-block')).toContainText('No high-risk indicators detected');
   await clickDecisionAndWaitClose(rev.review, 'Proceed to wallet');
   expect(await rev.outcome).toMatch(/^0xaa/);
 
@@ -198,3 +201,419 @@ test('invalidates open Mainnet review on chainChanged and rejects spoofed SIWE l
   expect(await outcome).toBe('4001');
   expect(await page.evaluate(() => window.mainnetFixture.forwarded)).toBe(0);
 });
+
+test('intercepts CAIP-27 wallet_invokeMethod & direct metamask-provider postMessage transports', async () => {
+  const popup = await context.newPage();
+  await popup.goto(base + '/popup.html');
+  await completeOnboarding(popup);
+
+  // Listen in ISOLATED-equivalent / page capture for real forwarded metamask-contentscript messages.
+  // Because our MAIN-world hook replaces window.postMessage at document_start, any unblocked message
+  // delivered via originalWindowPostMessage fires a MessageEvent on window in the same frame!
+  await page.evaluate(() => {
+    (window as unknown as { __mmContentscriptMsgs: unknown[] }).__mmContentscriptMsgs = [];
+    window.addEventListener('message', (event) => {
+      const data = event.data as { target?: unknown } | null;
+      if (data && typeof data === 'object' && data.target === 'metamask-contentscript') {
+        (window as unknown as { __mmContentscriptMsgs: unknown[] }).__mmContentscriptMsgs.push(
+          data,
+        );
+      }
+    });
+  });
+
+  const approveUsdc = encodeFunctionData({
+    abi: parseAbi(['function approve(address,uint256)']),
+    functionName: 'approve',
+    args: ['0x000000000022d473030f116ddee9f6b43ac78ba3', 402_400n],
+  });
+
+  // 1. Send EIP-5792 wallet_sendCalls (3 calls) wrapped inside MetaMask Multichain wallet_invokeMethod -> BLOCK
+  const blockedReviewPromise = context.waitForEvent('page');
+  const blockedRpcOutcome = page.evaluate(
+    ({ approveUsdc, account }) =>
+      new Promise<{ error?: { code?: number; message?: string }; result?: unknown }>((resolve) => {
+        const onReply = (event: MessageEvent) => {
+          const msg = event.data as {
+            target?: string;
+            data?: { name?: string; data?: { id?: number; error?: { code?: number; message?: string } } };
+          } | null;
+          if (
+            msg?.target === 'metamask-inpage' &&
+            msg.data?.name === 'metamask-multichain-provider' &&
+            msg.data?.data?.id === 101
+          ) {
+            window.removeEventListener('message', onReply);
+            resolve({ error: msg.data.data.error });
+          }
+        };
+        window.addEventListener('message', onReply);
+        window.postMessage(
+          {
+            target: 'metamask-contentscript',
+            data: {
+              name: 'metamask-multichain-provider',
+              data: {
+                jsonrpc: '2.0',
+                id: 101,
+                method: 'wallet_invokeMethod',
+                params: {
+                  scope: 'eip155:42161',
+                  request: {
+                    method: 'wallet_sendCalls',
+                    params: [
+                      {
+                        version: '2.0.0',
+                        atomicRequired: true,
+                        chainId: '0xa4b1',
+                        from: account,
+                        calls: [
+                          {
+                            to: '0xaf88d065e77c8cc2239327c5edb3a432268e5831',
+                            data: approveUsdc,
+                          },
+                          {
+                            to: '0x000000000022d473030f116ddee9f6b43ac78ba3',
+                            data: '0x00000000',
+                          },
+                          {
+                            to: '0x3fc91a3afd70395cd496c647d5a6cc9d4b2b7fad',
+                            data: '0x3593564c',
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          },
+          window.location.origin,
+        );
+      }),
+    { approveUsdc, account },
+  );
+
+  const blockedReview = await blockedReviewPromise;
+  await blockedReview.waitForURL(base + '/review.html?id=*');
+  await expect(blockedReview.locator('.context-net-wallet')).toContainText('Arbitrum');
+  await expect(blockedReview.locator('.decision-card')).toContainText(/batch|3/i);
+  await clickDecisionAndWaitClose(blockedReview, /Block request/i);
+
+  const blockedRes = await blockedRpcOutcome;
+  expect(blockedRes.error?.code).toBe(4001);
+  expect(
+    await page.evaluate(
+      () => (window as unknown as { __mmContentscriptMsgs: unknown[] }).__mmContentscriptMsgs.length,
+    ),
+  ).toBe(0);
+
+  // 2. Same wallet_invokeMethod -> ALLOW forwards cleanly to metamask-contentscript
+  const allowedReviewPromise = context.waitForEvent('page');
+  await page.evaluate(
+    ({ approveUsdc, account }) => {
+      window.postMessage(
+        {
+          target: 'metamask-contentscript',
+          data: {
+            name: 'metamask-multichain-provider',
+            data: {
+              jsonrpc: '2.0',
+              id: 102,
+              method: 'wallet_invokeMethod',
+              params: {
+                scope: 'eip155:42161',
+                request: {
+                  method: 'wallet_sendCalls',
+                  params: [
+                    {
+                      version: '2.0.0',
+                      atomicRequired: true,
+                      chainId: '0xa4b1',
+                      from: account,
+                      calls: [
+                        {
+                          to: '0xaf88d065e77c8cc2239327c5edb3a432268e5831',
+                          data: approveUsdc,
+                        },
+                      ],
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        },
+        window.location.origin,
+      );
+    },
+    { approveUsdc, account },
+  );
+
+  const allowedReview = await allowedReviewPromise;
+  await allowedReview.waitForURL(base + '/review.html?id=*');
+  await clickDecisionAndWaitClose(allowedReview, 'Proceed to wallet');
+
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => (window as unknown as { __mmContentscriptMsgs: unknown[] }).__mmContentscriptMsgs.length,
+      ),
+    )
+    .toBe(1);
+
+  // 3. Direct uninspected metamask-provider stream bypass is ALSO intercepted
+  const directBypassPromise = context.waitForEvent('page');
+  const directOutcome = page.evaluate(
+    ({ account }) =>
+      new Promise<number | undefined>((resolve) => {
+        const onReply = (event: MessageEvent) => {
+          const msg = event.data as {
+            target?: string;
+            data?: { name?: string; data?: { id?: number; error?: { code?: number } } };
+          } | null;
+          if (
+            msg?.target === 'metamask-inpage' &&
+            msg.data?.name === 'metamask-provider' &&
+            msg.data?.data?.id === 103
+          ) {
+            window.removeEventListener('message', onReply);
+            resolve(msg.data.data.error?.code);
+          }
+        };
+        window.addEventListener('message', onReply);
+        window.postMessage(
+          {
+            target: 'metamask-contentscript',
+            data: {
+              name: 'metamask-provider',
+              data: {
+                jsonrpc: '2.0',
+                id: 103,
+                method: 'eth_sendTransaction',
+                params: [{ from: account, to: '0x' + '3'.repeat(40), value: '0x1' }],
+              },
+            },
+          },
+          window.location.origin,
+        );
+      }),
+    { account },
+  );
+
+  const directReview = await directBypassPromise;
+  await directReview.waitForURL(base + '/review.html?id=*');
+  await clickDecisionAndWaitClose(directReview, /Block request/i);
+  expect(await directOutcome).toBe(4001);
+});
+
+test('Mainnet UI calibration: Arbitrum Uniswap 3-step batch keeps HIGH_RISK for unlimited grants with unresolved execution', async () => {
+  const batchAbi = parseAbi([
+    'function approve(address spender, uint256 amount)',
+    'function approve(address token, address spender, uint160 amount, uint48 expiration)',
+    'function execute(bytes commands, bytes[] inputs)',
+  ]);
+  const approveUsdc = encodeFunctionData({
+    abi: batchAbi,
+    functionName: 'approve',
+    args: ['0x000000000022d473030f116ddee9f6b43ac78ba3', maxUint256],
+  });
+  const permit2Approve = encodeFunctionData({
+    abi: batchAbi,
+    functionName: 'approve',
+    args: [
+      '0xaf88d065e77c8cc2239327c5edb3a432268e5831',
+      '0x2d01411773c8c24805306e89a41f7855c3c4fe65',
+      (1n << 160n) - 1n,
+      1899936000,
+    ],
+  });
+  const urExecute = encodeFunctionData({
+    abi: batchAbi,
+    functionName: 'execute',
+    args: ['0x00', ['0xdeadbeef']],
+  });
+
+  await page.evaluate(() => {
+    window.mainnetFixture.setChain('0xa4b1');
+  });
+
+  const { review, outcome } = await startRequest('wallet_sendCalls', [
+    {
+      version: '2.0.0',
+      chainId: '0xa4b1',
+      from: account,
+      atomicRequired: true,
+      calls: [
+        {
+          to: '0xaf88d065e77c8cc2239327c5edb3a432268e5831',
+          data: approveUsdc,
+        },
+        {
+          to: '0x000000000022d473030f116ddee9f6b43ac78ba3',
+          data: permit2Approve,
+        },
+        {
+          to: '0x2d01411773c8c24805306e89a41f7855c3c4fe65',
+          data: urExecute,
+        },
+      ],
+    },
+  ]);
+
+  await completeOnboarding(review);
+
+  await expect(review.locator('h1.request-title-main')).toHaveText('Approve USDC & swap');
+  await expect(review.getByText(/High risk detected/i)).toBeVisible();
+  await expect(review.locator('.focal-secondary')).toHaveText('3 ops');
+  await expect(review.locator('.decision-card')).toContainText(/Recognized in local registry/i);
+  await expect(review.getByText(/Unlimited ERC-20 \(until revoked\) \+ Permit2/i)).toBeVisible();
+  await expect(review.getByText('Local only · No EVM simulation')).toBeVisible();
+  // Dangerous permission findings stay expanded without clicking Transaction details
+  await expect(review.locator('.findings-stack')).toContainText(/Unlimited .* inside batched call/i);
+
+  // Secondary details (operation steps & routine partial-decode note) live cleanly inside Progressive Disclosure drawer
+  const detailsToggle = review.getByRole('button', { name: /Transaction details/i });
+  await expect(detailsToggle).toHaveAttribute('aria-expanded', 'false');
+  await detailsToggle.click();
+  await expect(detailsToggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(review.locator('.details-drawer-card')).toContainText(/Operation sequence \(3\)/i);
+  await expect(review.locator('.details-drawer-card')).toContainText(/inner route not fully decoded/i);
+  await expect(review.locator('.findings-stack')).toContainText(/partially verified/i);
+
+  const blockBtn = review.getByRole('button', { name: /Block request.*Recommended/i });
+  await expect(blockBtn).toBeVisible();
+  await expect(blockBtn).toHaveClass(/btn-block-danger/);
+  await expect(review.getByRole('button', { name: 'Proceed to wallet' })).toHaveClass(
+    /btn-allow-cautious/,
+  );
+
+  await clickDecisionAndWaitClose(review, /Block request.*Recommended/i);
+  expect(await outcome).toBe('4001');
+});
+
+test('Mainnet UI uncertainty calibration: Ethereum ETH->USDC UniversalRouter v2.1.2 uses neutral CTA, Gas limit label, and UNCONFIRMED_PARTIAL exposure', async () => {
+  const urAbi = parseAbi(['function execute(bytes commands, bytes[] inputs)']);
+  const urData = encodeFunctionData({
+    abi: urAbi,
+    functionName: 'execute',
+    args: [
+      '0x0b00',
+      [
+        encodeAbiParameters(parseAbiParameters('address, uint256'), [
+          '0x0000000000000000000000000000000000000002',
+          10_000_000_000_000_000n,
+        ]),
+        encodeAbiParameters(
+          parseAbiParameters('address, uint256, uint256, bytes, bool'),
+          [
+            '0x0000000000000000000000000000000000000001',
+            10_000_000_000_000_000n,
+            29_500_000n,
+            concatHex([
+              '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2',
+              '0x0001f4',
+              '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',
+            ]),
+            false,
+          ],
+        ),
+      ],
+    ],
+  });
+
+  await page.evaluate(() => {
+    window.mainnetFixture.setChain('0x1');
+  });
+
+  const { review, outcome } = await startRequest('eth_sendTransaction', [
+    {
+      from: account,
+      to: '0x23617e59a5925b2a4bf75d73ff6711cd0b29de85',
+      value: '0x2386f26fc10000',
+      gas: '0x20de7',
+      data: urData,
+    },
+  ]);
+
+  await completeOnboarding(review);
+
+  await expect(review.locator('h1.request-title-main')).toHaveText('Swap ETH for USDC');
+  await expect(
+    review.getByText(/No high-risk indicators detected in the analyzed portions/i),
+  ).toBeVisible();
+  await expect(review.getByText(/The final swap outcome was not simulated/i)).toBeVisible();
+  await expect(review.locator('.amount-badge')).toHaveText('0.01 ETH');
+  await expect(review.locator('.focal-secondary')).toHaveText('→ min 29.5 USDC');
+  await expect(review.locator('.decision-card')).toContainText(/Uniswap Universal Router v2\.1\.2/i);
+  await expect(review.locator('.decision-card')).toContainText(/Recognized in local registry/i);
+  await expect(review.getByText(/Incomplete verification \(inner steps unverified\)/i)).toBeVisible();
+  await expect(review.getByText('Declared min output')).toBeVisible();
+  await expect(review.getByText(/>= 29\.5 USDC \(not simulated\)/i).first()).toBeVisible();
+  await expect(review.getByText('Local only · No EVM simulation')).toBeVisible();
+
+  // Secondary info (Solidity function, Gas limit, operation steps) stays collapsed by default and opens cleanly
+  const detailsToggle = review.getByRole('button', { name: /Transaction details/i });
+  await expect(detailsToggle).toHaveAttribute('aria-expanded', 'false');
+  await detailsToggle.click();
+  await expect(detailsToggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(review.locator('.details-drawer-card')).toContainText('Solidity function');
+  await expect(review.locator('.details-drawer-card')).toContainText('UniversalRouter.execute');
+  await expect(review.locator('.details-drawer-card')).toContainText('Gas limit');
+  await expect(review.locator('.details-drawer-card')).toContainText(/134,631 gas units/i);
+  await expect(review.locator('.details-drawer-card')).toContainText(/Operation sequence \(2\)/i);
+
+  // REVIEW_NEEDED with 0 HIGH/CRITICAL findings must NOT render crimson "Block request (Recommended)"
+  const cancelBtn = review.getByRole('button', { name: 'Cancel / Block' });
+  await expect(cancelBtn).toBeVisible();
+  await expect(cancelBtn).toHaveClass(/btn-block-calm/);
+  await expect(review.getByRole('button', { name: /Recommended/i })).toHaveCount(0);
+
+  await clickDecisionAndWaitClose(review, 'Cancel / Block');
+  expect(await outcome).toBe('4001');
+});
+
+for (const locale of ['en', 'pt-BR', 'es']) {
+  for (const theme of ['light', 'dark']) {
+    test(`Founder permit review ${locale} ${theme}`, async () => {
+      const worker = context.serviceWorkers()[0];
+      await worker.evaluate(async ({ locale, theme }) => {
+        await chrome.storage.local.set({
+          approvalLensSettings: { locale, theme, rpcEnrichmentEnabled: false, abiLookupEnabled: false },
+        });
+      }, { locale, theme });
+      const popup = await context.newPage();
+      await popup.goto(base + '/popup.html');
+      await popup.getByRole('checkbox').check();
+      await popup.locator('.btn-allow-brand').click();
+      await expect(popup.locator('.protection-title')).toBeVisible();
+      await popup.close();
+      const { review, outcome } = await startRequest('eth_signTypedData_v4', [account, JSON.stringify({
+        primaryType: 'Permit',
+        domain: { chainId: 1, verifyingContract: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48' },
+        message: { owner: account, spender: '0x87870bca3f3fd6335c3f4ce8392d69350b4fa4e2',
+          value: '1000000', nonce: 0, deadline: '1899936017' },
+      })]);
+      await review.setViewportSize({ width: 480, height: 760 });
+      await expect(review.locator('html')).toHaveAttribute('data-theme', theme);
+      await expect(review.locator('.amount-badge')).toHaveText('1 USDC');
+      await expect(review.locator('.decision-card')).toContainText('Aave v3 Pool');
+      await review.evaluate(() => document.fonts.ready.then(() => true));
+      if (process.env.FOUNDER_SHOTS) {
+        await review.screenshot({ path: path.join(process.env.FOUNDER_SHOTS, `aave-${locale}-${theme}.png`), animations: 'disabled' });
+      }
+      await expect(review.locator('.decision-card')).toContainText('00:00:17 UTC');
+      if (locale !== 'en') await expect(review.locator('body')).not.toContainText('Spender');
+      for (const scrollTop of [0, 10000]) {
+        await review.evaluate(y => window.scrollTo(0, y), scrollTop);
+        for (const selector of ['.btn-block-calm', '.btn-allow-cautious']) {
+          await expect(review.locator(selector)).toBeInViewport({ ratio: 1 });
+        }
+        expect(await review.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      }
+      await review.locator('.btn-block-calm').click();
+      expect(await outcome).toBe('4001');
+      expect(await page.evaluate(() => window.mainnetFixture.forwarded)).toBe(0);
+    });
+  }
+}

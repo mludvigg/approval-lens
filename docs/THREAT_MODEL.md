@@ -1,4 +1,14 @@
-# Threat Model — Approval Lens (`v0.5.0-beta`)
+# Threat Model — Approval Lens
+
+## Mainnet RC additions · 2026-12-18
+
+A recognized spender can request persistent access to future balances. An EIP-2612 deadline limits submission, and a long submission window extends the opportunity to establish that allowance. CoW unlimited permits stay high. Proxy attribution is tied to the address actually resolved. Neither registry nor ABI matches establish safety.
+
+A route can contain both decoded grants and opaque execution. Unresolved commands prevent a neutral permission notice. Destination asset and recipient recognition use destination metadata only when the route supplies it. A partial V4 route alone cannot establish same-chain execution or a bridge destination. Address, chain and selector matching cannot rule out proxy upgrades or prove execution.
+
+Optional RPC reads disclose addresses to the configured endpoint. An additional chain check precedes direct allowance reads. The endpoint can still lie and separate latest-state reads are not an atomic snapshot. A failed allowance read does not remove other risk indicators. The five-minute session expiry, payload verification, context invalidation, hard blocks and acknowledgments remain enforced.
+
+## Original beta threat model
 
 > **Scope:** Approval Lens `v0.5.0-beta` (Chrome Manifest V3, EVM / `EIP-1193`, `EIP-6963`, `EIP-5792`, `EIP-712`, `EIP-7702`)
 > **Deployment Tier:** **Restricted Closed Beta — Disposable Test Wallets Only** *(not yet an audited production control for high-value mainnet vaults)*
@@ -79,6 +89,7 @@ Approval Lens intercepts dApp signing and transaction requests **before** the us
 | **T12** | **Nested Batch & `EIP-5792` `wallet_sendCalls` Masking** | Drainer hides an unlimited `approve` behind a `0 ETH` first sub-call in `wallet_sendCalls` or deeply nested `multicall` / `Multicall3`. | `decodeCalldata` and `decodeWalletSendCalls` unpack batches up to depth `3` (`25` sub-calls, `256 KB` hex limit), inspect `primarySubTarget` for proxy resolution, and evaluate risk rules across the flattened action tree. |
 | **T13** | **`EIP-6963` Re-Dispatch Stack Overflow** | dApp wallet SDKs (e.g. Reown AppKit) re-emit fresh `CustomEvent('eip6963:announceProvider')` carrying our already-wrapped provider. | Identity short-circuit (`detail.provider === wrapped`) plus `announceDispatchDepth` re-entrancy guard prevent infinite dispatch recursion. |
 | **T14** | **Privacy Leakage in Shared Reports** | Exported forensic reports leak the user's full wallet address or dApp URL session tokens. | `buildSanitizedReport` redacts `decoded.owner` (`0x1234...abcd (redacted)`) and strips URL query parameters and fragments by default. |
+| **T15** | **`CAIP-348` / MetaMask Multichain SDK & Stream Bypass** | dApps using `@metamask/sdk` / `@metamask/connect-evm` (such as official Uniswap) bypass `window.ethereum` and `EIP-6963` via `chrome.runtime.connect(mmId)` (`caip-348`) or `window.postMessage` (`metamask-contentscript`), invoking `wallet_invokeMethod({ scope, request })`. | `inpage.ts` + `multichainTransport.ts` hook `chrome.runtime.connect`, `chrome.runtime.sendMessage`, and `window.postMessage` (`metamask-multichain-provider` and unapproved `metamask-provider` frames) at `document_start`, unwrap `wallet_invokeMethod` onto the standard isolated `MessageChannel` inspection flow with TOCTOU cloning/freezing, issue single-use `canonicalJson` credits for already-approved `wrapProvider` forwards, and synthesize `4001` rejections on `BLOCK`. |
 
 ---
 
@@ -87,12 +98,11 @@ Approval Lens intercepts dApp signing and transaction requests **before** the us
 Approval Lens prioritizes honest disclosure over exaggerated security claims. Users and reviewers must account for these structural limitations:
 
 1. **Shared `MAIN`-World Trust Boundary (Architectural Property of Browser Extensions):**
-   * `EIP-1193` and `EIP-6963` providers live in the web page's `MAIN` JavaScript world. While Approval Lens runs at `document_start`, captures clean JS intrinsics, pairs an isolated `MessageChannel` before page scripts run, and patches non-configurable `window.ethereum` methods in place, Approval Lens **cannot isolate the wallet extension's own `MAIN`-world transport from the web page**.
-   * Specifically, if a sophisticated attacker script bypasses the `EIP-1193` provider API entirely and speaks a wallet's proprietary internal `window.postMessage` wire protocol directly to the wallet's content script (for example, crafting raw `metamask-inpage` Multiplex stream frames), provider-level hooks are not invoked. *(Note: the underlying wallet still displays its own confirmation UI; this bypasses Approval Lens's pre-review enrichment, not wallet signature authorization.)*
+   * `EIP-1193`, `EIP-6963`, and MetaMask's `CAIP-348` (`chrome.runtime.connect`) / `window.postMessage` (`metamask-contentscript`) transports execute inside or originate from the web page's `MAIN` JavaScript world. Approval Lens runs at `document_start`, captures clean JS intrinsics before page scripts run, pairs an isolated `MessageChannel`, wraps `window.ethereum` + `eip6963:announceProvider`, hooks `chrome.runtime.connect` / `sendMessage` and `window.postMessage` (`metamask-multichain-provider` & unapproved `metamask-provider` calls), and gates forwarded `wrapProvider` traffic via single-use canonical-payload credits. However, any hypothetical third-party wallet using an unrelated proprietary protocol without `EIP-1193`/`EIP-6963`/`caip-348` falls outside hook coverage *(the underlying wallet extension still prompts directly)*.
 2. **No Full EVM State Simulation or Bytecode Decompilation:**
    * Approval Lens decodes ABI calldata, `EIP-712` schemas, `EIP-7702` tuples, and optional read-only contract slots (`eth_getCode`, `eth_getStorageAt`, `allowance`, `Sourcify v2`), but does **not** fork-simulate arbitrary EVM execution or detect hidden rug-pull logic inside verified custom functions.
-3. **Wallet-Internal Actions Are Out of Scope:**
-   * Actions initiated directly inside a wallet's own extension UI (such as built-in MetaMask Swaps or wallet-initiated Smart Account upgrades that never emit a dApp `EIP-1193` request) do not cross `window.ethereum` and are not intercepted.
+3. **Wallet-Internal Operations Are Outside Our Interception Boundary:**
+   * Operations generated internally inside a wallet extension's own UI or confirmation pipeline — including built-in wallet Swaps and wallet-initiated **Smart Account (`EIP-7702`) upgrades** triggered internally when a wallet processes an already-approved `wallet_sendCalls` batch (e.g., MetaMask `"Switching to Smart account"` / `< 1 of 2 >` internal confirmation queue items) — do not originate from the dApp-to-provider RPC boundary and cannot be inspected or intercepted separately by Approval Lens.
 4. **DNS Rebinding on Attacker-Controlled HTTPS Domains:**
    * `validateCustomRpcUrl` blocks non-HTTPS schemes, `localhost`, and private/loopback/metadata IP literals, but Chrome's Web `fetch` API does not expose post-DNS resolved IPs to MV3 service workers prior to connection if a user manually configures an attacker-controlled HTTPS domain with a validly trusted TLS certificate that DNS-rebinds to an internal IP.
 5. **Static Offline Threat Intelligence Snapshot:**

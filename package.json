@@ -20,12 +20,14 @@
     "lab": "node scripts/serve-test-lab.mjs",
     "sync:intel": "node scripts/sync-threat-intel.mjs",
     "benchmark": "node scripts/run-benchmark.mjs",
+    "benchmark:calibration": "node scripts/run-calibration-benchmark.mjs",
     "agents:wallets": "node scripts/setup-agent-wallets.mjs",
     "agents:run": "node scripts/run-sepolia-agents.mjs",
     "agents:dry-run": "node scripts/run-sepolia-agents.mjs --dry-run",
     "agents:live-web": "node scripts/run-live-web-agent.mjs",
     "agents:mainnet": "node scripts/run-mainnet-agents.mjs",
-    "agents:metamask": "node scripts/validate-real-metamask.mjs"
+    "agents:metamask": "node scripts/validate-real-metamask.mjs",
+    "verify:sepolia-cancel": "node scripts/verify-sepolia-cancel.mjs"
   },
   "dependencies": {
     "react": "^19.0.0",

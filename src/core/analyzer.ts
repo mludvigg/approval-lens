@@ -1,3 +1,4 @@
+import { buildAssessmentSummary, pickCalibratedVerdict } from './calibration';
 import { lookupAbiAndDecode, type CachedAbiEntry } from './abiLookup';
 import {
   decodeDirectAuthorization,
@@ -23,8 +24,10 @@ import {
   checkMaliciousAddress,
   checkMaliciousDomain,
   getReputationVersion,
+  isRecognizedProtocolSpender,
   lookupKnownContract,
   lookupWrongChainContract,
+  RECOGNIZED_DEFI_SPENDER_ROLES,
 } from './reputation';
 import { fetchOnChainContext } from './rpc';
 import type {
@@ -120,7 +123,7 @@ export async function analyzeRequest(
     explicitTxChainId = extractExplicitTxChainId(tx);
     gasEstimate = extractTxGasEstimate(tx, activeChainId);
   } else if (request.method === 'wallet_sendCalls') {
-    const batchOut = decodeWalletSendCalls(request.params);
+    const batchOut = decodeWalletSendCalls(request.params, activeChainId);
     decoded = batchOut.decoded;
     if (batchOut.batchChainIdHex) {
       domainChainId = parseChainIdHex(batchOut.batchChainIdHex);
@@ -247,6 +250,7 @@ export async function analyzeRequest(
       { role: 'recipient', address: act.recipient },
       { role: sameTokenAndTarget ? 'token' : 'token', address: act.tokenAddress },
       { role: 'buy token', address: act.cowOrderDetails?.buyToken },
+      { role: 'output token', address: act.outputTokenAddress },
       { role: 'target contract', address: act.targetContract },
       ...(act.eip7702Details?.delegates ?? []).map((addr) => ({
         role: 'delegated EOA implementation',
@@ -256,8 +260,11 @@ export async function analyzeRequest(
     for (const { role, address } of candidates) {
       if (!address) continue;
       const normalizedAddr = address.toLowerCase();
-      if (checkedAddresses.has(normalizedAddr)) continue;
-      checkedAddresses.add(normalizedAddr);
+      const destinationAsset = (role === 'output token' || role === 'recipient') && act.bridgeDetails;
+      const lookupChain = destinationAsset ? act.bridgeDetails?.destinationChainId : reputationChainId;
+      const key = `${lookupChain}:${normalizedAddr}`;
+      if (checkedAddresses.has(key)) continue;
+      checkedAddresses.add(key);
 
       const isRevocationAction =
         (act.kind === 'ERC20_APPROVE' && act.amountRaw === '0') ||
@@ -316,7 +323,9 @@ export async function analyzeRequest(
         });
       }
 
-      const known = lookupKnownContract(address, reputationChainId);
+      // An unverified destination cannot inherit the source chain's token identity.
+      if (destinationAsset && lookupChain === undefined) continue;
+      const known = lookupKnownContract(address, lookupChain);
       if (known) {
         findings.push({
           id: 'KNOWN_CONTRACT_LABEL',
@@ -324,24 +333,31 @@ export async function analyzeRequest(
           title: `Recognized ${role}: ${known.name}`,
           explanation: known.note,
           source: 'local_reputation',
-          details: { role, address, name: known.name },
+          details: {
+            role,
+            address,
+            name: known.name,
+            contractRole: known.role ?? null,
+            symbol: known.symbol ?? null,
+            decimals: known.decimals ?? null,
+          },
         });
       } else {
-        const wrongChainMatch = lookupWrongChainContract(address, reputationChainId);
+        const wrongChainMatch = lookupWrongChainContract(address, lookupChain);
         if (wrongChainMatch) {
           const expectedChains = (wrongChainMatch.chainIds ?? []).join(', ');
           findings.push({
             id: 'KNOWN_CONTRACT_CHAIN_MISMATCH',
             severity: 'MEDIUM',
-            title: `Unverified ${role} on chain ${reputationChainId}: address matches ${wrongChainMatch.name} from chain ${expectedChains}`,
-            explanation: `Address ${shortAddr(address)} is registered locally as ${wrongChainMatch.name} on chain ${expectedChains}, NOT chain ${reputationChainId}. Local token metadata and trust badge were withheld because non-CREATE2 addresses on another chain may be undeployed or controlled by a different entity.`,
+            title: `Unverified ${role} on chain ${lookupChain}: address matches ${wrongChainMatch.name} from chain ${expectedChains}`,
+            explanation: `Address ${shortAddr(address)} is registered locally as ${wrongChainMatch.name} on chain ${expectedChains}, NOT chain ${lookupChain}. Local token metadata and trust badge were withheld because non-CREATE2 addresses on another chain may be undeployed or controlled by a different entity.`,
             source: 'local_reputation',
             details: {
               role,
               address,
               expectedName: wrongChainMatch.name,
               expectedChains,
-              activeChainId: reputationChainId ?? null,
+              activeChainId: lookupChain ?? null,
             },
           });
         }
@@ -354,7 +370,7 @@ export async function analyzeRequest(
   for (const act of allActions) {
     const nestedNote =
       isMulticall && act !== decoded
-        ? ' This permission was discovered nested inside a multicall batch.'
+        ? ' This permission is part of a batched call sequence.'
         : '';
 
     if (act.kind === 'EIP7702_AUTHORIZATION') {
@@ -402,15 +418,31 @@ export async function analyzeRequest(
       (act.kind === 'ERC20_APPROVE' || act.kind === 'ERC20_INCREASE_ALLOWANCE') &&
       act.isUnlimited
     ) {
+      const isTimeBoundedPermit2 = act.allowanceScope === 'time_bounded_permit2';
+      const expiryNote =
+        isTimeBoundedPermit2 && act.deadline && act.deadline !== '0'
+          ? ` Expires ${formatDeadline(act.deadline, 'en', nowMs)} (time-bounded Permit2 allowance).`
+          : ' Remains active until explicitly revoked.';
       findings.push({
         id: isMulticall ? 'MULTICALL_HIDDEN_UNLIMITED_APPROVAL' : 'UNLIMITED_ERC20_APPROVAL',
         severity: 'HIGH',
         title: isMulticall
-          ? 'Unlimited ERC-20 approval hidden inside multicall'
-          : 'Unlimited ERC-20 token approval requested',
-        explanation: `Grants ${shortAddr(act.spender)} permission to spend your ENTIRE balance (now and in the future) of this token until revoked.${nestedNote}`,
+          ? isTimeBoundedPermit2
+            ? 'Unlimited Permit2 allowance inside batched call'
+            : 'Unlimited ERC-20 approval inside batched call'
+          : isTimeBoundedPermit2
+            ? 'Unlimited Permit2 token allowance requested'
+            : 'Unlimited ERC-20 token approval requested',
+        explanation: isTimeBoundedPermit2
+          ? `Grants ${shortAddr(act.spender)} Permit2 permission up to uint160 max for this token.${expiryNote}${nestedNote}`
+          : `Grants ${shortAddr(act.spender)} permission to spend your ENTIRE balance (now and in the future) of this token.${expiryNote}${nestedNote}`,
         source: 'local_decoder',
-        details: { spender: act.spender ?? null, amountRaw: act.amountRaw ?? null },
+        details: {
+          spender: act.spender ?? null,
+          amountRaw: act.amountRaw ?? null,
+          allowanceScope: act.allowanceScope ?? 'persistent_erc20',
+          deadline: act.deadline ?? null,
+        },
       });
     }
 
@@ -426,18 +458,42 @@ export async function analyzeRequest(
     }
 
     if (act.kind === 'EIP2612_PERMIT') {
+      const permitSigDeadline = act.sigDeadline ?? act.deadline;
+      const formattedSubDeadline = permitSigDeadline
+        ? formatDeadline(permitSigDeadline, 'en', nowMs)
+        : null;
+      const recognizedSpender = isRecognizedProtocolSpender(
+        act.spender,
+        reputationChainId,
+        RECOGNIZED_DEFI_SPENDER_ROLES,
+      );
+      const spenderDisplay = recognizedSpender
+        ? `${recognizedSpender.name.split(' (')[0]} (${shortAddr(act.spender)})`
+        : shortAddr(act.spender);
+      const windowNote = formattedSubDeadline
+        ? ` The signed permit can be submitted on-chain until ${formattedSubDeadline}; once submitted, the resulting ERC-20 allowance does not automatically expire at that deadline.`
+        : ' Once submitted on-chain, the resulting ERC-20 allowance remains active until consumed, changed, or revoked.';
+      const legitBroadNote =
+        act.isUnlimited && recognizedSpender
+          ? ` High risk reflects the broad, persistent unlimited access (including future token balances while active) rather than evidence that ${recognizedSpender.name.split(' (')[0]} is malicious.`
+          : '';
       findings.push({
         id: act.isUnlimited ? 'GASLESS_PERMIT_UNLIMITED' : 'GASLESS_PERMIT',
         severity: act.isUnlimited ? 'HIGH' : 'MEDIUM',
         title: act.isUnlimited
-          ? 'Gasless EIP-2612 Permit grants UNLIMITED approval'
-          : 'Gasless EIP-2612 Permit grants token spending rights',
-        explanation: `Even though this is an off-chain signature (no gas fee now), anyone holding it can submit it on-chain to let ${shortAddr(act.spender)} spend your tokens.`,
+          ? 'Gasless EIP-2612 Permit authorizes UNLIMITED persistent allowance'
+          : 'Gasless EIP-2612 Permit authorizes token spending allowance',
+        explanation: act.isUnlimited
+          ? `Off-chain signature that can be submitted on-chain to grant ${spenderDisplay} an UNLIMITED ERC-20 allowance covering current and future token balances until changed or revoked.${windowNote}${legitBroadNote}`
+          : `Off-chain signature that can be submitted on-chain to authorize ${spenderDisplay} up to the permitted token cap.${windowNote}`,
         source: 'local_decoder',
         details: {
           spender: act.spender ?? null,
+          spenderName: recognizedSpender?.name.split(' (')[0] ?? null,
+          isRecognizedSpender: Boolean(recognizedSpender),
           amountRaw: act.amountRaw ?? null,
-          deadline: act.deadline ?? null,
+          sigDeadline: permitSigDeadline ?? null,
+          formattedSigDeadline: formattedSubDeadline,
         },
       });
     }
@@ -449,20 +505,33 @@ export async function analyzeRequest(
     ) {
       // Avoid duplicating per sub-action when parent is PERMIT2_BATCH
       if (!(decoded.kind === 'PERMIT2_BATCH' && act !== decoded)) {
+        const isOneTimeTransfer = act.kind === 'PERMIT2_TRANSFER_FROM';
+        const formattedAllowExp = act.deadline ? formatDeadline(act.deadline, 'en', nowMs) : null;
+        const formattedSigExp = act.sigDeadline ? formatDeadline(act.sigDeadline, 'en', nowMs) : null;
         findings.push({
           id: act.isUnlimited ? 'PERMIT2_UNLIMITED' : 'PERMIT2_SIGNATURE',
           severity: 'HIGH',
           title:
             act.kind === 'PERMIT2_BATCH'
-              ? 'Gasless Permit2 BATCH approval across multiple tokens'
-              : act.isUnlimited
-                ? 'Gasless Permit2 signature grants UNLIMITED token allowance'
-                : 'Gasless Permit2 signature authorizes token spending',
-          explanation: `Permit2 signatures let ${shortAddr(act.spender)} pull tokens you previously approved to Uniswap Permit2 without paying gas up front. Confirm the spender address carefully.`,
+              ? 'Gasless Permit2 BATCH allowance across multiple tokens'
+              : isOneTimeTransfer
+                ? act.isUnlimited
+                  ? 'Gasless Permit2 one-time SignatureTransfer authorizes UNLIMITED pull'
+                  : 'Gasless Permit2 one-time SignatureTransfer authorizes token pull'
+                : act.isUnlimited
+                  ? 'Gasless Permit2 signature grants UNLIMITED token allowance'
+                  : 'Gasless Permit2 signature grants token spending allowance',
+          explanation: isOneTimeTransfer
+            ? `One-time nonce-bound Permit2 SignatureTransfer allowing ${shortAddr(act.spender)} to pull tokens already approved to Uniswap Permit2 (not a standing ongoing allowance)${formattedSigExp ? `, submittable until ${formattedSigExp}` : ''}.`
+            : `Permit2 AllowanceTransfer signature allowing ${shortAddr(act.spender)} to pull tokens previously approved to Uniswap Permit2${formattedAllowExp ? ` (allowance expiration: ${formattedAllowExp}` : ''}${formattedAllowExp && formattedSigExp ? `; signature submittable until ${formattedSigExp})` : formattedAllowExp ? ')' : ''}.`,
           source: 'local_decoder',
           details: {
             spender: act.spender ?? null,
+            isOneTimeTransfer,
             deadline: act.deadline ?? null,
+            sigDeadline: act.sigDeadline ?? null,
+            formattedAllowanceExpiry: formattedAllowExp,
+            formattedSigDeadline: formattedSigExp,
           },
         });
       }
@@ -611,7 +680,10 @@ export async function analyzeRequest(
     }
 
     // Flag already-expired permission / signature deadlines without downgrading underlying risk flags
-    const expiredDeadlineRaw = isDeadlineExpired(act.deadline, nowMs)
+    const expiresAtBlock = act.allowanceScope === 'time_bounded_permit2' && act.deadline === '0';
+    const expiredSigDeadlineOnly =
+      (expiresAtBlock || !isDeadlineExpired(act.deadline, nowMs)) && isDeadlineExpired(act.sigDeadline, nowMs);
+    const expiredDeadlineRaw = !expiresAtBlock && isDeadlineExpired(act.deadline, nowMs)
       ? act.deadline
       : isDeadlineExpired(act.sigDeadline, nowMs)
         ? act.sigDeadline
@@ -621,16 +693,23 @@ export async function analyzeRequest(
       !(decoded.kind === 'PERMIT2_BATCH' && act !== decoded)
     ) {
       const formattedPast = formatDeadline(expiredDeadlineRaw, 'en', nowMs);
+      const isSubmissionDeadline =
+        act.kind === 'EIP2612_PERMIT' ||
+        act.kind === 'PERMIT2_TRANSFER_FROM' ||
+        expiredSigDeadlineOnly;
       findings.push({
         id: 'PERMISSION_ALREADY_EXPIRED',
         severity: 'MEDIUM',
-        title: `Permission or signature deadline has already passed (${formattedPast})`,
+        title: isSubmissionDeadline
+          ? `Signature submission deadline has already passed (${formattedPast})`
+          : `Permission or allowance expiration has already passed (${formattedPast})`,
         explanation:
           'This payload specifies a timestamp in the past according to your system clock. Standard Permit, Permit2, and marketplace contracts reject expired signatures on-chain, though high-risk permissions remain flagged because local clocks can drift and custom contracts may ignore expiration.',
         source: 'local_decoder',
         details: {
           deadline: expiredDeadlineRaw,
           formattedDeadline: formattedPast,
+          isSubmissionDeadline,
         },
       });
     }
@@ -643,7 +722,13 @@ export async function analyzeRequest(
     chainId: activeChainId,
     tokenAddress: primaryToken,
     targetContract: primaryTarget,
-    owner,
+    // ERC-20 allowance(owner, spender) is not Permit2's internal allowance.
+    // Never pair a batch's first token with an unrelated action's spender.
+    owner: activeChainId !== undefined && activeChainId === reputationChainId &&
+      (explicitTxChainId === undefined || explicitTxChainId === activeChainId) &&
+      decoded.allowanceScope !== 'time_bounded_permit2' &&
+      ['ERC20_APPROVE', 'ERC20_INCREASE_ALLOWANCE', 'ERC20_DECREASE_ALLOWANCE', 'EIP2612_PERMIT'].includes(decoded.kind)
+      ? owner : undefined,
     spender: primarySpender,
     fetchImpl: options.fetchImpl,
   });
@@ -704,53 +789,83 @@ export async function analyzeRequest(
     }
 
     if (onChain.targetIsProxy) {
+      const resolvedProxyAddr = onChain.proxyTargetAddress ?? primaryTarget ?? primaryToken;
+      const knownProxyContract = lookupKnownContract(resolvedProxyAddr, reputationChainId);
+      const isSeparateTokenProxy =
+        Boolean(resolvedProxyAddr) &&
+        Boolean(primaryToken) &&
+        resolvedProxyAddr!.toLowerCase() === primaryToken!.toLowerCase() &&
+        Boolean(primarySpender) &&
+        primarySpender!.toLowerCase() !== resolvedProxyAddr!.toLowerCase();
+      const knownSpenderForNote = primarySpender
+        ? lookupKnownContract(primarySpender, reputationChainId)
+        : null;
+      const proxySubjectEn = isSeparateTokenProxy
+        ? `${knownProxyContract?.symbol ?? onChain.tokenSymbol ?? 'ERC-20'} token contract (${shortAddr(resolvedProxyAddr)})`
+        : knownProxyContract
+          ? `${knownProxyContract.name.split(' (')[0]} (${shortAddr(resolvedProxyAddr)})`
+          : `Interacting contract (${shortAddr(resolvedProxyAddr)})`;
+      const separateSpenderClarification = isSeparateTokenProxy
+        ? ` This proxy belongs to the token contract itself, not spender ${knownSpenderForNote ? knownSpenderForNote.name.split(' (')[0] : shortAddr(primarySpender)}.`
+        : '';
+      const baseProxyDetails = {
+        proxyAddress: resolvedProxyAddr ?? null,
+        proxySymbol: knownProxyContract?.symbol ?? onChain.tokenSymbol ?? null,
+        proxyContractName: knownProxyContract?.name.split(' (')[0] ?? null,
+        isTokenContractProxy: isSeparateTokenProxy,
+        isRecognizedProxyContract: Boolean(knownProxyContract),
+        spenderName: knownSpenderForNote?.name.split(' (')[0] ?? null,
+        spender: primarySpender ?? null,
+        implementation: onChain.proxyImplementation ?? null,
+      };
+
       if (onChain.proxyKind === 'EIP1967_BEACON') {
         findings.push({
           id: 'EIP1967_BEACON_PROXY',
           severity: 'MEDIUM',
-          title: 'Target contract uses an upgradeable EIP-1967 Beacon proxy',
-          explanation: `Beacon contract ${onChain.beaconAddress ?? 'unknown'} points to implementation ${onChain.proxyImplementation ?? 'unresolved'}. A beacon admin can upgrade logic for all connected proxies simultaneously.`,
+          title: `${proxySubjectEn} uses an upgradeable EIP-1967 Beacon proxy`,
+          explanation: `Beacon contract ${onChain.beaconAddress ?? 'unknown'} points to implementation ${onChain.proxyImplementation ?? 'unresolved'}.${separateSpenderClarification} A beacon admin can upgrade logic for connected proxies.`,
           source: 'rpc_read',
           details: {
+            ...baseProxyDetails,
             beacon: onChain.beaconAddress ?? null,
-            implementation: onChain.proxyImplementation ?? null,
           },
         });
       } else if (onChain.proxyKind === 'EIP1167_MINIMAL') {
         findings.push({
           id: 'EIP1167_MINIMAL_PROXY',
           severity: 'INFO',
-          title: 'Target contract is an EIP-1167 minimal proxy clone',
-          explanation: `Contract delegates calls to master implementation ${onChain.proxyImplementation}.`,
+          title: `${proxySubjectEn} is an EIP-1167 minimal proxy clone`,
+          explanation: `Contract delegates calls to fixed master implementation ${onChain.proxyImplementation}.${separateSpenderClarification}`,
           source: 'rpc_read',
-          details: { implementation: onChain.proxyImplementation ?? null },
+          details: baseProxyDetails,
         });
       } else if (onChain.proxyKind === 'OZ_LEGACY_PROXY') {
         findings.push({
           id: 'OZ_LEGACY_PROXY_CONTRACT',
           severity: 'MEDIUM',
-          title: 'Target contract uses an upgradeable ZeppelinOS proxy',
-          explanation: `Implementation contract resolves to ${onChain.proxyImplementation}. Proxy contracts can change behavior if their admin upgrades the implementation.`,
+          title: `${proxySubjectEn} uses an upgradeable ZeppelinOS proxy`,
+          explanation: `Implementation resolves to ${onChain.proxyImplementation}.${separateSpenderClarification} Upgradeable token/protocol proxies can change logic if upgraded by their admin.`,
           source: 'rpc_read',
-          details: { implementation: onChain.proxyImplementation ?? null },
+          details: baseProxyDetails,
         });
       } else if (onChain.proxyKind === 'CUSTOM_IMPL_PROXY') {
         findings.push({
           id: 'CUSTOM_IMPL_PROXY_CONTRACT',
           severity: 'MEDIUM',
-          title: 'Target contract uses an upgradeable proxy',
-          explanation: `Contract delegates execution to implementation ${onChain.proxyImplementation}. Proxy contracts can change behavior if upgraded by protocol governance or admin.`,
+          title: `${proxySubjectEn} uses an upgradeable proxy`,
+          explanation: `Contract delegates execution to implementation ${onChain.proxyImplementation}.${separateSpenderClarification} Proxy contracts can change behavior if upgraded by protocol governance or admin.`,
           source: 'rpc_read',
-          details: { implementation: onChain.proxyImplementation ?? null },
+          details: baseProxyDetails,
         });
       } else {
         findings.push({
           id: 'EIP1967_PROXY_CONTRACT',
           severity: 'MEDIUM',
-          title: 'Target contract uses an upgradeable EIP-1967 proxy',
-          explanation: `Implementation contract resolves to ${onChain.proxyImplementation}. Proxy contracts can change behavior if their admin upgrades the implementation.`,
+          title: `${proxySubjectEn} uses an upgradeable EIP-1967 proxy`,
+          explanation: `Implementation resolves to ${onChain.proxyImplementation}.${separateSpenderClarification} Proxy contracts can change behavior if their admin upgrades the implementation.`,
           source: 'rpc_read',
-          details: { implementation: onChain.proxyImplementation ?? null },
+          details: baseProxyDetails,
         });
       }
     }
@@ -830,6 +945,65 @@ export async function analyzeRequest(
 
   const finalActions = flattenActions(decoded);
 
+  // Flag protocol routers whose calldata is only partially decoded statically (once per partial call)
+  let emittedUrPartialDecode = false;
+  for (const act of finalActions) {
+    if (!act.isPartialDecode) continue;
+    const isUrChild =
+      emittedUrPartialDecode &&
+      act.protocolName !== undefined &&
+      (act.protocolName.startsWith('Uniswap') || act.commandOpcode !== undefined);
+    if (isUrChild) continue;
+    if (act.functionName?.startsWith('UniversalRouter.execute')) {
+      emittedUrPartialDecode = true;
+    }
+
+    const unsupportedNote =
+      act.unsupportedCommands && act.unsupportedCommands.length > 0
+        ? ` Unsupported or unparsed inner command(s): ${act.unsupportedCommands.join(', ')}.`
+        : '';
+    const explanation = act.functionName === 'stETH.submit(address)'
+      ? 'Lido staking request decoded with the local Ethereum ABI. The proxy can change. No stETH output was simulated.'
+      : act.functionName?.startsWith('UniversalRouter.execute')
+      ? act.unsupportedCommands && act.unsupportedCommands.length > 0
+        ? `Matched selector ${act.selector ?? ''} (${act.functionName}).${unsupportedNote} Execution outcome and unparsed command effects are not simulated.`
+        : `Decoded ${act.commandCount ?? 0} Universal Router command(s) locally, including declared minimum output and recipient. Declared minimums are not simulated guarantees of actual tokens received.`
+      : `Matched selector ${act.selector ?? ''} (${act.functionName ?? 'execute'}), whose internal execution effects cannot be verified without state simulation.${unsupportedNote}`;
+
+    findings.push({
+      id: 'PARTIAL_PROTOCOL_DECODE',
+      severity: 'MEDIUM',
+      title: `${act.protocolName ?? 'Protocol'} execution is only partially verified statically`,
+      explanation,
+      source: 'local_decoder',
+      details: {
+        protocol: act.protocolName ?? null,
+        functionName: act.functionName ?? null,
+        selector: act.selector ?? null,
+        commandCount: act.commandCount ?? null,
+        unsupportedCommands: act.unsupportedCommands?.join(', ') ?? null,
+      },
+    });
+  }
+
+  if (
+    request.account &&
+    owner &&
+    request.account.toLowerCase() !== owner.toLowerCase()
+  ) {
+    findings.push({
+      id: 'SIGNER_CONTEXT_MISMATCH',
+      severity: 'MEDIUM',
+      title: 'Signing address differs from active wallet account',
+      explanation: `This request specifies signer/sender ${shortAddr(owner)} while your active session account resolved to ${shortAddr(request.account)}. Verify the active account in your wallet before confirming.`,
+      source: 'browser_context',
+      details: {
+        explicitSigner: owner,
+        activeAccount: request.account,
+      },
+    });
+  }
+
   // Upgrade CoW Swap summary when buyToken metadata is known locally on matching chain
   if (decoded.kind === 'COW_ORDER' && decoded.cowOrderDetails) {
     const knownBuy = lookupKnownContract(
@@ -908,7 +1082,28 @@ export async function analyzeRequest(
     );
   }
 
-  // 7. Determine honest Verdict (never claims "Safe")
+  const assessment = buildAssessmentSummary({
+    decoded,
+    findings,
+    chainId: reputationChainId,
+    rpcEnabled: Boolean(options.rpcEnrichmentEnabled),
+    tokenSymbol: onChain.tokenSymbol,
+  });
+
+  if (assessment.confidence.classification === 'PARTIAL_DECODE') {
+    const urAction = finalActions.find((a) =>
+      a.functionName?.startsWith('UniversalRouter.execute'),
+    );
+    limitations.push(
+      urAction
+        ? urAction.unsupportedCommands && urAction.unsupportedCommands.length > 0
+          ? `Static decoding inspected outer calldata, but unsupported router command(s) (${urAction.unsupportedCommands.join(', ')}) and execution balance changes were not fully verified.`
+          : 'Static decoding inspected declared Universal Router swap parameters; declared minimum outputs are not simulated guarantees and actual received amounts may vary or revert.'
+        : 'Static decoding inspected the request structure, but internal effects and state transitions were not simulated.',
+    );
+  }
+
+  // 7. Determine honest Verdict (never claims "Safe") and apply three-dimensional calibration
   const hasCritical = findings.some((f) => f.severity === 'CRITICAL');
   const hasHigh = findings.some((f) => f.severity === 'HIGH');
   const hasMedium = findings.some((f) => f.severity === 'MEDIUM');
@@ -917,7 +1112,7 @@ export async function analyzeRequest(
     decoded.kind === 'TYPED_DATA_GENERIC' ||
     finalActions.some((a) => a.kind === 'UNKNOWN_CALLDATA');
 
-  let verdict: Verdict;
+  let rawVerdict: Verdict;
   let headline: string;
 
   if (
@@ -925,20 +1120,32 @@ export async function analyzeRequest(
       (f) => f.id === 'KNOWN_MALICIOUS_ORIGIN' || f.id === 'KNOWN_MALICIOUS_ADDRESS',
     )
   ) {
-    verdict = 'KNOWN_MALICIOUS';
+    rawVerdict = 'KNOWN_MALICIOUS';
     headline = 'Matched known malicious indicator in local threat intelligence';
   } else if (hasCritical || hasHigh) {
-    verdict = 'HIGH_RISK';
+    rawVerdict = 'HIGH_RISK';
     headline = decoded.summary;
   } else if (isUnanalyzed) {
-    verdict = 'UNANALYZED';
+    rawVerdict = 'UNANALYZED';
     headline = 'Unrecognized contract call or signature — cannot verify intent';
   } else if (hasMedium) {
-    verdict = 'REVIEW_NEEDED';
+    rawVerdict = 'REVIEW_NEEDED';
     headline = decoded.summary;
   } else {
-    verdict = 'UNDERSTOOD';
+    rawVerdict = 'UNDERSTOOD';
     headline = `${decoded.summary} (no known risk flags matched)`;
+  }
+
+  const calibrated = pickCalibratedVerdict({
+    verdict: rawVerdict,
+    decoded,
+    findings,
+    assessment,
+    chainId: reputationChainId,
+  });
+  const verdict = calibrated.verdict;
+  if (calibrated.isPermissionNotice) {
+    headline = `Broad token permission for verified protocol (${assessment.counterparty.name?.split(' (')[0] ?? 'Protocol'})`;
   }
 
   const sortedFindings = sortFindingsBySeverity(findings);
@@ -953,6 +1160,7 @@ export async function analyzeRequest(
     verdict,
     headline,
     decoded,
+    assessment,
     findings: sortedFindings,
     limitations,
     onChain,

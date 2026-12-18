@@ -274,7 +274,7 @@ describe('Approval Lens Core Analyzer', () => {
 
     const mockFetch: typeof fetch = async (_url, init) => {
       const body = JSON.parse(String(init?.body)) as { method: string; params: unknown[] };
-      let result: unknown = '0x';
+      let result: unknown = body.method === 'eth_chainId' ? '0x1' : '0x';
       if (body.method === 'eth_getCode') {
         result = '0x'; // Spender is an EOA!
       } else if (body.method === 'eth_getStorageAt') {
@@ -371,8 +371,8 @@ describe('Approval Lens Core Analyzer', () => {
     expect(result.headline).toContain('100 USDC');
   });
 
-  it('formats Unix timestamps in Deadline / Expiry as readable dates', () => {
-    expect(formatDeadline('1899936000')).toBe('Mar 17, 2030');
+  it('formats Unix timestamps in Deadline / Expiry as readable dates with time and UTC timezone', () => {
+    expect(formatDeadline('1899936000')).toBe('Mar 17, 2030, 00:00 UTC');
     expect(formatDeadline('281474976710655')).toBe('Never expires');
   });
 

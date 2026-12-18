@@ -232,6 +232,11 @@ async function rpcCall(
       });
       return null;
     }
+    if (typeof json.result !== 'string' || !/^0x[0-9a-f]*$/i.test(json.result) ||
+        (purpose.startsWith('Read current ERC-20 allowance') && json.result.length !== 66)) {
+      networkLog.push({ timestamp, target: host, purpose, status: 'error', detail: 'Invalid RPC result' });
+      return null;
+    }
     networkLog.push({ timestamp, target: host, purpose, status: 'ok' });
     return json.result ?? null;
   } catch (err) {
@@ -298,7 +303,6 @@ export async function fetchOnChainContext(
 
   const fetchImpl = params.fetchImpl ?? fetch;
   const tasks: Promise<void>[] = [];
-
   // 1. Token symbol & decimals
   if (isValidAddress(params.tokenAddress)) {
     const token = params.tokenAddress;
@@ -369,6 +373,13 @@ export async function fetchOnChainContext(
       const spender = params.spender;
       tasks.push(
         (async () => {
+          const network = await rpcCall(rpcUrl, 'eth_chainId', [], 'Verify allowance network (eth_chainId)', networkLog, fetchImpl);
+          if (typeof network !== 'string' || !/^0x[0-9a-f]+$/i.test(network) ||
+              params.chainId === undefined || BigInt(network) !== BigInt(params.chainId)) {
+            networkLog.push({ timestamp: new Date().toISOString(), target: 'none', status: 'skipped',
+              purpose: 'RPC network unverified. Allowance read skipped.' });
+            return;
+          }
           const data = encodeFunctionData({
             abi: ERC20_READ_ABI,
             functionName: 'allowance',
@@ -390,6 +401,9 @@ export async function fetchOnChainContext(
                 data: raw as Hex,
               });
               onChain.currentAllowanceRaw = BigInt(allowance).toString();
+              onChain.allowanceToken = token;
+              onChain.allowanceOwner = owner;
+              onChain.allowanceSpender = spender;
             } catch {
               // Ignore
             }
@@ -427,6 +441,7 @@ export async function fetchOnChainContext(
   // 4. Proxy detection on target contract (EIP-1967 impl, EIP-1167 minimal clone, EIP-1967 beacon)
   const proxyTarget = params.targetContract ?? params.tokenAddress;
   if (isValidAddress(proxyTarget)) {
+    onChain.proxyTargetAddress = proxyTarget;
     tasks.push(
       (async () => {
         const slotVal = await rpcCall(

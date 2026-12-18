@@ -256,7 +256,7 @@ describe('Approval Lens v0.2.0 — Real-World DeFi Decoders, Proxies & Sourcify'
 
     const mockBeaconFetch: typeof fetch = async (_url, init) => {
       const body = JSON.parse(String(init?.body)) as { method: string; params: unknown[] };
-      let result: unknown = '0x';
+      let result: unknown = body.method === 'eth_chainId' ? '0x1' : '0x';
 
       if (body.method === 'eth_getStorageAt') {
         const slot = String((body.params as unknown[])[1]);
@@ -688,10 +688,36 @@ describe('Approval Lens v0.2.0 — Real-World DeFi Decoders, Proxies & Sourcify'
 
     expect(lidoRes.onChain.proxyKind).toBe('CUSTOM_IMPL_PROXY');
     expect(lidoRes.onChain.proxyImplementation).toBe(LIDO_IMPL);
-    expect(lidoRes.decoded.kind).toBe('SOURCIFY_DECODED');
+    expect(lidoRes.decoded.kind).toBe('PROTOCOL_CALL');
+    expect(lidoRes.decoded.abiSource).toBe('local');
     expect(lidoRes.verdict).toBe('REVIEW_NEEDED');
     expect(lidoRes.findings.some((f) => f.id === 'PAYABLE_CONTRACT_VALUE')).toBe(true);
     expect(buildPlainEnglishSummary(lidoRes, 'en')).toContain('0.1 ETH');
+
+    // Non-canonical contract with same `submit(address)` selector refuses Lido local match and uses Sourcify v2 via proxy
+    const CUSTOM_ARAGON_PROXY = '0x7777777777777777777777777777777777777777';
+    const customProxyRes = await analyzeRequest(
+      makeRequest({
+        origin: 'https://custom-vault.example',
+        params: [
+          {
+            from: USER_WALLET,
+            to: CUSTOM_ARAGON_PROXY,
+            data: lidoSubmitData,
+            value: '0x16345785d8a0000',
+          },
+        ],
+      }),
+      {
+        rpcEnrichmentEnabled: true,
+        abiLookupEnabled: true,
+        customRpcUrl: 'https://rpc.example.test',
+        fetchImpl: mockMainnetLidoFetch,
+      },
+    );
+    expect(customProxyRes.onChain.proxyKind).toBe('CUSTOM_IMPL_PROXY');
+    expect(customProxyRes.decoded.kind).toBe('SOURCIFY_DECODED');
+    expect(customProxyRes.verdict).toBe('REVIEW_NEEDED');
   });
 
   it('scopes known contract metadata by chainId and flags already-expired Permit2 signatures (LIVE-04 regression)', async () => {

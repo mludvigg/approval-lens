@@ -21,6 +21,7 @@ export interface SanitizedReport {
   chainIdHex?: string;
   payloadHash: string;
   decoded: InspectionResult['decoded'];
+  assessment?: InspectionResult['assessment'];
   findings: InspectionResult['findings'];
   limitations: string[];
   onChain: InspectionResult['onChain'];
@@ -81,6 +82,7 @@ function sanitizeDecodedAction(
 ): DecodedAction {
   return {
     ...decoded,
+    spender: redactIfSensitiveAddress(decoded.spender, sensitiveLowerAddrs),
     summary: scrubUrlsAndSensitiveAddresses(decoded.summary, sensitiveLowerAddrs),
     owner: decoded.owner
       ? redactAddress(decoded.owner)
@@ -151,6 +153,7 @@ function sanitizeNetworkLog(
 ): NetworkLogEntry[] {
   return entries.map((entry) => ({
     ...entry,
+    target: scrubUrlsAndSensitiveAddresses(entry.target, sensitiveLowerAddrs),
     purpose: scrubUrlsAndSensitiveAddresses(entry.purpose, sensitiveLowerAddrs),
     detail: entry.detail
       ? scrubUrlsAndSensitiveAddresses(entry.detail, sensitiveLowerAddrs)
@@ -166,6 +169,7 @@ export function buildSanitizedReport(
   const candidates = [
     result.request.account,
     result.decoded.owner,
+    result.onChain.allowanceOwner,
     extractDisplayAccount(result.request, result.decoded),
   ];
   for (const addr of candidates) {
@@ -190,9 +194,19 @@ export function buildSanitizedReport(
     chainIdHex: result.request.chainIdHex,
     payloadHash: result.request.payloadHash,
     decoded: sanitizeDecodedAction(result.decoded, sensitiveLowerAddrs),
+    assessment: result.assessment && {
+      ...result.assessment,
+      counterparty: { ...result.assessment.counterparty,
+        address: redactIfSensitiveAddress(result.assessment.counterparty.address, sensitiveLowerAddrs) },
+    },
     findings: sanitizeFindings(result.findings, sensitiveLowerAddrs),
     limitations: result.limitations,
-    onChain: result.onChain,
+    onChain: {
+      ...result.onChain,
+      allowanceOwner: result.onChain.allowanceOwner
+        ? redactAddress(result.onChain.allowanceOwner)
+        : undefined,
+    },
     networkLog: sanitizeNetworkLog(result.networkLog, sensitiveLowerAddrs),
     redactionNotice:
       'Active wallet/owner address occurrences redacted across decoded fields and URL paths/queries/fragments stripped. Target contracts, spenders, amounts, and payload SHA-256 are retained for security triage — verify personal message previews before sharing externally.',
@@ -257,9 +271,15 @@ export function renderHtmlReport(report: SanitizedReport): string {
     <h2>Decoded Action</h2>
     <p>Kind: <code>${escapeHtml(report.decoded.kind)}</code></p>
     <p>${escapeHtml(report.decoded.summary)}</p>
+    ${report.assessment ? `<p>Exposure: ${escapeHtml(report.assessment.exposure.classification)} · Analysis: ${escapeHtml(report.assessment.confidence.classification)} · No EVM simulation</p>` : ''}
+    ${report.decoded.abiSource ? `<p>ABI source: ${escapeHtml(report.decoded.abiSource)}</p>` : ''}
+    ${report.decoded.subActions?.length ? `<ol>${report.decoded.subActions.map(a => `<li>${escapeHtml(a.summary)}${a.deadline ? ' · ' + escapeHtml(a.deadline) : ''}</li>`).join('')}</ol>` : ''}
     ${report.decoded.spender ? `<p>Spender: <code>${escapeHtml(report.decoded.spender)}</code></p>` : ''}
     ${report.decoded.targetContract ? `<p>Target Contract: <code>${escapeHtml(report.decoded.targetContract)}</code></p>` : ''}
-    ${report.decoded.amountRaw ? `<p>Amount (raw): <code>${escapeHtml(report.decoded.amountRaw)}</code></p>` : ''}
+    ${report.decoded.amountRaw ? `<p>Requested Amount (raw): <code>${escapeHtml(report.decoded.amountRaw)}</code></p>` : ''}
+    ${report.onChain.currentAllowanceRaw !== undefined ? `<p>Current On-Chain Allowance (raw): <code>${escapeHtml(report.onChain.currentAllowanceRaw)}</code></p>` : ''}
+    ${report.decoded.sigDeadline ? `<p>Signature Submission Deadline (raw): <code>${escapeHtml(report.decoded.sigDeadline)}</code></p>` : ''}
+    ${report.decoded.deadline && !['EIP2612_PERMIT','PERMIT2_BATCH','PERMIT2_TRANSFER_FROM'].includes(report.decoded.kind) ? `<p>Allowance or execution deadline (raw): <code>${escapeHtml(report.decoded.deadline)}</code></p>` : ''}
   </div>
   <div class="card">
     <h2>Risk Findings &amp; Evidence</h2>

@@ -148,6 +148,7 @@ export async function runBenchmarkEvaluation(
           KNOWN_MALICIOUS: 0,
           HIGH_RISK: 0,
           REVIEW_NEEDED: 0,
+          PERMISSION_NOTICE: 0,
           UNDERSTOOD: 0,
           UNANALYZED: 0,
         },

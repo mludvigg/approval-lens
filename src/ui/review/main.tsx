@@ -1,3 +1,5 @@
+import { actionFacts, auditFacts, isRevoke, operationFacts, viewModel } from '../../core/inspectionFacts';
+import { batchTransfer, exactOut } from '../../core/htmlReport/model';
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { countExecutedExternalQueries } from '../../core/abiLookup';
@@ -500,6 +502,10 @@ function ReviewApp() {
   const reqHeader = getLocalizedRequestHeader(decoded, originHost, locale, onChain.chainId);
   const impactHeadline = getLocalizedImpactHeadline(result, riskCount, locale);
   const compactReviewLead = buildCompactReviewLead(result, locale);
+  const facts = viewModel(result,locale);
+  const walletBatch = request.method === 'wallet_sendCalls';
+  const revoke = isRevoke(decoded);
+  const exactOutput = facts.actions.some(exactOut) && !facts.actions.some(a=>a.functionName==='UNWRAP_WETH');
   const ackCopy = getLocalizedAckCopy(result, locale);
 
   const networkName = formatNetworkName(request.chainIdHex, onChain.chainId);
@@ -657,10 +663,10 @@ function ReviewApp() {
         <span className="kv-label">{msg.kvRpcMethod}</span>
         <span className="kv-val mono">{request.method}</span>
 
-        <span className="kv-label">{msg.kvDecodedAbi}</span>
+        <span className="kv-label">{walletBatch ? 'EIP-5792' : msg.kvDecodedAbi}</span>
         <span className="kv-val mono">{decoded.functionName ?? decoded.kind}</span>
 
-        {decoded.targetContract && !sameNativeTargetAndRecipient && (
+        {!walletBatch && decoded.targetContract && !sameNativeTargetAndRecipient && (
           <>
             <span className="kv-label">
               {sameTargetAndToken ? msg.kvTokenAndTarget : msg.kvTargetContract}
@@ -760,6 +766,7 @@ function ReviewApp() {
       </div>
 
       <ul className="list-plain">
+        <p className="fact-line">{auditFacts(networkLog,locale)}</p>
         {networkLog.map((entry, idx) => {
           const loc = localizeNetworkLogEntry(entry, locale);
           return (
@@ -818,7 +825,7 @@ function ReviewApp() {
     Boolean(decoded.functionName) ||
     Boolean(gasSummaryText) ||
     Boolean(contractAddr && !sameCounterpartyAndContract) ||
-    Boolean(!onChain.rpcEnabled && currentAllowanceDisplay) ||
+    Boolean(!onChain.rpcEnabled && !revoke && currentAllowanceDisplay) ||
     hasSecondaryDeadlines ||
     Boolean(nativeValueHuman && decoded.kind !== 'NATIVE_TRANSFER') ||
     Boolean(decoded.subActions && decoded.subActions.length > 0) ||
@@ -870,12 +877,14 @@ function ReviewApp() {
               </div>
               <h1 className="request-title-main">{reqHeader.title}</h1>
               <p className="impact-body">{compactReviewLead}</p>
+              {decoded.kind==='EIP2612_PERMIT' && actionFacts(facts,locale).slice(1).map(line=>
+                <p className="impact-body" key={line}>{line}</p>)}
             </section>
 
             {/* Level 3: Focused 3-Second Measure Pod (Oat / Warm Taupe) */}
             <section className={`decision-card verdict-${result.verdict}`}>
               <div className="focal-measure-head">
-                <span className="focal-eyebrow">{focal.label}</span>
+                <span className="focal-eyebrow">{revoke ? facts.t('requested') : focal.label}</span>
                 <div className="focal-amount-row">
                   <span
                     className={`amount-badge ${
@@ -975,7 +984,15 @@ function ReviewApp() {
                   );
                 })}
 
-                {onChain.rpcEnabled && currentAllowanceDisplay && (
+                {walletBatch && <div className="fact-line">
+                  <strong>EIP-5792 · {request.method} ({decoded.itemCount ?? decoded.subActions?.length})</strong>
+                  {decoded.subActions?.map((sub,i)=><div key={i}>{i+1}. {localizeActionSummary(sub,locale,
+                    addr=>lookupKnownContract(addr,onChain.chainId))}
+                    {sub.functionName?.startsWith('UniversalRouter.execute') && !sub.subActions?.some(a=>a.bridgeDetails) &&
+                      !sub.amountRaw && <> · {facts.t('tradeInput')} · {facts.t('unknown')}</>}
+                  </div>)}
+                </div>}
+                {(onChain.rpcEnabled || revoke) && currentAllowanceDisplay && (
                   <div className="detail-row">
                     <span className="detail-label">{msg.currentAllowanceLabel}</span>
                     <span className="detail-val">
@@ -1003,7 +1020,7 @@ function ReviewApp() {
                     <span className="detail-val"><SplitAddress address={decoded.recipient} /></span>
                   </div>
                 )}
-                {minOutputHuman && !decoded.cowOrderDetails && (
+                {minOutputHuman && !decoded.cowOrderDetails && !decoded.orderDetails && !exactOutput && (
                   <div className="detail-row">
                     <span className="detail-label">{msg.declaredMinOutputLabel}</span>
                     <span className="detail-val">
@@ -1056,16 +1073,15 @@ function ReviewApp() {
                     <div className="detail-row">
                       <span className="detail-label">{msg.reputationLabel}</span>
                       <span className="detail-val">
-                        {result.assessment.counterparty.classification === 'KNOWN_MALICIOUS' ? (
+                        {badCounterparty ? (
                           <span className="inline-flag">{msg.reputationMaliciousFlag}</span>
-                        ) : result.assessment.counterparty.classification ===
-                            'RECOGNIZED_PROTOCOL_ROLE' || Boolean(knownCounterparty) ? (
+                        ) : knownCounterparty ? (
                           <span className="inline-recognized">
                             <CheckIcon size={13} />
-                            <span>{msg.reputationRecognizedLocal}</span>
+                            <span>{knownCounterparty.name.split(' (')[0]} · {msg.reputationRecognizedLocal}</span>
                           </span>
                         ) : (
-                          <span>{msg.reputationUnverifiedLocal}</span>
+                          <span>{counterpartyAddr ? counterpartyAddr.slice(0,6)+'…'+counterpartyAddr.slice(-4)+' · ' : ''}{msg.reputationUnverifiedLocal}</span>
                         )}
                       </span>
                     </div>
@@ -1117,7 +1133,7 @@ function ReviewApp() {
                               );
                             case 'NONE':
                             default:
-                              return msg.exposureNone;
+                              return revoke ? facts.t('requested')+' · '+focal.value : msg.exposureNone;
                           }
                         })()}
                       </span>
@@ -1175,24 +1191,24 @@ function ReviewApp() {
                     <div className="details-drawer-card">
                       {(Boolean(decoded.functionName) ||
                         Boolean(contractAddr && !sameCounterpartyAndContract) ||
-                        Boolean(!onChain.rpcEnabled && currentAllowanceDisplay) ||
+                        Boolean(!onChain.rpcEnabled && !revoke && currentAllowanceDisplay) ||
                         Boolean(gasSummaryText) ||
                         hasSecondaryDeadlines ||
                         Boolean(nativeValueHuman && decoded.kind !== 'NATIVE_TRANSFER')) && (
                         <div className="details-drawer-ledger">
                           {decoded.functionName && (
                             <div className="detail-row">
-                              <span className="detail-label">{msg.functionLabel}</span>
+                              <span className="detail-label">{walletBatch ? msg.kvRpcMethod : msg.functionLabel}</span>
                               <span className="detail-val mono">{decoded.functionName}</span>
                             </div>
                           )}
-                          {!onChain.rpcEnabled && currentAllowanceDisplay && (
+                          {!onChain.rpcEnabled && !revoke && currentAllowanceDisplay && (
                             <div className="detail-row">
                               <span className="detail-label">{msg.currentAllowanceLabel}</span>
                               <span className="detail-val">{currentAllowanceDisplay}</span>
                             </div>
                           )}
-                          {contractAddr && !sameCounterpartyAndContract && (
+                          {!walletBatch && contractAddr && !sameCounterpartyAndContract && (
                             <div className="detail-row">
                               <span className="detail-label">
                                 {knownContract?.symbol || onChain.tokenSymbol
@@ -1293,11 +1309,11 @@ function ReviewApp() {
                         <div className="findings-section">
                           <div className="section-header-row">
                             <h2 className="section-eyebrow">
-                              {msg.nestedOpsHeading(decoded.subActions.length)}
+                              {msg.nestedOpsHeading(decoded.itemCount ?? decoded.subActions.length)}
                             </h2>
                           </div>
                           <div className="sub-calls-list">
-                            {decoded.subActions.map((sub, idx) => (
+                            {!batchTransfer(decoded) && decoded.subActions.map((sub, idx) => (
                               <div className="sub-call" key={idx}>
                                 <span className="sub-call-index">
                                   {String(idx + 1).padStart(2, '0')}
@@ -1313,6 +1329,7 @@ function ReviewApp() {
                         </div>
                       )}
 
+                      {operationFacts(facts,locale).map((line,i)=><p className="fact-line" key={i}>{line}</p>)}
                       {decoded.decodedArgs && decoded.decodedArgs.length > 0 && (
                         <div className="findings-section">
                           <div className="section-header-row">

@@ -258,7 +258,7 @@ describe('Risk Calibration & Alert Fatigue Prevention', () => {
       'Approve USDC & swap',
     );
     expect(buildCompactReviewLead(res, 'en')).toContain('Permit2 allowance');
-    expect(buildCompactReviewLead(res, 'en')).toContain('destination network unverified');
+    expect(buildCompactReviewLead(res, 'en')).toContain('Final output unverified');
     expect(res.assessment?.counterparty.classification).toBe('RECOGNIZED_PROTOCOL_ROLE');
     expect(res.assessment?.exposure.classification).toBe('BROAD_PERSISTENT');
     expect(res.assessment?.exposure.deadline).toBe('1899936000');

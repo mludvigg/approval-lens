@@ -262,11 +262,45 @@ export function decodeTypedData(params: unknown[]): TypedDataDecodeOutput {
 
   // 4. Uniswap Permit2 — PermitTransferFrom / PermitBatchTransferFrom (SignatureTransfer: one-time nonce-bound transfer, NOT an ongoing standing allowance)
   if (
-    (primaryType === 'PermitTransferFrom' || primaryType === 'PermitBatchTransferFrom') &&
-    typeof msg.spender === 'string'
+    primaryType === 'PermitBatchTransferFrom' ||
+    (primaryType === 'PermitTransferFrom' && typeof msg.spender === 'string')
   ) {
     const permitted = msg.permitted as Record<string, unknown> | Record<string, unknown>[] | undefined;
     const items = Array.isArray(permitted) ? permitted : permitted ? [permitted] : [];
+    if (primaryType === 'PermitBatchTransferFrom') {
+      const spender = typeof msg.spender==='string' ? msg.spender : undefined;
+      const sigDeadline = msg.deadline !== undefined ? String(msg.deadline) : undefined;
+      // Keep positions even when a row is malformed. The aggregate flag describes the batch only.
+      const subActions: DecodedAction[] = items.map((item) => {
+        const tokenAddress = typeof item?.token === 'string' && /^0x[0-9a-f]{40}$/i.test(item.token)
+          ? item.token : undefined;
+        const raw = parseBigIntSafe(item?.amount);
+        const amount = raw !== null && raw >= 0n && raw < (1n << 256n) ? raw : undefined;
+        return {
+          kind:'PERMIT2_TRANSFER_FROM', functionName:'Permit2.TokenPermissions',
+          tokenAddress, spender, targetContract:verifyingContract, owner:signerAddress,
+          amountRaw:amount?.toString(), isUnlimited:amount === undefined ? undefined : isUnlimitedAmount(amount,256),
+          isPartialDecode:!tokenAddress || amount === undefined,
+          allowanceScope:'one_time_permit2_transfer', sigDeadline,
+          summary:'Permit2 one-time transfer item',
+        };
+      });
+      const uint256 = (value:unknown) => {
+        const n = parseBigIntSafe(value);
+        return n !== null && n >= 0n && n < (1n << 256n);
+      };
+      const incomplete = !items.length || !Array.isArray(permitted) ||
+        subActions.some(a=>a.isPartialDecode) || !spender || !/^0x[\da-f]{40}$/i.test(spender) ||
+        !sigDeadline || !/^\d+$/.test(sigDeadline) || !uint256(msg.nonce) || !uint256(msg.deadline);
+      return {domainChainId,verifyingContract,domainName,primaryType,decoded:{
+        kind:'PERMIT2_TRANSFER_FROM',functionName:'Permit2.PermitBatchTransferFrom',
+        spender,owner:signerAddress,targetContract:verifyingContract,subActions,
+        sigDeadline,allowanceScope:'one_time_permit2_transfer',
+        isUnlimited:subActions.some(a=>a.isUnlimited),isPartialDecode:incomplete,
+        itemCount:items.length,summary:`Permit2 one-time transfer batch (${items.length} items)`,
+      }};
+    }
+    const spender = typeof msg.spender === 'string' ? msg.spender : undefined;
     const first = items[0];
     const token = first && typeof first.token === 'string' ? first.token : undefined;
     const amount = first ? parseBigIntSafe(first.amount) : null;
@@ -287,14 +321,14 @@ export function decodeTypedData(params: unknown[]): TypedDataDecodeOutput {
         targetContract: verifyingContract,
         tokenAddress: token,
         owner: signerAddress,
-        spender: msg.spender,
+        spender,
         amountRaw: amount?.toString(),
         isUnlimited: hasUnlimited,
         sigDeadline: subDeadline,
         allowanceScope: 'one_time_permit2_transfer',
         summary: hasUnlimited
-          ? `Gasless Permit2 one-time SignatureTransfer authorizing UNLIMITED pull by ${shortAddr(msg.spender)}`
-          : `Gasless Permit2 one-time SignatureTransfer (${items.length > 1 ? `${items.length} tokens` : `${amount?.toString() ?? 'unknown'} raw units`}) by ${shortAddr(msg.spender)}`,
+          ? `Gasless Permit2 one-time SignatureTransfer authorizing UNLIMITED pull by ${shortAddr(spender)}`
+          : `Gasless Permit2 one-time SignatureTransfer (${items.length > 1 ? `${items.length} tokens` : `${amount?.toString() ?? 'unknown'} raw units`}) by ${shortAddr(spender)}`,
       },
     };
   }

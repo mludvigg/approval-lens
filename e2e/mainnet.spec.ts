@@ -639,6 +639,8 @@ test('HTML exports use the active locale and keep pending review separate from h
     return Buffer.concat(chunks).toString('utf8');
   };
   const before = await download(review,'HTML');
+  const pending = JSON.parse(await download(review,'JSON'));
+  expect(pending.decision).toBeUndefined();
   expect(before).toContain('lang="pt-BR"');
   expect(before).toContain('Sem decisão registrada');
   expect(before).toContain('0,001');
@@ -650,6 +652,8 @@ test('HTML exports use the active locale and keep pending review separate from h
   const json = JSON.parse(await download(popup,'JSON'));
   expect(json.schema).toBe('approval-lens-report/v1');
   expect(json.decision).toBe('BLOCK');
+  for(const key of ['origin','method','chainIdHex','payloadHash','verdict','decoded','onChain','networkLog'])
+    expect(pending[key]).toEqual(json[key]);
   expect(after).toContain('Bloqueada');
   for (const html of [before,after]) {
     expect(html).toContain(json.payloadHash);
@@ -660,3 +664,68 @@ test('HTML exports use the active locale and keep pending review separate from h
   }
   expect(await page.evaluate(()=>window.mainnetFixture.forwarded)).toBe(0);
 });
+
+import {batch, revoke, transfers, request, flow, createOrder} from '../tests/postHtmlFixtures';
+
+for (const locale of ['en','pt-BR','es']) for (const theme of ['light','dark']) {
+  test(`Post HTML • session, rejection and scope ${locale} ${theme}`,async()=>{
+    await context.serviceWorkers()[0].evaluate(async ({locale,theme})=>{
+      await chrome.storage.local.set({approvalLensSettings:{locale,theme,enabled:true,
+        mainnetOnboardingCompleted:true,rpcEnrichmentEnabled:false,abiLookupEnabled:false}});
+    },{locale,theme});
+    const popup=await context.newPage();
+    await popup.setViewportSize({width:372,height:580});
+    await popup.goto(base+'/popup.html');
+    await expect(popup.locator('.history-note')).toBeVisible();
+    await expect(popup.locator('.history-item')).toHaveCount(0);
+    const shot=async(view:Page,name:string)=>{
+      if (process.env.POST_QA_SHOTS) await view.screenshot({path:path.join(process.env.POST_QA_SHOTS,
+        `${name}-${locale}-${theme}.png`),animations:'disabled',fullPage:false});
+    };
+    const stake=request('0xae7ab96520de3a18e5e111b5eaab095312d7fe84',
+      encodeFunctionData({abi:parseAbi(['function submit(address)']),functionName:'submit',args:['0x0000000000000000000000000000000000000000']}),150000000000000n);
+    const amount=locale==='en'?'0.00015 ETH':'0,00015 ETH';
+    const ids=new Set<string>();
+    for(const [name,req,expected] of [
+      ['revoke',revoke(),/0 USDC/],['ethereum',batch(false,true),/19:58:03/],
+      ['arbitrum',batch(true,false),/19:59:39/],['transfer',transfers(),/1[,.]2 USDC/],
+      ['order',request(flow,createOrder(),136000000000000n),/0[,.]131839 USDC/],
+      ['lido',stake,amount],['lido-repeat',stake,amount],
+    ] as const){
+      await page.evaluate(chain=>window.mainnetFixture.setChain(chain),req.chainIdHex!);
+      const {review,outcome}=await startRequest(req.method,req.params);
+      ids.add(review.url());
+      await review.setViewportSize({width:372,height:590});
+      await expect(review.locator('html')).toHaveAttribute('data-theme',theme);
+      await expect(review.locator('body')).toContainText(expected);
+      if (name==='revoke') await expect(review.locator('.decision-card .inline-recognized')).toHaveCount(0);
+      if (name==='arbitrum'||name==='ethereum') {
+        await expect(review.locator('.decision-card')).toContainText('EIP-5792');
+        await expect(review.locator('.btn-block-danger')).toBeVisible();
+      }
+      await review.evaluate(()=>document.fonts.ready);
+      expect(await review.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+      const block=review.locator('button[class*="btn-block"]');
+      await expect(block).toBeInViewport({ratio:1});
+      await expect(review.locator('button[class*="btn-allow"]')).toBeInViewport({ratio:1});
+      await shot(review,name);
+      await block.focus();
+      await review.keyboard.press('Enter');
+      expect(await outcome).toBe('4001');
+    }
+    expect(ids.size).toBe(7);
+    expect(await page.evaluate(()=>window.mainnetFixture.forwarded)).toBe(0);
+    await popup.reload();
+    await expect(popup.locator('.history-item')).toHaveCount(7);
+    const latest=popup.locator('.history-item').first();
+    await expect(latest).toContainText(amount);
+    await expect(latest).toContainText('UTC');
+    await expect(latest).not.toContainText(/\bBLOCK\b|Stake native|router/i);
+    await expect(latest.locator('.history-decision')).toHaveText(locale==='en'?'Blocked':'Bloqueada');
+    await latest.locator('summary').focus();
+    await popup.keyboard.press('Enter');
+    await expect(latest.locator('details')).toHaveAttribute('open','');
+    await expect(latest.locator('.history-actions button')).toHaveCount(2);
+    await shot(popup,'history');
+  });
+}

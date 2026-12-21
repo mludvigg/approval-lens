@@ -6,14 +6,15 @@ import { strict as assert } from 'node:assert';
 import { createServer } from 'vite';
 import { chromium } from '@playwright/test';
 
-const out = fileURLToPath(new URL('../report-previews/', import.meta.url));
+const postQA=process.argv.includes('--post-qa');
+const out = fileURLToPath(new URL(postQA?'../report-previews/qa-synthetic/':'../report-previews/', import.meta.url));
 const vite = await createServer({ server:{middlewareMode:true,hmr:false},appType:'custom',envFile:false });
 const check = process.argv.includes('--check');
 let browser;
 try {
   const {sampleReports} = await vite.ssrLoadModule('/tests/htmlReportFixtures.ts');
   const {renderHtmlReport} = await vite.ssrLoadModule('/src/core/report.ts');
-  const samples = await sampleReports();
+  const samples = await sampleReports(postQA);
   if (check) browser = await chromium.launch({headless:true});
   for (const locale of ['pt-BR','en','es']) {
     const folder = join(out,locale);
@@ -21,6 +22,18 @@ try {
     for (const {name,report} of samples) {
       const html = renderHtmlReport(report,locale);
       const path = join(folder,name+'.html');
+      if (check) {
+        for(const field of [report.origin,report.method,report.verdict,report.payloadHash,report.chainIdHex,report.decision])
+          if (field) assert.ok(html.includes(field),name+' '+field);
+        const verifyAction = action => {
+          for(const key of ['tokenAddress','spender','amountRaw','minOutputRaw','deadline','sigDeadline','allowanceScope','targetContract'])
+            if(action[key]) assert.ok(html.includes(action[key]),name+' '+key);
+          action.subActions?.forEach(verifyAction);
+        };
+        verifyAction(report.decoded);
+        assert.ok(!html.includes('0x'+'1'.repeat(40)));
+        assert.ok(!/<script|<iframe|<img/i.test(html));
+      }
       await writeFile(path,html);
       await writeFile(join(folder,name+'.json'),JSON.stringify(report,null,2));
       if (!browser) continue;
@@ -37,7 +50,7 @@ try {
           mode==='light'?'rgb(250, 247, 242)':'rgb(29, 26, 24)');
         for (const width of [1180,760,390,320]) {
           await page.setViewportSize({width,height:920});
-          if (locale==='pt-BR' && (width===1180 || width===390))
+          if ((locale==='pt-BR' && (width===1180 || width===390)) || (postQA && width===390))
             await page.screenshot({path:join(folder, name+'-'+mode+'-'+width+'.png'),fullPage:true});
           for (const summary of await page.locator('summary').all()) await summary.click();
           assert.equal(await page.locator('details[open]').count(),3);
@@ -65,6 +78,12 @@ try {
     uniswap:'Uniswap · ETH → USDC', unlimited:'Aprovação ilimitada',
     'permit2-batch':'Permit2 · Vários tokens', malicious:'Indicador malicioso', unknown:'Contrato desconhecido',
   };
+  if (postQA) Object.assign(labels,{
+    revoke:'Revoke · 66 → 0 USDC (pedido bloqueado)', 'eth-batch':'Ethereum · 3 chamadas',
+    'arb-batch':'Arbitrum One · 2 chamadas','signature-transfer':'Permit2 · Transferência única de USDC e WETH',
+    'cow-eth':'CoW · Ordem em ETH','cow-capped':'CoW · 1,2 USDC','cow-unlimited':'CoW · Permissão ilimitada',
+    'v4-partial':'Uniswap V4 · 3 ações não verificadas','v4-unwrap':'Uniswap V4 · Etapa em WETH e saída declarada em ETH',
+  });
   const rows = Object.entries(labels).map(([name,label])=>`<article>
     <strong>${label}</strong><nav aria-label="${label}">
       <a href="pt-BR/${name}.html">PT-BR</a><a href="en/${name}.html">EN</a><a href="es/${name}.html">ES</a>
@@ -85,7 +104,7 @@ try {
     footer{border-top:1px solid var(--edge);padding-top:16px;color:var(--sub);font-size:13px}
     @media(max-width:680px){main{margin:0;border:0;border-radius:0}article{align-items:flex-start;flex-direction:column}}
     </style></head><body><main>${icons.logo}<h1>Prévias dos relatórios</h1>
-    <p>Sete cenários de teste com dados sintéticos e respostas RPC simuladas. Nenhuma carteira real foi usada. O exemplo malicioso usa um endereço de teste.</p>
+    <p>${samples.length} cenários de teste com dados sintéticos e respostas RPC simuladas. Nenhuma carteira real foi usada. O exemplo malicioso usa um endereço de teste.</p>
     ${rows.join('')}<footer>Escolha o idioma para abrir o HTML. Use o controle no cabeçalho para alternar entre os temas. Os arquivos JSON correspondem aos mesmos dados sanitizados.</footer>
     </main></body></html>`);
   console.log(out);

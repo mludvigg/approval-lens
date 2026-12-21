@@ -1,6 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { buildPlainEnglishSummary } from '../../core/format';
+import { actionFacts, auditFacts, language, operationFacts } from '../../core/inspectionFacts';
+import { reportModel } from '../../core/htmlReport/model';
+import { getLocalizedRequestHeader } from '../../core/i18n';
+import { buildPlainEnglishSummary, resolveFocalMeasure, formatCurrentOnChainAllowance } from '../../core/format';
 import { getMessages, isSupportedLocale, localizeRpcError } from '../../core/i18n';
 import { buildSanitizedReport } from '../../core/report';
 import type { ExtensionSettings, HistoryRecord } from '../../core/types';
@@ -37,6 +40,7 @@ function PopupApp() {
   const { preference, setPreference, syncPreference } = useThemePreference();
   const [locale, setLocale, syncLocale] = useLocale();
   const msg = getMessages(locale);
+  const l = language(locale);
 
   const [view, setView] = useState<PopupView>(() =>
     new URLSearchParams(window.location.search).get('view') === 'settings' ? 'settings' : 'home',
@@ -294,6 +298,10 @@ function PopupApp() {
               )}
             </div>
 
+            <p className="history-note muted">{l(
+              'Activity clears when the browser session ends. Settings are saved separately. Decisions only describe the extension’s action.',
+              'A atividade é apagada ao encerrar a sessão do navegador. As preferências ficam salvas separadamente. As decisões indicam apenas a ação da extensão.',
+              'La actividad se borra al terminar la sesión del navegador. Los ajustes se guardan por separado. Las decisiones solo indican la acción de la extensión.')}</p>
             {history.length === 0 ? (
               <p className="muted" style={{ margin: '4px 0 6px', fontSize: 11.5 }}>
                 {msg.historyEmpty}
@@ -302,7 +310,11 @@ function PopupApp() {
               <div className="history-list">
                 {history.slice(0, 8).map((item) => {
                   const report = buildSanitizedReport(item.result, item.decision);
-                  const localizedSummary = buildPlainEnglishSummary(item.result, locale);
+                  const m = reportModel(report,locale);
+                  const title = getLocalizedRequestHeader(report.decoded,report.origin,locale,m.chain).title;
+                  const focal = resolveFocalMeasure(item.result,locale);
+                  const current = formatCurrentOnChainAllowance(item.result,locale);
+                  const details = actionFacts(m,locale);
                   return (
                     <div
                       className={`history-item verdict-${item.verdict}`}
@@ -318,13 +330,22 @@ function PopupApp() {
                             item.decision === 'BLOCK' ? 'blocked' : 'allowed'
                           }`}
                         >
-                          {item.decision}
+                          {m.t(item.decision)}
                         </span>
                       </div>
-                      <div className="history-summary">{localizedSummary}</div>
+                      <div className="history-summary">{title} · {focal.value}</div>
+                      <div className="history-origin">{m.network} · {m.date(item.timestamp)}</div>
+                      <details className="history-details">
+                        <summary>{l('Details','Detalhes','Detalles')}</summary>
+                        {current && <p>{msg.currentAllowanceLabel} · {current}</p>}
+                        {!details.length && !report.decoded.subActions?.length && <p>{buildPlainEnglishSummary(item.result,locale)}</p>}
+                        {report.decoded.spender && <p>{msg.spenderLabel} · {m.name(report.decoded.spender)} · {report.decoded.spender}</p>}
+                        {[...details,...operationFacts(m,locale),auditFacts(report.networkLog,locale)].map((line,i)=>
+                          <p key={i}>{line}</p>)}
+                      </details>
                       <div className="history-meta-row">
                         <span className="history-origin">
-                          {item.origin.replace(/^https?:\/\//, '')} · {item.method}
+                          {report.origin.replace(/^https?:\/\//, '')} · {item.method}
                         </span>
                         <span className="history-actions">
                           <button

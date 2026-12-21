@@ -100,6 +100,11 @@ describe('Offline report contract',()=>{
     const report = buildSanitizedReport(await analyzeRequest(req));
     expect(report.decoded.kind).toBe('PERMIT2_TRANSFER_FROM');
     expect(report.decoded.isUnlimited).toBe(true);
+    expect(report.decoded.subActions).toHaveLength(2);
+    expect(renderHtmlReport(report)).not.toContain('Only partial batch data');
+    // Reproduce a v1 export made before per-item SignatureTransfer decoding.
+    const first = report.decoded.subActions![0];
+    report.decoded = {...report.decoded,subActions:undefined,amountRaw:first.amountRaw,tokenAddress:first.tokenAddress};
     const html = renderHtmlReport(report);
     expect(html).toContain('Only partial batch data');
     expect(panel(report)).not.toContain('Unlimited');

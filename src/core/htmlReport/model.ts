@@ -17,9 +17,16 @@ export const allowance = (a: Action) =>
   ['EIP2612_PERMIT', 'ERC20_APPROVE', 'PERMIT2_SINGLE'].includes(a.kind);
 export const swap = (a: Action) => a.kind === 'PROTOCOL_CALL' &&
   /swap|exactInput|exactOutput/i.test(a.functionName ?? '');
-export const exactOut = (a: Action) => /EXACT_OUT|exactOutput/.test(a.functionName ?? '');
+export function exactOut(a: Action):boolean {
+  if (/EXACT_OUT|exactOutput/.test(a.functionName ?? '')) return true;
+  if (!a.functionName?.startsWith('UniversalRouter.execute') || a.minOutputRaw===undefined) return false;
+  const legs = flatten(a).slice(1);
+  return !legs.some(x=>x.functionName==='UNWRAP_WETH') &&
+    legs.some(x=>/EXACT_OUT/.test(x.functionName??''));
+}
 
 function category(a: Action): [string, Illustration] {
+  if (a.orderDetails) return ['ethFlow','swap'];
   if (revoked(a)) return ['revoke', 'revoke'];
   if (a.bridgeDetails || /^(Bridge|ArbitrumInbox)\./.test(a.functionName ?? '')) return ['bridge', 'bridge'];
   if (a.functionName === 'stETH.submit(address)') return ['stake', 'stake'];
@@ -34,7 +41,7 @@ function category(a: Action): [string, Illustration] {
   return [a.kind, 'code'];
 }
 
-export function reportModel(report: SanitizedReport, locale: Locale) {
+export function reportModel(report: Pick<SanitizedReport,'decoded'|'onChain'|'chainIdHex'|'findings'|'verdict'>, locale: Locale) {
   const t = translator(locale);
   const { decoded: root, onChain, findings } = report;
   const actions = flatten(root);
@@ -96,16 +103,23 @@ export function reportModel(report: SanitizedReport, locale: Locale) {
 
   const bridge = actions.find(a => category(a)[0] === 'bridge');
   const trades = actions.filter(swap);
-  const trade = trades.length === 1 ? trades[0] : undefined;
+  const trade = root.functionName?.startsWith('UniversalRouter.execute') && trades.length
+    ? { ...root, functionName: exactOut(root)?'swap_EXACT_OUT':'swap' } : trades.length === 1 ? trades[0] : undefined;
   const focus = root.kind === 'PROTOCOL_CALL' ? bridge ?? trade ?? root : root;
   const [title, art] = category(focus);
   const icon: Illustration = report.verdict === 'KNOWN_MALICIOUS' ? 'danger' :
     art === 'permission' && amount(root).unit === 'USDC' ? 'usdc' : art;
   const children = actions.slice(1);
-  const unknownBatch = actions.some(a => (batchTransfer(a) && !a.subActions?.length) ||
+  const unknownBatch = actions.some(a => (batchTransfer(a) && (!a.subActions?.length || a.isPartialDecode)) ||
     (a.kind === 'PERMIT2_BATCH' && (!a.subActions?.length ||
       Number(a.summary.match(/(\d+) token\(s\)/)?.[1] ?? 0) > a.subActions.length)));
-  return { t, actions, children, focus, title: t(title), icon, unknownBatch, bridge,
+  const bound = onChain.rpcEnabled && chain !== undefined && onChain.chainId === chain &&
+    !!root.owner && !!root.tokenAddress && !!root.spender &&
+    root.owner.toLowerCase() === onChain.allowanceOwner?.toLowerCase() &&
+    root.tokenAddress.toLowerCase() === onChain.allowanceToken?.toLowerCase() &&
+    root.spender.toLowerCase() === onChain.allowanceSpender?.toLowerCase();
+  const currentRaw = bound ? onChain.currentAllowanceRaw : undefined;
+  return { t, actions, children, focus, currentRaw, title: t(title), icon, unknownBatch, bridge,
     network, chain, amount, quantity, date, expiry, name, category };
 }
 export type Model = ReturnType<typeof reportModel>;

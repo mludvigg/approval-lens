@@ -147,6 +147,20 @@ export interface DecodedAction {
   commandCount?: number;
   inputCount?: number;
   commandOpcode?: string;
+  conditional?: boolean;
+  recipientRole?: 'sender' | 'router' | 'explicit';
+  amountSource?: 'open_delta' | 'contract_balance';
+  tokenDecimals?: number;
+  tokenSymbol?: string;
+  decimalSource?: 'local_registry' | 'unknown';
+  itemCount?: number;
+  orderDetails?: {
+    sellAmountRaw: string;
+    feeAmountRaw: string;
+    buyAmountRaw: string;
+    partiallyFillable: boolean;
+    quoteId: string;
+  };
   unsupportedCommands?: string[];
   bytecodeBytes?: number;
   siweDetails?: {

@@ -117,7 +117,8 @@ describe('Founder acceptance · sanitized static requests', () => {
       const lead = buildCompactReviewLead(result,locale);
       expect(lead).toMatch(/Permit2.*Universal Router.*UTC.*V4/);
       expect(lead).not.toContain('ERC-20');
-      expect(lead).toMatch(/destination network unverified|destino não verificadas|destino sin verificar/);
+      expect(lead).toMatch(/Final output unverified|Saída final não verificada|Salida final sin verificar/);
+      expect(lead).not.toMatch(/network|rede de destino|red de destino/i);
     }
     expect(result.verdict).toBe('HIGH_RISK');
   });

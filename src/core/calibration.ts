@@ -161,7 +161,7 @@ export function buildAssessmentSummary(params: {
         )
       : decoded.kind === 'PROTOCOL_CALL'
         ? decoded.targetContract
-        : decoded.recipient ?? decoded.targetContract;
+        : decoded.spender ?? decoded.recipient ?? decoded.targetContract;
     const known = !thirdPartyFinding && primaryAddr ? lookupKnownContract(primaryAddr, chainId) : null;
     if (known?.role && known.verifiedSource && chainId !== undefined && known.chainIds?.includes(chainId)) {
       counterparty = {
@@ -324,7 +324,8 @@ export function buildAssessmentSummary(params: {
     hasPersistentApproval,
     hasPermit2Allowance,
     tokenAddress: primaryExposureAction?.tokenAddress ?? decoded.tokenAddress,
-    tokenSymbol,
+    tokenSymbol: decoded.functionName === 'Permit2.PermitBatchTransferFrom' ? undefined :
+      lookupKnownContract(primaryExposureAction?.tokenAddress, chainId)?.symbol ?? tokenSymbol,
     amountRaw: primaryExposureAction?.amountRaw,
   };
 

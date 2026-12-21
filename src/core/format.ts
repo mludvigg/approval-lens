@@ -1,3 +1,5 @@
+import { actionFacts, isRevoke, tradeFacts, viewModel } from './inspectionFacts';
+import { batchTransfer } from './htmlReport/model';
 import { formatUnits } from 'viem';
 import { isUnlimitedAmount, shortAddr } from './decoders/calldata';
 import { getMessages, localizeActionSummary } from './i18n';
@@ -184,7 +186,8 @@ export function formatCurrentOnChainAllowance(
     return 'Not queried (local-only mode)';
   }
 
-  if (onChain.currentAllowanceRaw === undefined) {
+  if (onChain.currentAllowanceRaw === undefined || viewModel(result,locale).currentRaw === undefined ||
+      (result.request.account && result.request.account.toLowerCase() !== decoded.owner?.toLowerCase())) {
     if (locale === 'pt-BR') return 'Indisponível (consulta RPC falhou ou não suportada)';
     if (locale === 'es') return 'No disponible (falló la consulta RPC o no soportada)';
     return 'Unavailable (RPC query failed or unsupported)';
@@ -251,8 +254,8 @@ function routeLimitations(action: DecodedAction, locale: Locale): string {
   const destination = bridge
     ? (locale === 'pt-BR' ? 'Depósito via ponte solicitado. Entrega não confirmada.' : locale === 'es'
       ? 'Depósito por puente solicitado. Entrega sin confirmar.' : 'Bridge deposit requested. Delivery unconfirmed.')
-    : (locale === 'pt-BR' ? 'Rota e rede de destino não verificadas.' : locale === 'es'
-      ? 'Ruta y red de destino sin verificar.' : 'Route and destination network unverified.');
+    : (locale === 'pt-BR' ? 'Saída final não verificada.' : locale === 'es'
+      ? 'Salida final sin verificar.' : 'Final output unverified.');
   return prefix + (partial ? unresolved + ' ' : '') + destination;
 }
 
@@ -261,6 +264,8 @@ export function buildPlainEnglishSummary(
   locale: Locale = 'en',
 ): string {
   const { decoded, onChain } = result;
+  if (batchTransfer(decoded) || decoded.orderDetails || decoded.functionName === 'stETH.submit(address)' || isRevoke(decoded))
+    return actionFacts(viewModel(result,locale),locale).join(' · ');
   const msg = getMessages(locale);
   const symbol = onChain.tokenSymbol;
   const decimals = onChain.tokenDecimals;
@@ -807,7 +812,7 @@ export function resolveFocalMeasure(
       : null;
 
   // 1. Batch / Multicall: Elevate greatest nested consequence first
-  if (decoded.kind === 'MULTICALL' || decoded.kind === 'PERMIT2_BATCH') {
+  if (decoded.kind === 'MULTICALL' || decoded.kind === 'PERMIT2_BATCH' || batchTransfer(decoded)) {
     const nested = collectNestedActions(decoded);
     const eip7702 = nested.find((a) => a.kind === 'EIP7702_AUTHORIZATION');
     if (eip7702) {
@@ -905,7 +910,9 @@ export function resolveFocalMeasure(
   }
 
   if (decoded.kind === 'PROTOCOL_CALL') {
-    const minWord = locale === 'en' ? 'min' : 'mín.';
+    const exact = decoded.subActions?.some(a=>a.functionName?.includes('_EXACT_OUT') ||
+      a.subActions?.some(b=>b.functionName?.includes('_EXACT_OUT'))) && !decoded.subActions.some(a=>a.functionName==='UNWRAP_WETH');
+    const minWord = exact ? viewModel(result,locale).t('exact') : locale === 'en' ? 'min' : 'mín.';
     if (nativeAttached) {
       if (decoded.minOutputRaw !== undefined) {
         const outKnown = decoded.minOutputIsNative
@@ -943,7 +950,7 @@ export function resolveFocalMeasure(
     }
     if (directAmount !== '—') {
       return {
-        label: msg.focalLabelAmount,
+        label: exact ? viewModel(result,locale).t('max') : msg.focalLabelAmount,
         value: directAmount,
         primaryValue: directAmount,
       };
@@ -1046,6 +1053,8 @@ export function buildCompactReviewLead(
   locale: Locale = 'en',
 ): string {
   const { decoded, verdict } = result;
+  if (decoded.orderDetails || isRevoke(decoded) || batchTransfer(decoded) || decoded.functionName === 'stETH.submit(address)')
+    return buildPlainEnglishSummary(result,locale);
 
   if (
     verdict === 'KNOWN_MALICIOUS' ||
@@ -1061,7 +1070,9 @@ export function buildCompactReviewLead(
     const scope = grants.map(action => localizeActionSummary(action, locale,
       addr => lookupKnownContract(addr, result.onChain.chainId))).join('. ');
     const limitation = routeLimitations(decoded, locale);
-    if (scope || limitation) return [scope && scope + '.', limitation].filter(Boolean).join(' ');
+    const model = viewModel(result,locale);
+    const swaps = actions.map(a=>tradeFacts(model,a)).filter(Boolean);
+    if (scope || limitation || swaps.length) return [scope && scope + '.', ...swaps.filter(s=>!limitation || !s.includes(model.t('unknown'))), limitation].filter(Boolean).join(' ');
     return buildPlainEnglishSummary(result, locale);
   }
 
@@ -1085,22 +1096,14 @@ export function buildCompactReviewLead(
       : 'Initiates a bridge call, but the destination chain and final settlement could not be statically verified.';
   }
 
-  if (decoded.kind === 'PROTOCOL_CALL' && decoded.functionName === 'stETH.submit(address)') {
-    if (locale === 'pt-BR') {
-      return 'Solicita stake de ETH no contrato Lido stETH. A quantidade de stETH emitida depende do estado do protocolo e não foi simulada.';
-    }
-    if (locale === 'es') {
-      return 'Solicita stake de ETH en el contrato Lido stETH. La cantidad de stETH emitida depende del estado del protocolo y no fue simulada.';
-    }
-    return 'Requests ETH staking on the canonical Lido stETH contract. Minted stETH depends on protocol pool state and is not simulated.';
-  }
-
   if (decoded.kind === 'PROTOCOL_CALL' && decoded.functionName?.startsWith('UniversalRouter.execute')) {
     const limits = routeLimitations(decoded, locale);
     if (limits) return limits;
-    if (locale === 'pt-BR') return 'Parâmetros da troca lidos localmente. O resultado final não foi simulado.';
-    if (locale === 'es') return 'Parámetros del swap leídos localmente. El resultado final no fue simulado.';
-    return 'Declared swap parameters were checked locally. The final swap outcome was not simulated.';
+    const trade = tradeFacts(viewModel(result,locale),decoded);
+    const scope=locale==='pt-BR'?'Parâmetros da troca lidos localmente. O resultado final não foi simulado.' :
+      locale==='es'?'Parámetros del swap leídos localmente. El resultado final no fue simulado.' :
+      'Declared swap parameters were checked locally. The final swap outcome was not simulated.';
+    return [trade,scope].filter(Boolean).join('. ');
   }
 
   if (

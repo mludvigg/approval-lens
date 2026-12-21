@@ -1,3 +1,4 @@
+import { decodeV4, deployedWeth } from './v4';
 import { decodeAbiParameters, parseAbiParameters, type Hex } from 'viem';
 import type { DecodedAction } from '../types';
 
@@ -38,7 +39,7 @@ const PARAMS_PERMIT2_BATCH = parseAbiParameters(
 const ACROSS_INPUT = parseAbiParameters(
   '(address depositor, address recipient, address inputToken, address outputToken, uint256 inputAmount, uint256 outputAmount, uint256 destinationChainId, address exclusiveRelayer, uint32 quoteTimestamp, uint32 fillDeadline, uint32 exclusivityDeadline, bytes message, bool useNative)',
 );
-const PARAMS_V4_SWAP = parseAbiParameters('bytes actions, bytes[] params');
+
 
 export interface UniversalRouterDecodeResult {
   subActions: DecodedAction[];
@@ -93,7 +94,7 @@ function extractV3PathTokens(pathHex: string, reverseForExactOut: boolean): {
 } {
   const clean = pathHex.startsWith('0x') ? pathHex.slice(2) : pathHex;
   // Minimum V3 path = 20B token + 3B fee + 20B token = 43 bytes (86 hex chars)
-  if (clean.length < 86 || !/^[0-9a-fA-F]+$/.test(clean)) {
+  if (clean.length < 86 || (clean.length - 40) % 46 !== 0 || !/^[0-9a-fA-F]+$/.test(clean)) {
     return {};
   }
   const firstToken = `0x${clean.slice(0, 40)}`;
@@ -183,6 +184,7 @@ export function decodeUniversalRouterCommands(params: {
     const cmdHex = `0x${cmdId.toString(16).padStart(2, '0')}`;
     const inputHex = (typeof inputs[i] === 'string' ? inputs[i] : '0x') as Hex;
 
+    const start = subActions.length;
     try {
       switch (cmdId) {
         // 0x00 V3_SWAP_EXACT_IN
@@ -194,13 +196,6 @@ export function decodeUniversalRouterCommands(params: {
             decoded.amtA === CONTRACT_BALANCE_SENTINEL ? undefined : decoded.amtA.toString();
           const minOutRaw = decoded.amtB.toString();
 
-          if (!primaryTokenIn && tokenIn) primaryTokenIn = tokenIn;
-          if (!primaryAmountInRaw && amtInRaw) primaryAmountInRaw = amtInRaw;
-          if (tokenOut) primaryTokenOut = tokenOut;
-          if (decoded.amtB > 0n) primaryMinOutputRaw = minOutRaw;
-          if (rec.kind === 'explicit' || (rec.kind === 'msg_sender' && rec.mapped)) {
-            primaryRecipient = rec.mapped;
-          }
 
           subActions.push({
             kind: 'PROTOCOL_CALL',
@@ -212,6 +207,7 @@ export function decodeUniversalRouterCommands(params: {
             outputTokenAddress: tokenOut,
             owner: txOwner,
             recipient: rec.mapped,
+            recipientRole: rec.kind === 'msg_sender' ? 'sender' : rec.kind,
             amountRaw: amtInRaw,
             minOutputRaw: minOutRaw,
             isPartialDecode: true,
@@ -228,13 +224,6 @@ export function decodeUniversalRouterCommands(params: {
           const exactOutRaw = decoded.amtA.toString();
           const maxInRaw = decoded.amtB.toString();
 
-          if (!primaryTokenIn && tokenIn) primaryTokenIn = tokenIn;
-          if (!primaryAmountInRaw) primaryAmountInRaw = maxInRaw;
-          if (tokenOut) primaryTokenOut = tokenOut;
-          primaryMinOutputRaw = exactOutRaw;
-          if (rec.kind === 'explicit' || (rec.kind === 'msg_sender' && rec.mapped)) {
-            primaryRecipient = rec.mapped;
-          }
 
           subActions.push({
             kind: 'PROTOCOL_CALL',
@@ -246,6 +235,7 @@ export function decodeUniversalRouterCommands(params: {
             outputTokenAddress: tokenOut,
             owner: txOwner,
             recipient: rec.mapped,
+            recipientRole: rec.kind === 'msg_sender' ? 'sender' : rec.kind,
             amountRaw: maxInRaw,
             minOutputRaw: exactOutRaw,
             isPartialDecode: true,
@@ -265,13 +255,6 @@ export function decodeUniversalRouterCommands(params: {
             decoded.amtA === CONTRACT_BALANCE_SENTINEL ? undefined : decoded.amtA.toString();
           const minOutRaw = decoded.amtB.toString();
 
-          if (!primaryTokenIn && tokenIn) primaryTokenIn = tokenIn;
-          if (!primaryAmountInRaw && amtInRaw) primaryAmountInRaw = amtInRaw;
-          if (tokenOut) primaryTokenOut = tokenOut;
-          if (decoded.amtB > 0n) primaryMinOutputRaw = minOutRaw;
-          if (rec.kind === 'explicit' || (rec.kind === 'msg_sender' && rec.mapped)) {
-            primaryRecipient = rec.mapped;
-          }
 
           subActions.push({
             kind: 'PROTOCOL_CALL',
@@ -283,6 +266,7 @@ export function decodeUniversalRouterCommands(params: {
             outputTokenAddress: tokenOut,
             owner: txOwner,
             recipient: rec.mapped,
+            recipientRole: rec.kind === 'msg_sender' ? 'sender' : rec.kind,
             amountRaw: amtInRaw,
             minOutputRaw: minOutRaw,
             isPartialDecode: true,
@@ -301,13 +285,6 @@ export function decodeUniversalRouterCommands(params: {
           const exactOutRaw = decoded.amtA.toString();
           const maxInRaw = decoded.amtB.toString();
 
-          if (!primaryTokenIn && tokenIn) primaryTokenIn = tokenIn;
-          if (!primaryAmountInRaw) primaryAmountInRaw = maxInRaw;
-          if (tokenOut) primaryTokenOut = tokenOut;
-          primaryMinOutputRaw = exactOutRaw;
-          if (rec.kind === 'explicit' || (rec.kind === 'msg_sender' && rec.mapped)) {
-            primaryRecipient = rec.mapped;
-          }
 
           subActions.push({
             kind: 'PROTOCOL_CALL',
@@ -319,6 +296,7 @@ export function decodeUniversalRouterCommands(params: {
             outputTokenAddress: tokenOut,
             owner: txOwner,
             recipient: rec.mapped,
+            recipientRole: rec.kind === 'msg_sender' ? 'sender' : rec.kind,
             amountRaw: maxInRaw,
             minOutputRaw: exactOutRaw,
             isPartialDecode: true,
@@ -329,9 +307,9 @@ export function decodeUniversalRouterCommands(params: {
 
         // 0x0b WRAP_ETH
         case 0x0b: {
+          if (inputHex.length !== 130 || !/^0x0{24}/.test(inputHex)) throw Error('wrap');
           const [rawRec, amount] = decodeAbiParameters(PARAMS_ADDR_UINT, inputHex);
           const rec = resolveSentinelRecipient(rawRec, txOwner);
-          primaryInputIsNative = true;
           subActions.push({
             kind: 'PROTOCOL_CALL',
             protocolName: 'Uniswap Universal Router',
@@ -340,33 +318,29 @@ export function decodeUniversalRouterCommands(params: {
             targetContract: routerAddress,
             owner: txOwner,
             recipient: rec.mapped,
+            recipientRole: rec.kind === 'msg_sender' ? 'sender' : rec.kind,
             amountRaw: amount === CONTRACT_BALANCE_SENTINEL ? undefined : amount.toString(),
+            amountSource: amount === CONTRACT_BALANCE_SENTINEL ? 'contract_balance' : undefined,
             inputIsNative: true,
             summary: `Wrap native ETH to WETH for ${formatRecipientNote(rec.kind, rec.mapped)}`,
           });
           break;
         }
 
-        // 0x0c UNWRAP_WETH / 0x0f UNWRAP_WETH_EXACT
-        case 0x0c:
-        case 0x0f: {
+        // 0x0c UNWRAP_WETH
+        case 0x0c: {
+          if (inputHex.length !== 130 || !/^0x0{24}/.test(inputHex)) throw Error('unwrap');
           const [rawRec, amountMin] = decodeAbiParameters(PARAMS_ADDR_UINT, inputHex);
           const rec = resolveSentinelRecipient(rawRec, txOwner);
-          primaryMinOutputIsNative = true;
-          if (amountMin > 0n) {
-            primaryMinOutputRaw = amountMin.toString();
-          }
-          if (rec.kind === 'explicit' || (rec.kind === 'msg_sender' && rec.mapped)) {
-            primaryRecipient = rec.mapped;
-          }
           subActions.push({
             kind: 'PROTOCOL_CALL',
             protocolName: 'Uniswap Universal Router',
-            functionName: cmdId === 0x0c ? 'UNWRAP_WETH' : 'UNWRAP_WETH_EXACT',
+            functionName: 'UNWRAP_WETH',
             commandOpcode: cmdHex,
             targetContract: routerAddress,
             owner: txOwner,
             recipient: rec.mapped,
+            recipientRole: rec.kind === 'msg_sender' ? 'sender' : rec.kind,
             minOutputRaw: amountMin.toString(),
             minOutputIsNative: true,
             summary: `Unwrap WETH -> native ETH (declared min ${amountMin.toString()} wei) to ${formatRecipientNote(rec.kind, rec.mapped)}`,
@@ -379,9 +353,6 @@ export function decodeUniversalRouterCommands(params: {
           const [token, rawRec, amountMin] = decodeAbiParameters(PARAMS_TOKEN_ADDR_UINT, inputHex);
           const rec = resolveSentinelRecipient(rawRec, txOwner);
           const isEth = token.toLowerCase() === ETH_SENTINEL;
-          if (rec.kind === 'explicit' || (rec.kind === 'msg_sender' && rec.mapped)) {
-            primaryRecipient = rec.mapped;
-          }
           subActions.push({
             kind: 'PROTOCOL_CALL',
             protocolName: 'Uniswap Universal Router',
@@ -391,6 +362,7 @@ export function decodeUniversalRouterCommands(params: {
             tokenAddress: isEth ? undefined : token,
             owner: txOwner,
             recipient: rec.mapped,
+            recipientRole: rec.kind === 'msg_sender' ? 'sender' : rec.kind,
             minOutputRaw: amountMin.toString(),
             minOutputIsNative: isEth,
             summary: `Sweep remaining ${isEth ? 'native ETH' : shortHexAddr(token)} (min ${amountMin.toString()}) to ${formatRecipientNote(rec.kind, rec.mapped)}`,
@@ -412,6 +384,7 @@ export function decodeUniversalRouterCommands(params: {
             tokenAddress: isEth ? undefined : token,
             owner: txOwner,
             recipient: rec.mapped,
+            recipientRole: rec.kind === 'msg_sender' ? 'sender' : rec.kind,
             amountRaw: value.toString(),
             summary: `Transfer ${value.toString()} raw units of ${isEth ? 'native ETH' : shortHexAddr(token)} to ${formatRecipientNote(rec.kind, rec.mapped)}`,
           });
@@ -422,8 +395,6 @@ export function decodeUniversalRouterCommands(params: {
         case 0x02: {
           const [token, rawRec, amount] = decodeAbiParameters(PARAMS_PERMIT2_TRANSFER, inputHex);
           const rec = resolveSentinelRecipient(rawRec, txOwner);
-          if (!primaryTokenIn) primaryTokenIn = token;
-          if (!primaryAmountInRaw) primaryAmountInRaw = amount.toString();
           subActions.push({
             // This opcode consumes an existing allowance. It is not a SignatureTransfer permit.
             kind: 'PROTOCOL_CALL',
@@ -434,6 +405,7 @@ export function decodeUniversalRouterCommands(params: {
             tokenAddress: token,
             owner: txOwner,
             recipient: rec.mapped,
+            recipientRole: rec.kind === 'msg_sender' ? 'sender' : rec.kind,
             amountRaw: amount.toString(),
 
             summary: `Pull ${amount.toString()} raw units of ${shortHexAddr(token)} via Permit2 to ${formatRecipientNote(rec.kind, rec.mapped)}`,
@@ -526,26 +498,14 @@ export function decodeUniversalRouterCommands(params: {
 
         // 0x10 V4_SWAP
         case 0x10: {
-          let actionCount = 0;
-          try {
-            const [actionsHex] = decodeAbiParameters(PARAMS_V4_SWAP, inputHex);
-            actionCount = Math.floor(Math.max(0, actionsHex.length - 2) / 2);
-          } catch {
-            actionCount = 0;
+          if (!deployedWeth(params.chainId, routerAddress)) throw Error('version');
+          const plan = decodeV4(inputHex, txOwner);
+          plan.targetContract = routerAddress;
+          subActions.push(plan);
+          if (plan.unsupportedCommands?.length) {
+            hasUnsupportedCommand = true;
+            unsupportedCommands.push(`V4_SWAP (${cmdHex} × ${plan.commandCount}): ${plan.unsupportedCommands.join(', ')}`);
           }
-          hasUnsupportedCommand = true;
-          unsupportedCommands.push(`V4_SWAP (${cmdHex}, ${actionCount || '?'} v4 actions)`);
-          subActions.push({
-            kind: 'PROTOCOL_CALL',
-            protocolName: 'Uniswap v4',
-            functionName: 'V4_SWAP',
-            commandOpcode: cmdHex,
-            targetContract: routerAddress,
-            owner: txOwner,
-            isPartialDecode: true,
-            commandCount: actionCount,
-            summary: `Uniswap v4 PoolManager swap subplan (${actionCount || '?'} inner action(s) — partially decoded)`,
-          });
           break;
         }
 
@@ -579,6 +539,40 @@ export function decodeUniversalRouterCommands(params: {
         isPartialDecode: true,
         summary: `Universal Router command ${cmdHex} input could not be decoded cleanly`,
       });
+    }
+    if (rawByte & 0x80) for (const item of subActions.slice(start)) item.conditional = true;
+  }
+
+  // Promote a leg to a final bound only for a single unambiguous delivery.
+  const weth = deployedWeth(params.chainId, routerAddress);
+  const prefix = subActions[0];
+  const wrap = prefix?.functionName === 'WRAP_ETH';
+  const steps = wrap || prefix?.functionName === 'PERMIT2_TRANSFER_FROM' ? subActions.slice(1) : subActions;
+  const [first, last] = steps;
+  const v4 = first?.functionName === 'V4_SWAP';
+  const [leg, settle, take] = v4 ? first.subActions ?? [] : [first];
+  const simple = !hasUnsupportedCommand && !subActions.some(a => a.conditional) &&
+    leg?.functionName?.includes('_SWAP_EXACT_') && (leg.tokenAddress || leg.inputIsNative) &&
+    (leg.outputTokenAddress || leg.minOutputIsNative) && (!wrap || (prefix.recipientRole==='router' &&
+      weth && leg.tokenAddress?.toLowerCase()===weth)) && (!v4 ||
+      (first.subActions?.length === 3 && settle?.functionName?.startsWith('SETTLE') &&
+       settle.tokenAddress === leg.tokenAddress && ['TAKE','TAKE_ALL'].includes(take?.functionName ?? '') &&
+       take.outputTokenAddress === leg.outputTokenAddress && (take.amountSource === 'open_delta' || take.functionName === 'TAKE_ALL')));
+  if (simple && leg) {
+    const delivery = v4 ? take : leg;
+    primaryTokenIn = leg.tokenAddress;
+    primaryAmountInRaw = leg.amountRaw;
+    primaryInputIsNative = wrap || !!leg.inputIsNative;
+    if (steps.length === 1 && delivery.recipient) {
+      primaryRecipient = delivery.recipient;
+      primaryTokenOut = leg.outputTokenAddress;
+      primaryMinOutputRaw = leg.minOutputRaw;
+      primaryMinOutputIsNative = !!leg.minOutputIsNative;
+    } else if (steps.length === 2 && weth && leg.outputTokenAddress?.toLowerCase() === weth &&
+        delivery.recipientRole === 'router' && last.functionName === 'UNWRAP_WETH' && last.recipient) {
+      primaryRecipient = last.recipient;
+      primaryMinOutputIsNative = true;
+      primaryMinOutputRaw = last.minOutputRaw;
     }
   }
 

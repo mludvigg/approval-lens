@@ -1613,3 +1613,26 @@ button:disabled {
     transform: none;
   }
 }
+
+.history-note, .history-details, .fact-line {
+  font-size: var(--text-meta);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.history-note, .history-details p, .fact-line { margin: 6px 0; }
+.history-details summary { cursor: pointer; font-weight: 600; }
+.history-details summary:focus-visible, .history-actions button:focus-visible, .actions-bar button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+.history-top, .focal-amount-row { flex-wrap: wrap; }
+.history-item, .impact-body, .detail-val, .sub-call, .amount-badge { overflow-wrap: anywhere; }
+.detail-label { max-width: 46%; text-wrap: balance; }
+.fact-line > div { margin-top: 6px; }
+@media (max-width: 400px) {
+  .detail-row { flex-wrap: wrap; }
+  .detail-label { max-width: 100%; }
+  .detail-val { text-align: left; justify-content: flex-start; }
+  .actions-bar { padding-block: 8px; gap: 6px; }
+}

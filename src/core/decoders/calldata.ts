@@ -1,4 +1,5 @@
-import { decodeFunctionData, parseAbi, type Hex } from 'viem';
+import { ethFlow } from './ethFlow';
+import { decodeFunctionData, encodeFunctionData, parseAbi, type Hex } from 'viem';
 import { lookupKnownContract } from '../reputation';
 import { getNativeCurrencySymbol } from '../networks';
 import type { DecodedAction, GasEstimateInfo } from '../types';
@@ -337,6 +338,7 @@ export function decodeWalletSendCalls(
     decoded: {
       kind: 'MULTICALL',
       functionName: 'EIP-5792 wallet_sendCalls',
+      itemCount: calls.length,
       owner,
       targetContract: primarySubTarget,
       subActions,
@@ -453,6 +455,10 @@ export function decodeCalldata(
   const selector = rawData.slice(0, 10).toLowerCase();
 
   try {
+    if (selector === '0x322bba21') {
+      const order = ethFlow(rawData, targetContract, chainId, txOwner);
+      if (order) return order;
+    }
     const decoded = decodeFunctionData({
       abi: KNOWN_ABI,
       data: rawData,
@@ -947,6 +953,13 @@ export function decodeCalldata(
           chainId,
           txOwner,
         });
+        const canonical = encodeFunctionData({abi:KNOWN_ABI,functionName:'execute',
+          args:deadline===undefined?[commandsHex as Hex,inputs as Hex[]]:[commandsHex as Hex,inputs as Hex[],BigInt(deadline)]});
+        if (!recognized || canonical !== rawData.toLowerCase()) {
+          cmdDetails.primaryRecipient = cmdDetails.primaryTokenOut = cmdDetails.primaryMinOutputRaw = undefined;
+          cmdDetails.primaryMinOutputIsNative = false;
+          if (recognized) cmdDetails.unsupportedCommands.push('execute ABI');
+        }
         // Retain nested warnings even when execution at this address cannot be attributed to Uniswap.
         if (!recognized) cmdDetails.unsupportedCommands.push('execute(bytes,bytes[])');
         return {

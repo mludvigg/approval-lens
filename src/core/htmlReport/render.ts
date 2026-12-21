@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import { actionFacts, auditFacts, tradeFacts } from '../inspectionFacts';
 import { formatNetworkDisplayName } from '../networks';
 import type { SanitizedReport } from '../report';
 import type { DecodedAction as Action, Locale, RiskFinding } from '../types';
@@ -40,20 +41,20 @@ function panel(r: SanitizedReport, m: Model) {
   let address = a.recipient ?? a.targetContract;
   let main: string;
   if (a.kind === 'MULTICALL' || a.kind === 'PERMIT2_BATCH' || batchTransfer(a)) {
-    main = measure(t('items'), {value: a.subActions?.length ? String(a.subActions.length) : t('unknown')});
+    main = measure(t('items'), {value: a.itemCount!==undefined ? String(a.itemCount) : a.subActions?.length ? String(a.subActions.length) : t('unknown')});
+    const broad = a.subActions?.find(x=>allowance(x) && x.isUnlimited && x.allowanceScope==='persistent_erc20') ??
+      a.subActions?.find(x=>allowance(x) && x.isUnlimited);
+    if (a.kind==='MULTICALL' && broad) main=measure(t('requestedPermissions'),amount(broad))+main;
     if (a.kind !== 'MULTICALL') { label = 'spender'; address = a.spender; }
-    else { label = 'method'; address = r.method; }
+    else { label = 'method'; address = r.method==='wallet_sendCalls'?'EIP-5792 · wallet_sendCalls':r.method; }
   } else if (allowance(a)) {
     label = 'spender'; address = a.spender;
-    const current = o.rpcEnabled && a.allowanceScope !== 'time_bounded_permit2' &&
-      a.kind !== 'PERMIT2_SINGLE' && o.allowanceToken && o.allowanceSpender && o.allowanceOwner &&
-      o.allowanceOwner.toLowerCase() === a.owner?.toLowerCase() &&
-      o.allowanceToken.toLowerCase() === a.tokenAddress?.toLowerCase() &&
-      o.allowanceSpender.toLowerCase() === a.spender?.toLowerCase() &&
-      o.chainId !== undefined && o.chainId === m.chain ? o.currentAllowanceRaw : undefined;
-    const requested = measure(t('requested'), a.approved === false ? { value:t('revoke') } : amount(a));
+    const current = m.currentRaw;
+    const observed = !o.rpcEnabled ? {value:t('notQueried')} : current===undefined
+      ? {value:t('unknown'),unit:t('unavailable')} : quantity(current,a.tokenAddress,false,current===String((1n<<256n)-1n));
+    const requested = measure(t('requested'), a.approved === false && a.amountRaw!=='0' ? { value:t('revoke') } : amount(a));
     main = a.kind === 'PERMIT2_SINGLE' || a.allowanceScope === 'time_bounded_permit2'
-      ? requested : pair(measure(t('current'), quantity(current, a.tokenAddress, false, current === String((1n<<256n)-1n))), requested);
+      ? requested : pair(measure(t('current'), observed), requested);
   } else if (a.kind === 'NFT_SET_APPROVAL_FOR_ALL') {
     main = measure(t('permission'), {value: revoked(a) ? t('revoke') : a.approved ? t('collection') : t('unknown')});
     label = 'operator'; address = a.spender;
@@ -63,7 +64,7 @@ function panel(r: SanitizedReport, m: Model) {
       measure(t('destinationChainId'), {value:b?.destinationKnown && b.destinationChainId ? networkLabel(b.destinationChainId) : t('unknown')}));
     address = focus.recipient; label = 'recipient';
   } else if (swap(focus)) {
-    const input = a.nativeValueRaw ? quantity(a.nativeValueRaw, undefined, true) : amount(focus);
+    const input = a.nativeValueRaw && !exactOut(focus) ? quantity(a.nativeValueRaw, undefined, true) : amount(focus);
     main = pair(measure(t(exactOut(focus) ? 'max' : 'amount'), input),
       measure(t(exactOut(focus) ? 'exact' : 'min'), quantity(focus.minOutputRaw, focus.outputTokenAddress, focus.minOutputIsNative)));
     address = focus.recipient; label = 'recipient';
@@ -92,10 +93,16 @@ function operations(m: Model) {
     const lines: string[] = [];
     const item = (key:string, value?:string) => lines.push(e(t(key)) + ' · ' + code(value || t('unknown')));
     if (allowance(a) || a.amountRaw !== undefined || a.tokenAddress) {
-      lines.push(bold(words(m.amount(a))));
+      lines.push((exactOut(a)||a.functionName==='SETTLE_ALL'?t('max')+' · ':'')+bold(words(m.amount(a))));
       if (!a.inputIsNative && a.kind !== 'NATIVE_TRANSFER') item('tokenAddress',a.tokenAddress);
     }
-    if (a.spender || allowance(a)) item('spender',a.spender);
+    const trade=tradeFacts(m,a);
+    if (trade) lines.push(bold(trade));
+    if (a.targetContract && !a.commandOpcode) item('targetContract',a.targetContract);
+    if (a.conditional) item('conditional',t('yes'));
+    if (a.recipientRole==='router') item('recipient','Universal Router');
+    if (a.spender || allowance(a)) item('spender',a.spender && m.name(a.spender)!==a.spender
+      ? m.name(a.spender)+' · '+a.spender : a.spender);
     if (a.recipient) item('recipient',a.recipient);
     if ((a.allowanceScope === 'time_bounded_permit2' && a.kind !== 'PERMIT2_BATCH') || a.kind === 'PERMIT2_SINGLE') item('expiry',m.expiry(a.deadline));
     if (a.sigDeadline) item('sigDeadline',m.date(a.sigDeadline));
@@ -113,7 +120,7 @@ function operations(m: Model) {
 function findingCopy(f: RiskFinding, m: Model, locale: Locale) {
   const {t} = m;
   const d = f.details;
-  if (f.id === 'PERMIT2_UNLIMITED' && d?.isOneTimeTransfer && m.unknownBatch) {
+  if (f.id === 'PERMIT2_UNLIMITED' && d?.isOneTimeTransfer && m.unknownBatch && !m.children.some(a=>a.isUnlimited && a.tokenAddress)) {
     return {title:t('singleUse'),body:t('unlimitedBatchTransfer'),icon:icons.warning};
   }
   if (f.id === 'GASLESS_PERMIT' && !revoked(m.actions[0]) && d?.sigDeadline && m.actions[0].kind === 'EIP2612_PERMIT') {
@@ -170,8 +177,10 @@ function row(label: string, value: unknown) {
 }
 function fields(m:Model, data:object, action?:Action):string {
   return Object.entries(data).map(([key,value])=>{
+    if (action?.kind==='MULTICALL' && action.functionName?.includes('wallet_sendCalls') && key==='targetContract') return '';
     if (value === undefined || key === 'subActions' || key === 'summary' ||
         key === 'formattedSigDeadline' || key === 'formattedAllowanceExpiry') return '';
+    if (key==='functionName' && action?.functionName?.includes('wallet_sendCalls')) return row(m.t('method'),value);
     if (key === 'isUnlimited' && action && batchTransfer(action)) return row(m.t('batchAggregate'),value?m.t('yes'):m.t('no'));
     if (value !== null && typeof value === 'object') {
       return `<div><dt>${e(m.t(key))}</dt><dd><dl>${fields(m,value)}</dl></dd></div>`;
@@ -296,9 +305,9 @@ export function renderHtmlReport(r: SanitizedReport, locale: Locale = 'en'): str
 ${r.topLevelOrigin ? '<p>'+t('frame')+' · '+e(r.topLevelOrigin)+'</p>' : ''}
 <div class="title"><h1>${e(m.title)}</h1><span class="decision${blocked?'':' neutral'}">${decision}${e(t(r.decision??'pending'))}</span></div>
 <p>${decisionText(r,m,locale)}</p></section>
-${panel(r,m)}${dates ? '<p class="deadlines">'+e(dates)+'</p>':''}${findings(r,m,locale)}
+${panel(r,m)}${actionFacts(m,locale).map(line=>'<p class="scope">'+e(line)+'</p>').join('')}${dates ? '<p class="deadlines">'+e(dates)+'</p>':''}${findings(r,m,locale)}
 ${warning?'<p class="scope">'+e(warning)+'</p>':''}
-${operations(m)}${evidence(r,m,locale)}
+${operations(m)}<p class="scope">${e(auditFacts(r.networkLog,locale))}</p>${evidence(r,m,locale)}
 <footer><div>${icons.lock}<p>${t('privacy')}</p></div><div class="stamp"><span>Approval Lens</span><span>${t('generated')} ${e(m.date(r.generatedAt))}</span></div></footer>
 </main></body></html>`;
 }

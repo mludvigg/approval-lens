@@ -374,7 +374,7 @@ const MESSAGES: Record<Locale, UiMessages> = {
     unknownDurationValue: 'Unknown (unverified payload)',
     unknownSpenderPrefix: 'Unknown',
     focalLabelLimit: 'REQUESTED SPENDING LIMIT',
-    focalLabelBatch: 'GREATEST BATCH CONSEQUENCE',
+    focalLabelBatch: 'REQUESTED PERMISSIONS',
     focalLabelTransfer: 'REQUESTED TRANSFER',
     focalLabelEffect: 'DETERMINED EFFECT',
     focalLabelValueSent: 'VALUE SENT TO CONTRACT',
@@ -621,7 +621,7 @@ const MESSAGES: Record<Locale, UiMessages> = {
     unknownDurationValue: 'Desconhecida (payload não verificado)',
     unknownSpenderPrefix: 'Desconhecido',
     focalLabelLimit: 'LIMITE DE GASTO SOLICITADO',
-    focalLabelBatch: 'MAIOR EFEITO DO LOTE',
+    focalLabelBatch: 'PERMISSÕES SOLICITADAS',
     focalLabelTransfer: 'TRANSFERÊNCIA SOLICITADA',
     focalLabelEffect: 'EFEITO DETERMINADO',
     focalLabelValueSent: 'VALOR ENVIADO AO CONTRATO',
@@ -868,7 +868,7 @@ const MESSAGES: Record<Locale, UiMessages> = {
     unknownDurationValue: 'Desconocida (payload no verificado)',
     unknownSpenderPrefix: 'Desconocido',
     focalLabelLimit: 'LÍMITE DE GASTO SOLICITADO',
-    focalLabelBatch: 'MAYOR CONSECUENCIA DEL LOTE',
+    focalLabelBatch: 'PERMISOS SOLICITADOS',
     focalLabelTransfer: 'TRANSFERENCIA SOLICITADA',
     focalLabelEffect: 'EFECTO DETERMINADO',
     focalLabelValueSent: 'VALOR ENVIADO AL CONTRATO',
@@ -1012,6 +1012,8 @@ function resolveReadableSwapIntent(
 ): string | null {
   const nativeSymbol = getNativeCurrencySymbol(chainId);
   if (decoded.kind === 'PROTOCOL_CALL') {
+    if (decoded.orderDetails) return locale==='pt-BR' ? 'Criar ordem de ETH na CoW Swap' :
+      locale==='es' ? 'Crear orden de ETH en CoW Swap' : 'Create a CoW Swap ETH order';
     if (decoded.functionName === 'stETH.submit(address)') {
       if (locale === 'pt-BR') return `Fazer stake de ${nativeSymbol} via Lido`;
       if (locale === 'es') return `Hacer stake de ${nativeSymbol} vía Lido`;
@@ -1104,6 +1106,10 @@ export function getLocalizedRequestHeader(
   locale: Locale = 'en',
   chainId?: number,
 ): { title: string; subtitle: string } {
+  if (decoded.kind==='PERMIT2_TRANSFER_FROM') return {
+    title:locale==='pt-BR'?'Transferência única via Permit2':locale==='es'?'Transferencia única por Permit2':'One-time Permit2 transfer',
+    subtitle:originHost,
+  };
   const customIntent = resolveReadableSwapIntent(decoded, locale, chainId);
   const tokenSym = decoded.tokenAddress
     ? lookupKnownContract(decoded.tokenAddress, chainId)?.symbol
@@ -1155,7 +1161,6 @@ export function getLocalizedRequestHeader(
       case 'EIP2612_PERMIT':
       case 'PERMIT2_SINGLE':
       case 'PERMIT2_BATCH':
-      case 'PERMIT2_TRANSFER_FROM':
         return {
           title: 'Permissão de gasto sem gás (Permit)',
           subtitle: `${originHost} pede uma assinatura off-chain que autoriza gasto de tokens`,
@@ -1277,7 +1282,6 @@ export function getLocalizedRequestHeader(
       case 'EIP2612_PERMIT':
       case 'PERMIT2_SINGLE':
       case 'PERMIT2_BATCH':
-      case 'PERMIT2_TRANSFER_FROM':
         return {
           title: 'Permiso de gasto sin gas (Permit)',
           subtitle: `${originHost} pide una firma off-chain que autoriza gastar tokens`,
@@ -1395,7 +1399,6 @@ export function getLocalizedRequestHeader(
     case 'EIP2612_PERMIT':
     case 'PERMIT2_SINGLE':
     case 'PERMIT2_BATCH':
-    case 'PERMIT2_TRANSFER_FROM':
       return {
         title: 'Gasless spending permit',
         subtitle: `${originHost} is requesting an off-chain token spending signature`,
@@ -1726,7 +1729,7 @@ export function getLocalizedImpactHeadline(
           case 'CAUTION_ANOMALY':
             return 'Atenção recomendada · Detalhes não verificados ou incomuns exigem conferência';
           case 'RECOGNIZED_PROXY_OR_PERMIT_REVIEW':
-            return 'Nenhum indicador malicioso · Revise escopo do permit ou contrato proxy';
+            return 'Confira os detalhes do pedido antes de prosseguir';
           case 'ANALYZED_PARTIAL_CLEAN':
             return 'Nenhum indicador de alto risco nas partes analisadas';
           case 'UNVERIFIED_FALLBACK':
@@ -1767,7 +1770,7 @@ export function getLocalizedImpactHeadline(
           case 'CAUTION_ANOMALY':
             return 'Precaución recomendada · Detalles no verificados o inusuales requieren revisión';
           case 'RECOGNIZED_PROXY_OR_PERMIT_REVIEW':
-            return 'Sin indicadores maliciosos · Revisa alcance del permit o contrato proxy';
+            return 'Comprueba los detalles de la solicitud antes de continuar';
           case 'ANALYZED_PARTIAL_CLEAN':
             return 'Sin indicadores de alto riesgo en las partes analizadas';
           case 'UNVERIFIED_FALLBACK':
@@ -1807,7 +1810,7 @@ export function getLocalizedImpactHeadline(
         case 'CAUTION_ANOMALY':
           return 'Caution advised · Unverified or unusual details require checking';
         case 'RECOGNIZED_PROXY_OR_PERMIT_REVIEW':
-          return 'No malicious indicators matched · Review permit scope or proxy details';
+          return 'Review the request details before proceeding';
         case 'ANALYZED_PARTIAL_CLEAN':
           return 'No high-risk indicators detected in the analyzed portions';
         case 'UNVERIFIED_FALLBACK':
@@ -1839,6 +1842,18 @@ export function localizeFinding(
   }
 
   const d = finding.details ?? {};
+  if (finding.id==='INCOMPLETE_SIGNATURE_TRANSFER') return locale==='pt-BR'
+    ? {title:'Lote SignatureTransfer incompleto',explanation:'Alguns itens ou campos obrigatórios não puderam ser verificados.'}
+    : {title:'Lote SignatureTransfer incompleto',explanation:'No se pudieron verificar algunos elementos o campos obligatorios.'};
+  if (finding.id==='ETHFLOW_VALUE') return locale==='pt-BR'
+    ? {title:'Valor de ETH divergente',explanation:'O ETH anexado difere da soma da venda e da taxa.'}
+    : {title:'Importe de ETH distinto',explanation:'El ETH adjunto difiere de la suma de la venta y la comisión.'};
+  if (finding.id==='ETHFLOW_ZERO') return locale==='pt-BR'
+    ? {title:'Compra mínima de zero',explanation:'A ordem não exige um valor mínimo de compra.'}
+    : {title:'Compra mínima de cero',explanation:'La orden no exige un importe mínimo de compra.'};
+  if (finding.id==='PARTIAL_PROTOCOL_DECODE' && d.functionName==='CoWSwapEthFlow.createOrder') return locale==='pt-BR'
+    ? {title:'Ordem de ETH na CoW Swap',explanation:'ABI local da Ethereum. A execução da ordem não foi simulada.'}
+    : {title:'Orden de ETH en CoW Swap',explanation:'ABI local de Ethereum. No se simuló la ejecución de la orden.'};
   if (finding.id === 'PARTIAL_PROTOCOL_DECODE' && d.functionName === 'stETH.submit(address)') {
     return locale === 'pt-BR'
       ? { title: 'Pedido de staking na Lido', explanation: 'ABI local da Ethereum. A lógica do proxy pode mudar. A quantidade de stETH não foi simulada.' }
@@ -1926,7 +1941,7 @@ export function localizeFinding(
           title: `Execução no ${String(d.protocol ?? 'Protocolo')} verificada apenas estaticamente`,
           explanation: unsup
             ? `Seletor ${String(d.selector ?? '')} reconhecido.${unsup} Efeitos não simulados.`
-            : `Decodificados ${String(d.commandCount ?? '')} comando(s) localmente com mínimo declarado e destinatário. Mínimos declarados não são garantias simuladas de recebimento.`,
+            : 'Análise estática parcial. Os efeitos da execução não foram simulados.',
         };
       }
       case 'SIGNER_CONTEXT_MISMATCH':
@@ -2054,7 +2069,7 @@ export function localizeFinding(
       case 'OPAQUE_CALLDATA_WITH_VALUE':
         return {
           title: `Chamada não verificada também envia ${d.ethAmount ?? 'ETH'}`,
-          explanation: `Invoca o seletor desconhecido ${d.selector ?? ''} e envia ${d.ethAmount ?? 'ETH'} da sua carteira. Golpistas usam funções falsas Claim() / SecurityUpdate() para roubar ETH.`,
+          explanation: `Invoca o seletor desconhecido ${d.selector ?? ''} e envia ${d.ethAmount ?? 'ETH'} da sua carteira. Efeitos desconhecidos. Confira o destino e o valor.`,
         };
       case 'PAYABLE_CONTRACT_VALUE':
         return {
@@ -2278,7 +2293,7 @@ export function localizeFinding(
         title: `Ejecución en ${String(d.protocol ?? 'Protocolo')} verificada solo estáticamente`,
         explanation: unsup
           ? `Selector ${String(d.selector ?? '')} reconocido.${unsup} Los efectos reales no están simulados.`
-          : `Decodificados ${String(d.commandCount ?? '')} comando(s) localmente con mínimo declarado y destinatario. Los mínimos declarados no son garantías simuladas.`,
+          : 'Análisis estático parcial. No se simularon los efectos de la ejecución.',
       };
     }
     case 'SIGNER_CONTEXT_MISMATCH':
@@ -2406,7 +2421,7 @@ export function localizeFinding(
     case 'OPAQUE_CALLDATA_WITH_VALUE':
       return {
         title: `Llamada no verificada también transfiere ${d.ethAmount ?? 'ETH'}`,
-        explanation: `Invoca el selector desconocido ${d.selector ?? ''} y envía ${d.ethAmount ?? 'ETH'} desde tu billetera. Los drainers suelen ocultar robos de ETH tras funciones falsas Claim() o SecurityUpdate().`,
+        explanation: `Invoca el selector desconocido ${d.selector ?? ''} y envía ${d.ethAmount ?? 'ETH'} desde tu billetera. Efectos desconocidos. Verifica el destino y el importe.`,
       };
     case 'PAYABLE_CONTRACT_VALUE':
       return {

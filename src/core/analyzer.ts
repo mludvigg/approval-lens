@@ -240,6 +240,12 @@ export async function analyzeRequest(
   // Deduplicate by normalized address so identical targetContract & tokenAddress (e.g. USDC) never emit duplicate [INFO] cards.
   const checkedAddresses = new Set<string>();
   for (const act of allActions) {
+    if (act.functionName === 'Permit2.TokenPermissions') {
+      const token = lookupKnownContract(act.tokenAddress, reputationChainId);
+      act.tokenDecimals = token?.decimals;
+      act.tokenSymbol = token?.symbol;
+      act.decimalSource = token?.decimals === undefined ? 'unknown' : 'local_registry';
+    }
     const sameTokenAndTarget =
       Boolean(act.tokenAddress) &&
       Boolean(act.targetContract) &&
@@ -504,7 +510,7 @@ export async function analyzeRequest(
       act.kind === 'PERMIT2_TRANSFER_FROM'
     ) {
       // Avoid duplicating per sub-action when parent is PERMIT2_BATCH
-      if (!(decoded.kind === 'PERMIT2_BATCH' && act !== decoded)) {
+      if (act.functionName !== 'Permit2.TokenPermissions' && !(decoded.kind === 'PERMIT2_BATCH' && act !== decoded)) {
         const isOneTimeTransfer = act.kind === 'PERMIT2_TRANSFER_FROM';
         const formattedAllowExp = act.deadline ? formatDeadline(act.deadline, 'en', nowMs) : null;
         const formattedSigExp = act.sigDeadline ? formatDeadline(act.sigDeadline, 'en', nowMs) : null;
@@ -640,6 +646,16 @@ export async function analyzeRequest(
       }
     }
 
+    if (act.orderDetails) {
+      const { sellAmountRaw, feeAmountRaw, buyAmountRaw } = act.orderDetails;
+      if (BigInt(act.nativeValueRaw ?? '0') !== BigInt(sellAmountRaw) + BigInt(feeAmountRaw)) {
+        findings.push({ id: 'ETHFLOW_VALUE', severity: 'HIGH', source: 'local_decoder',
+          title: 'ETH value mismatch', explanation: 'Attached ETH differs from the declared sale plus fee.' });
+      }
+      if (buyAmountRaw === '0') findings.push({ id: 'ETHFLOW_ZERO', severity: 'HIGH', source: 'local_decoder',
+        title: 'Zero buy amount', explanation: 'The order declares no minimum purchase amount.' });
+    }
+
     if (act.kind === 'CONTRACT_DEPLOYMENT') {
       findings.push({
         id: 'CONTRACT_DEPLOYMENT',
@@ -690,7 +706,7 @@ export async function analyzeRequest(
         : undefined;
     if (
       expiredDeadlineRaw &&
-      !(decoded.kind === 'PERMIT2_BATCH' && act !== decoded)
+      act.functionName !== 'Permit2.TokenPermissions' && !(decoded.kind === 'PERMIT2_BATCH' && act !== decoded)
     ) {
       const formattedPast = formatDeadline(expiredDeadlineRaw, 'en', nowMs);
       const isSubmissionDeadline =
@@ -725,6 +741,7 @@ export async function analyzeRequest(
     // ERC-20 allowance(owner, spender) is not Permit2's internal allowance.
     // Never pair a batch's first token with an unrelated action's spender.
     owner: activeChainId !== undefined && activeChainId === reputationChainId &&
+      (!request.account || request.account.toLowerCase() === owner?.toLowerCase()) &&
       (explicitTxChainId === undefined || explicitTxChainId === activeChainId) &&
       decoded.allowanceScope !== 'time_bounded_permit2' &&
       ['ERC20_APPROVE', 'ERC20_INCREASE_ALLOWANCE', 'ERC20_DECREASE_ALLOWANCE', 'EIP2612_PERMIT'].includes(decoded.kind)
@@ -747,6 +764,12 @@ export async function analyzeRequest(
     if (knownToken.decimals !== undefined) {
       onChain.tokenDecimals = knownToken.decimals;
     }
+  }
+
+  if (decoded.functionName === 'Permit2.PermitBatchTransferFrom') {
+    // Never place the first asset's metadata next to an aggregate limit.
+    delete onChain.tokenSymbol;
+    delete onChain.tokenDecimals;
   }
 
   // Upgrade raw token unit strings in decoded.summary when decimals/symbol are known
@@ -948,7 +971,12 @@ export async function analyzeRequest(
   // Flag protocol routers whose calldata is only partially decoded statically (once per partial call)
   let emittedUrPartialDecode = false;
   for (const act of finalActions) {
-    if (!act.isPartialDecode) continue;
+    if (!act.isPartialDecode || act.functionName==='Permit2.TokenPermissions') continue;
+    if (act.functionName==='Permit2.PermitBatchTransferFrom') {
+      findings.push({id:'INCOMPLETE_SIGNATURE_TRANSFER',severity:'MEDIUM',source:'local_decoder',
+        title:'Incomplete SignatureTransfer batch',explanation:'Some items or required fields could not be verified.'});
+      continue;
+    }
     const isUrChild =
       emittedUrPartialDecode &&
       act.protocolName !== undefined &&
@@ -967,7 +995,7 @@ export async function analyzeRequest(
       : act.functionName?.startsWith('UniversalRouter.execute')
       ? act.unsupportedCommands && act.unsupportedCommands.length > 0
         ? `Matched selector ${act.selector ?? ''} (${act.functionName}).${unsupportedNote} Execution outcome and unparsed command effects are not simulated.`
-        : `Decoded ${act.commandCount ?? 0} Universal Router command(s) locally, including declared minimum output and recipient. Declared minimums are not simulated guarantees of actual tokens received.`
+        : `Decoded ${act.commandCount ?? 0} Universal Router command(s) locally, without simulating execution. Verify the individual constraints and recipients.`
       : `Matched selector ${act.selector ?? ''} (${act.functionName ?? 'execute'}), whose internal execution effects cannot be verified without state simulation.${unsupportedNote}`;
 
     findings.push({
@@ -1046,7 +1074,7 @@ export async function analyzeRequest(
             id: 'OPAQUE_CALLDATA_WITH_VALUE',
             severity: 'HIGH',
             title: `Unverified contract call also transfers ${ethHuman}`,
-            explanation: `This call invokes unrecognized selector ${act.selector ?? '(unknown)'} AND sends ${ethHuman} from your wallet. Phishing drainers frequently disguise ${nativeSymbol} theft behind fake Claim() or SecurityUpdate() functions.`,
+            explanation: `This call invokes unrecognized selector ${act.selector ?? '(unknown)'} AND sends ${ethHuman} from your wallet. The contract effects are unknown. Verify the destination and amount.`,
             source: 'local_decoder',
             details: {
               ethAmount: ethHuman,

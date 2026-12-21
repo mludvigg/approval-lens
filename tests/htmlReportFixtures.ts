@@ -38,7 +38,7 @@ export function batchRequest() {
   }];
   return req;
 }
-export async function sampleReports() {
+export async function sampleReports(postQA=false) {
   const permit = fixture('CAL-AAVE-PERMIT');
   permit.origin = 'https://app.aave.com';
   const staking = fixture('CAL-LIDO');
@@ -52,9 +52,22 @@ export async function sampleReports() {
     ['unlimited',fixture('CAL-DEFI-04'),'BLOCK'], ['permit2-batch',batchRequest(),'BLOCK'],
     ['malicious',malicious,'BLOCK'], ['unknown',opaque],
   ];
+  let allowanceRpc:typeof fetch|undefined;
+  if (postQA) {
+    const qa=await import('./postHtmlFixtures');
+    allowanceRpc=qa.rpc(66000000n);
+    const capped=fixture('CAL-COW-PERMIT');
+    (capped.params[1] as {message:{value:string}}).message.value='1200000';
+    cases.push(['revoke',qa.revoke(),'BLOCK'],['eth-batch',qa.batch(false,true),'BLOCK'],
+      ['arb-batch',qa.batch(true,false),'BLOCK'],['signature-transfer',qa.transfers(),'BLOCK'],
+      ['cow-eth',qa.request(qa.flow,qa.createOrder(),136000000000000n),'BLOCK'],
+      ['cow-capped',capped],['cow-unlimited',fixture('CAL-COW-PERMIT'),'BLOCK'],
+      ['v4-partial',qa.request(qa.router,qa.execute('0x10',[qa.unresolved]),682499586204124n)],
+      ['v4-unwrap',qa.request(qa.router,qa.execute('0x100c',[qa.route(),qa.unwrap]))]);
+  }
   return Promise.all(cases.map(async ([name,req,decision])=>{
     req.payloadHash = await hashRpcPayload(req.method,req.params);
-    const result = await analyzeRequest(req,{nowMs:Date.parse(req.createdAt),rpcEnrichmentEnabled:name==='aave',fetchImpl:rpc});
+    const result = await analyzeRequest(req,{nowMs:Date.parse(req.createdAt),rpcEnrichmentEnabled:name==='aave'||name==='revoke',fetchImpl:name==='revoke'?allowanceRpc:rpc});
     return {name,report:buildSanitizedReport(result,decision)};
   }));
 }

@@ -27,7 +27,7 @@ import {
   localizeNetworkLogEntry,
 } from '../../core/i18n';
 import { checkMaliciousAddress, lookupKnownContract } from '../../core/reputation';
-import { buildSanitizedReport, renderHtmlReport } from '../../core/report';
+import { buildSanitizedReport } from '../../core/report';
 import type { ExtensionSettings, InspectionResult, UserDecision } from '../../core/types';
 import { BUILD_ID, MAINNET_RELEASE, RESTRICTED_BETA } from '../../shared/protocol';
 import {
@@ -625,11 +625,12 @@ function ReviewApp() {
     );
   };
 
-  const handleExportHtml = () => {
+  const handleExportHtml = async () => {
+    const { renderHtmlReport } = await import('../../core/htmlReport/render');
     const report = buildSanitizedReport(result);
     downloadFile(
       `approval-lens-${request.requestId.slice(0, 8)}.html`,
-      renderHtmlReport(report),
+      renderHtmlReport(report, locale),
       'text/html',
     );
   };

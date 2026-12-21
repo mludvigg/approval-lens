@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { buildPlainEnglishSummary } from '../../core/format';
 import { getMessages, isSupportedLocale, localizeRpcError } from '../../core/i18n';
-import { buildSanitizedReport, renderHtmlReport } from '../../core/report';
+import { buildSanitizedReport } from '../../core/report';
 import type { ExtensionSettings, HistoryRecord } from '../../core/types';
 import { BUILD_ID, MAINNET_RELEASE, RESTRICTED_BETA } from '../../shared/protocol';
 import {
@@ -343,13 +343,14 @@ function PopupApp() {
                           <button
                             type="button"
                             className="btn-ghost"
-                            onClick={() =>
+                            onClick={async () => {
+                              const { renderHtmlReport } = await import('../../core/htmlReport/render');
                               downloadFile(
                                 `approval-lens-${item.requestId.slice(0, 8)}.html`,
-                                renderHtmlReport(report),
+                                renderHtmlReport(report, locale),
                                 'text/html',
-                              )
-                            }
+                              );
+                            }}
                           >
                             {msg.exportHtml}
                           </button>

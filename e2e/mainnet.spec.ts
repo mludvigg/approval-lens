@@ -617,3 +617,46 @@ for (const locale of ['en', 'pt-BR', 'es']) {
     });
   }
 }
+
+test('HTML exports use the active locale and keep pending review separate from history', async () => {
+  await context.serviceWorkers()[0].evaluate(async () => {
+    await chrome.storage.local.set({approvalLensSettings:{
+      locale:'pt-BR',mainnetOnboardingCompleted:true,enabled:true,
+      rpcEnrichmentEnabled:false,abiLookupEnabled:false,
+    }});
+  });
+  const { review, outcome } = await startRequest('eth_sendTransaction', [
+    { from:account, to:'0x'+'2'.repeat(40), value:'0x38d7ea4c68000' },
+  ]);
+  await review.setViewportSize({width:1080,height:840});
+  const download = async (view:Page, kind:'HTML'|'JSON') => {
+    const event = view.waitForEvent('download');
+    await view.getByRole('button',{name:new RegExp(kind)}).click();
+    const file = await event;
+    const stream = await file.createReadStream();
+    const chunks:Buffer[] = [];
+    for await (const chunk of stream) chunks.push(chunk);
+    return Buffer.concat(chunks).toString('utf8');
+  };
+  const before = await download(review,'HTML');
+  expect(before).toContain('lang="pt-BR"');
+  expect(before).toContain('Sem decisão registrada');
+  expect(before).toContain('0,001');
+  await review.locator('.btn-block-calm').click();
+  expect(await outcome).toBe('4001');
+  const popup = await context.newPage();
+  await popup.goto(base+'/popup.html');
+  const after = await download(popup,'HTML');
+  const json = JSON.parse(await download(popup,'JSON'));
+  expect(json.schema).toBe('approval-lens-report/v1');
+  expect(json.decision).toBe('BLOCK');
+  expect(after).toContain('Bloqueada');
+  for (const html of [before,after]) {
+    expect(html).toContain(json.payloadHash);
+    expect(html).toContain(json.verdict);
+    expect(html).not.toContain(account);
+    expect(html).not.toContain('<script');
+    expect(html).toContain('class="logo"');
+  }
+  expect(await page.evaluate(()=>window.mainnetFixture.forwarded)).toBe(0);
+});

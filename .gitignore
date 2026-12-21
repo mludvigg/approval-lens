@@ -16,3 +16,6 @@ test-results/
 !.env.example
 agents-results/
 .cache/
+
+# Offline HTML review fixtures and browser captures
+/report-previews/

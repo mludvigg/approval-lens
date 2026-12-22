@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.22-mainnet-v5",
+  "version": "2026.12.22-mainnet-v6",
   "description": "Chain-scoped local threat intelligence & known-contract registry bundled with Approval Lens (Mainnet, Base, Arbitrum, OP Mainnet, Polygon PoS, and Sepolia). Test Lab vanity fixtures are explicitly marked isTestFixture: true; community phishing domains live in community-domains.json with license attribution.",
   "maliciousDomains": [
     {
@@ -35,6 +35,22 @@
     }
   ],
   "knownContracts": [
+    {
+      "address": "0x4cD00E387622C35bDDB9b4c962C136462338BC31",
+      "chainIds": [42161],
+      "name": "Relay Depository (Arbitrum One)",
+      "role": "relay_depository",
+      "verifiedSource": "Sourcify 42161, exact_match 32672682",
+      "note": "Source-chain deposit contract. Recognition does not verify delivery or the allowance scope."
+    },
+    {
+      "address": "0x4cD00E387622C35bDDB9b4c962C136462338BC31",
+      "chainIds": [1],
+      "name": "Relay Depository (Ethereum)",
+      "role": "relay_depository",
+      "verifiedSource": "Sourcify 1, match 46817264",
+      "note": "Source-chain deposit contract. Recognition does not verify delivery or the allowance scope."
+    },
     {
       "address": "0x000000000022d473030f116ddee9f6b43ac78ba3",
       "chainIds": [1, 10, 137, 8453, 42161, 11155111],

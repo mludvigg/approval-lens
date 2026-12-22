@@ -894,3 +894,58 @@ for (const locale of ['pt-BR', 'en', 'es']) {
     }
   });
 }
+
+import { depositData, relayBatch } from '../tests/round3Fixtures';
+
+for (const locale of ['pt-BR','en','es'] as const) {
+  test('Round 3 • local deposits and 22-byte route suffixes '+locale,async()=>{
+    await context.serviceWorkers()[0].evaluate(async locale=>{
+      await chrome.storage.local.set({approvalLensSettings:{locale,enabled:true,mainnetOnboardingCompleted:true,
+        rpcEnrichmentEnabled:false,abiLookupEnabled:false}});
+    },locale);
+    const popup=await context.newPage();
+    await popup.goto(base+'/popup.html');
+    const requests=[roundSwap('05b',22),roundSwap('05c',22),relayBatch(),relayBatch(depositData().slice(0,-2))];
+    const messages={
+      'pt-BR':['Destinatário final não verificado','Entrega não verificada','mesmo endereço'],
+      en:['Final recipient unverified','Delivery unverified','same address'],
+      es:['Destinatario final sin verificar','Entrega sin verificar','misma dirección'],
+    }[locale];
+    for(const [i,req] of requests.entries()){
+      await page.evaluate(chain=>window.mainnetFixture.setChain(chain),req.chainIdHex!);
+      const {review,outcome}=await startRequest(req.method,req.params);
+      await review.setViewportSize({width:372,height:640});
+      const expected=messages[Math.max(0,i-1)];
+      const lead=review.locator('.intent-block .impact-body');
+      await expect(lead).toContainText(expected);
+      if(i===2) await expect(lead).toContainText(locale==='en'?'1.25 USDC':'1,25 USDC');
+      if(locale==='pt-BR')await expect(lead).toContainText('USDC sem limite');
+      if(i<2)await expect(lead).toContainText(i===0?'TAKE':'UNWRAP_WETH');
+      await expect(review.locator('.btn-block-danger')).toBeInViewport();
+      expect(await review.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+      await review.locator('.btn-block-danger').click();
+      expect(await outcome).toBe('4001');
+      await expect(popup.locator('.history-item')).toHaveCount(i+1);
+      const latest=popup.locator('.history-item').first();
+      const hash=await hashRpcPayload(req.method,req.params);
+      for(const format of ['JSON','HTML']){
+        const event=popup.waitForEvent('download');
+        await latest.getByRole('button',{name:new RegExp(format)}).click();
+        const chunks:Buffer[]=[];
+        for await (const chunk of await (await event).createReadStream()) chunks.push(chunk);
+        const body=Buffer.concat(chunks).toString();
+        expect(body.includes(account.slice(2))).toBe(false);
+        for(const item of [hash,'HIGH_RISK','BLOCK'])expect(body).toContain(item);
+        if(format==='HTML')expect(body).toContain(expected);
+        else {
+          const report=JSON.parse(body);
+          expect(report.resolution).toBe('explicit');
+          expect(report.networkLog.every((e:{status:string})=>e.status==='skipped')).toBe(true);
+          if(i<2)expect(report.decoded.subActions.at(-1).trailingBytes).toBe(22);
+          if(i===3)expect(report.decoded.subActions[1].kind).toBe('UNKNOWN_CALLDATA');
+        }
+      }
+    }
+    expect(await page.evaluate(()=>window.mainnetFixture.forwarded)).toBe(0);
+  });
+}

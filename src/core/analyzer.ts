@@ -689,10 +689,10 @@ export async function analyzeRequest(
       findings.push({
         id: 'OPAQUE_CALLDATA',
         severity: 'MEDIUM',
-        title: 'No verified ABI matched function selector',
-        explanation: `Selector ${act.selector ?? '(none)'} did not match any verified ABI definition. Approval Lens refuses to guess unverified contract logic.${nestedNote}`,
+        title: 'Contract call could not be verified',
+        explanation: `The selector ${act.selector ?? '(none)'} alone does not establish what this call would do.${nestedNote ? ' This call is part of a batch.' : ''}`,
         source: 'local_decoder',
-        details: { selector: act.selector ?? null },
+        details: { selector: act.selector ?? null, ...(nestedNote ? { inBatch:true } : {}) },
       });
     }
 

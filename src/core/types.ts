@@ -143,6 +143,8 @@ export interface DecodedAction {
   abiSource?: 'local' | 'sourcify_exact' | 'sourcify_partial' | 'fourbyte_unverified';
   contractName?: string;
   protocolName?: string;
+  /** Source-chain deposit credit. Never a destination recipient. */
+  depositor?: string;
   isPartialDecode?: boolean;
   commandCount?: number;
   inputCount?: number;

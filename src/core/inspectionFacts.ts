@@ -10,11 +10,38 @@ const words = (q:ReturnType<Model['quantity']>) => [q.value,q.unit].filter(Boole
 export const isRevoke = (a:DecodedAction) => a.kind==='ERC20_APPROVE' && a.amountRaw==='0' &&
   a.allowanceScope!=='time_bounded_permit2';
 
+function shortAccount(address: string, m:Model) {
+  return address.replace(/^0x([a-f\d]{4})[a-f\d]{32}([a-f\d]{4})$/i,'0x$1…$2')
+    .replace('(redacted)','('+m.t('redacted')+')');
+}
+
+/** Preserve call order. A shared target alone is not evidence of a deposit. */
+export function depositFacts(m: Model): string[] {
+  const root = m.actions[0];
+  const calls = root.kind==='MULTICALL' ? root.subActions ?? [] : [root];
+  const lines:string[] = [];
+  for (const [i,call] of calls.entries()) {
+    const grant = calls[i-1];
+    if (call.kind==='UNKNOWN_CALLDATA' && grant?.kind==='ERC20_APPROVE' &&
+        grant.amountRaw && grant.amountRaw!=='0' && grant.spender && /^0x[a-f0-9]{40}$/i.test(grant.spender) &&
+        grant.spender.toLowerCase()===call.targetContract?.toLowerCase()) {
+      lines.push(shortAccount(grant.spender,m)+' · '+m.t('sameSpender'));
+    }
+    if (call.depositor && call.functionName==='RelayDepository.depositErc20') {
+      const depositor = /^0x0{40}$/i.test(call.depositor) ? 'msg.sender' : shortAccount(call.depositor,m);
+      lines.push(m.t('relayDeposit')+' · '+words(m.amount(call))+' · '+m.t('depositor')+' · '+depositor,
+        m.t('relayScope'));
+    }
+  }
+  return lines;
+}
+
 export function actionFacts(m:Model, locale:Locale, a=m.actions[0]):string[] {
   const l=language(locale), t=m.t;
   const eth=(raw?:string)=>words(m.quantity(raw,undefined,true));
   const addr=(s?:string)=>s && /^0x[0-9a-f]{40}$/i.test(s) ? s.slice(0,6)+'…'+s.slice(-4) :
     s?.replace('(redacted)','('+t('redacted')+')') ?? t('unknown');
+  if (a.kind==='MULTICALL' || a.depositor) return depositFacts(m);
   if (isRevoke(a)) return [l('If confirmed successfully, this transaction resets this address’s allowance to zero.',
     'Se confirmada com sucesso, esta transação zera a permissão desse endereço.',
     'Si se confirma con éxito, esta transacción pone a cero el permiso de esta dirección.')];
@@ -78,8 +105,9 @@ export function operationFacts(m:Model,locale:Locale) {
         a.subActions?.some(s=>exactOut(s)||s.subActions?.some(exactOut)));
       parts.push((exact?t('exact'):t('min'))+' · '+words(m.quantity(a.minOutputRaw,a.outputTokenAddress,a.minOutputIsNative)));
     }
-    if (a.recipientRole || a.recipient || (route && !a.bridgeDetails)) parts.push(t('recipient')+' · '+
-      (a.recipientRole==='router'?'Universal Router':a.recipient??t('unknown')));
+    if (a.recipientRole || a.recipient) parts.push(t('recipient')+' · '+
+      (a.recipientRole==='router'?'Universal Router':a.recipient ? shortAccount(a.recipient,m) : t('unknown')));
+    else if (route && !a.subActions?.some(s=>s.bridgeDetails)) parts.push(t('finalRecipientUnknown'));
     if (route && !a.subActions?.some(s=>s.bridgeDetails) && !a.outputTokenAddress && !a.minOutputIsNative)
       parts.push(l('Final output unverified','Saída final não verificada','Salida final sin verificar'));
     if (a.unsupportedCommands?.length) parts.push(t('unsupportedCommands')+' · '+a.unsupportedCommands.join(', '));
@@ -145,9 +173,9 @@ export function tradeFacts(m:Model,route:DecodedAction):string {
     if (swap && step.recipientRole==='router' && m.quantity('0',step.outputTokenAddress).unit==='WETH')
       lines.push(t('intermediate')+' · WETH');
   }
-  if (!route.recipient && !legs.some(a=>a.functionName==='TAKE'||a.functionName==='UNWRAP_WETH')) lines.push(t('finalUnknown'));
+  if (!route.recipient) lines.push(t('finalRecipientUnknown'), t('finalUnknown'));
   lines.push(t('noOutcome'));
-  return lines.join(' · ');
+  return lines.map(line=>line.replace(/\.+$/, '')).join(' · ')+'.';
 }
 
 export function inspectionLimit(item:string,m:Model,locale:Locale):string|undefined {

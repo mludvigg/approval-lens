@@ -47,6 +47,7 @@ function sensitiveAddressPattern(result: InspectionResult): RegExp | undefined {
   };
   const visit = (action: DecodedAction) => {
     add(action.owner);
+    if (action.depositor && !/^0x0{40}$/i.test(action.depositor)) add(action.depositor);
     action.subActions?.forEach(visit);
   };
   add(result.request.account);

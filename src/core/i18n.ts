@@ -1900,6 +1900,8 @@ export function localizeFinding(
           desc = `Contrato relayer/liquidação reconhecido localmente (${cName}). Confira sempre os valores e permissões concedidas.`;
         } else if (cRole === 'liquid_staking') {
           desc = `Contrato oficial de liquid staking reconhecido localmente (${cName}).`;
+        } else if (cRole === 'relay_depository') {
+          desc = 'Contrato de depósito na rede de origem. O reconhecimento não confirma a entrega.';
         } else if (cRole === 'bridge_inbox') {
           desc = `Contrato oficial de ponte cross-chain reconhecido localmente (${cName}).`;
         }
@@ -2101,8 +2103,8 @@ export function localizeFinding(
         };
       case 'OPAQUE_CALLDATA':
         return {
-          title: 'Nenhuma ABI verificada correspondeu ao seletor',
-          explanation: `O seletor ${d.selector ?? '(nenhum)'} não correspondeu a nenhuma definição de ABI verificada. O Approval Lens recusa adivinhar o comportamento do contrato.`,
+          title: 'Não foi possível verificar a chamada',
+          explanation: `O seletor ${d.selector ?? '(nenhum)'}, por si só, não confirma o efeito desta chamada.${d.inBatch?' Esta chamada faz parte de um lote.':''}`,
         };
       case 'EOA_SPENDER_DETECTED':
         return {
@@ -2252,6 +2254,8 @@ export function localizeFinding(
         desc = `Contrato relayer/liquidación reconocido localmente (${cName}). Verifica siempre los montos y permisos otorgados.`;
       } else if (cRole === 'liquid_staking') {
         desc = `Contrato oficial de liquid staking reconocido localmente (${cName}).`;
+      } else if (cRole === 'relay_depository') {
+        desc = 'Contrato de depósito en la red de origen. El reconocimiento no confirma la entrega.';
       } else if (cRole === 'bridge_inbox') {
         desc = `Contrato oficial de puente cross-chain reconocido localmente (${cName}).`;
       }
@@ -2453,8 +2457,8 @@ export function localizeFinding(
       };
     case 'OPAQUE_CALLDATA':
       return {
-        title: 'Ninguna ABI verificada coincidió con el selector',
-        explanation: `El selector ${d.selector ?? '(ninguno)'} no coincidió con ninguna definición de ABI verificada. Approval Lens se niega a adivinar la lógica del contrato.`,
+        title: 'No se pudo verificar la llamada',
+        explanation: `El selector ${d.selector ?? '(ninguno)'} por sí solo no confirma el efecto de esta llamada.${d.inBatch?' Esta llamada forma parte de un lote.':''}`,
       };
     case 'EOA_SPENDER_DETECTED':
       return {
@@ -2742,13 +2746,13 @@ export function localizeActionSummary(
     }
     if (isPermit2Scope) {
       const until = formatPermit2Expiration(action.deadline, locale);
-      if (locale === 'pt-BR') return `Permissão Permit2${action.isUnlimited ? ' ILIMITADA' : ''} de ${tokenLabel} para ${spenderLabel} · Validade: ${until}`;
+      if (locale === 'pt-BR') return `Permissão Permit2 de ${tokenLabel}${action.isUnlimited ? ' sem limite' : ''} para ${spenderLabel} · Validade até ${until}`;
       if (locale === 'es') return `Permiso Permit2${action.isUnlimited ? ' ILIMITADO' : ''} de ${tokenLabel} para ${spenderLabel} · Vencimiento: ${until}`;
       return `${action.isUnlimited ? 'UNLIMITED ' : ''}Permit2 allowance of ${tokenLabel} for ${spenderLabel} · Expiration: ${until}`;
     }
     if (locale === 'pt-BR') {
       return action.isUnlimited
-        ? `Conceder aprovação ERC-20 ILIMITADA de ${tokenLabel} para ${spenderLabel} (até revogar)`
+        ? `Conceder aprovação ERC-20 de ${tokenLabel} sem limite para ${spenderLabel} (até revogar)`
         : `Aprovar gasto de ${tokenLabel} para ${spenderLabel} (até esgotar o limite, alterar ou revogar)`;
     }
     if (locale === 'es') {
@@ -2862,6 +2866,12 @@ export function localizeActionSummary(
         : `Revocar acceso a colección NFT (${shortAddr(action.targetContract)}) a ${opLabel}`;
     }
     return action.summary;
+  }
+
+  if (action.depositor && action.functionName==='RelayDepository.depositErc20') {
+    const meta = knownLookup?.(action.tokenAddress);
+    const amount = formatTokenAmount(action.amountRaw,meta?.decimals,meta?.symbol,false,false,locale);
+    return (locale==='pt-BR'?'Depósito solicitado na Relay':locale==='es'?'Depósito solicitado en Relay':'Requested Relay deposit')+' · '+amount;
   }
 
   if (action.kind === 'UNKNOWN_CALLDATA') {

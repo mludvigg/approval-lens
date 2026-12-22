@@ -38,7 +38,7 @@ export function batchRequest() {
   }];
   return req;
 }
-export async function sampleReports(postQA=false,round2=false) {
+export async function sampleReports(postQA=false,round2=false,round3=false) {
   const permit = fixture('CAL-AAVE-PERMIT');
   permit.origin = 'https://app.aave.com';
   const staking = fixture('CAL-LIDO');
@@ -59,6 +59,11 @@ export async function sampleReports(postQA=false,round2=false) {
     const cowPermit = () => ({...fixture('CAL-COW-PERMIT'), origin:'https://swap.cow.fi'});
     if (round2) {
       const {roundSwap,roundOrder}=await import('./round2Fixtures');
+      if (round3) {
+        const {relayBatch,depositData}=await import('./round3Fixtures');
+        cases.push(['v4-22',roundSwap('05b',22),'BLOCK'], ['v3-22',roundSwap('05c',22),'BLOCK'],
+          ['relay',relayBatch(),'BLOCK'], ['relay-partial',relayBatch(depositData().slice(0,-2)),'BLOCK']);
+      }
       const limited=cowPermit();
       (limited.params[1] as {message:{value:string}}).message.value='202821';
       Object.assign(staking.params[0] as object,{value:'0x'+(150000000000000n).toString(16)});
@@ -83,7 +88,7 @@ export async function sampleReports(postQA=false,round2=false) {
   }
   return Promise.all(cases.map(async ([name,req,decision])=>{
     req.payloadHash = await hashRpcPayload(req.method,req.params);
-    const result = await analyzeRequest(req,{nowMs:Date.parse(req.createdAt),rpcEnrichmentEnabled:name==='aave'||name==='revoke',fetchImpl:name==='revoke'?allowanceRpc:rpc});
+    const result = await analyzeRequest(req,{nowMs:Date.parse(req.createdAt),rpcEnrichmentEnabled:!round3 && (name==='aave'||name==='revoke'),abiLookupEnabled:false,fetchImpl:name==='revoke'?allowanceRpc:rpc});
     return {name,report:buildSanitizedReport(result,decision)};
   }));
 }

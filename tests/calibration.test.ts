@@ -279,7 +279,7 @@ describe('Risk Calibration & Alert Fatigue Prevention', () => {
       'até revogar',
     );
     expect(localizeActionSummary(subs[1], 'pt-BR', (a) => lookupKnownContract(a, 42161))).toContain(
-      'Permit2 ILIMITADA',
+      'Permit2 de USDC sem limite',
     );
     expect(localizeActionSummary(subs[2], 'pt-BR', (a) => lookupKnownContract(a, 42161))).toContain(
       'rota interna não decodificada',

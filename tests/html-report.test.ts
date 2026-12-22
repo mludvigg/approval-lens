@@ -81,10 +81,10 @@ describe('Offline report contract',()=>{
     expect(one).toContain('02/01/2030');
     expect(one).toContain(first.spender);
     expect(one).not.toContain(second.spender);
-    expect(two).toContain('Ilimitado WETH');
+    expect(two).toContain('WETH sem limite');
     expect(two).toContain('04/01/2030');
     expect(two).toContain(second.spender);
-    expect(html).not.toContain('Ilimitado USDC');
+    expect(html).not.toContain('USDC sem limite');
     const nested = renderHtmlReport({...report,decoded:{kind:'MULTICALL',summary:'batch',subActions:[report.decoded]}});
     for(const item of [first,second]) for(const key of ['tokenAddress','spender','amountRaw','deadline','sigDeadline'] as const)
       expect(nested).toContain(item[key]);

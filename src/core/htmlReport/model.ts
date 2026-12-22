@@ -66,6 +66,7 @@ export function reportModel(report: Pick<SanitizedReport,'decoded'|'onChain'|'ch
     const decimals = isNative ? 18 : meta?.decimals ?? (direct ? onChain.tokenDecimals : undefined);
     const symbol = isNative ? native : meta?.symbol ?? (direct ? onChain.tokenSymbol : undefined);
     const unit = typeof symbol === 'string' ? symbol : '';
+    if (unlimited && locale==='pt-BR' && unit) return { value: unit+' sem limite', unit:'' };
     if (unlimited) return { value: t('unlimited'), unit };
     if (!raw || !/^\d+$/.test(raw)) return { value: t('unknown'), unit };
     if (typeof decimals !== 'number' || !Number.isInteger(decimals) || decimals < 0 || decimals > 255) {
@@ -108,7 +109,7 @@ export function reportModel(report: Pick<SanitizedReport,'decoded'|'onChain'|'ch
   const focus = root.kind === 'PROTOCOL_CALL' ? bridge ?? trade ?? root : root;
   const [title, art] = category(focus);
   const icon: Illustration = report.verdict === 'KNOWN_MALICIOUS' ? 'danger' :
-    art === 'permission' && amount(root).unit === 'USDC' ? 'usdc' : art;
+    art === 'permission' && quantity(root.amountRaw,root.tokenAddress).unit === 'USDC' ? 'usdc' : art;
   const children = actions.slice(1);
   const unknownBatch = actions.some(a => (batchTransfer(a) && (!a.subActions?.length || a.isPartialDecode)) ||
     (a.kind === 'PERMIT2_BATCH' && (!a.subActions?.length ||

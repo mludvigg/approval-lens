@@ -40,10 +40,10 @@ describe('Founder QA with offline inputs',()=>{
       expect(r.assessment?.exposure.tokenSymbol).toBeUndefined();
       expect(summary(r,'pt-BR')).toContain('1,2 USDC');
       expect(summary(r,'pt-BR')).toContain('uso único');
-      expect(html(r)).not.toContain('Ilimitado USDC');
+      expect(html(r)).not.toContain('USDC sem limite');
       if(list.length===2) {
         expect(focal(r).value).toMatch(/Unlimited WETH/i);
-        expect(html(r)).toContain('Ilimitado WETH');
+        expect(html(r)).toContain('WETH sem limite');
       }else expect(html(r)).toContain('987654321');
       expect(JSON.stringify(buildSanitizedReport(r))).not.toContain(owner);
     });
@@ -53,7 +53,7 @@ describe('Founder QA with offline inputs',()=>{
     expect(r.decoded.isPartialDecode).toBe(true);
     expect(r.verdict).toBe('HIGH_RISK');
     expect(r.findings.some(f=>f.id==='PERMIT2_UNLIMITED')).toBe(true);
-    expect(html(r)).toContain('Ilimitado WETH');
+    expect(html(r)).toContain('WETH sem limite');
   });
   for(const arb of [true,false])for(const three of [true,false]){
     it(`keeps the real chain and grant count arb=${arb} three=${three}`,async()=>{

@@ -6,16 +6,17 @@ import { strict as assert } from 'node:assert';
 import { createServer } from 'vite';
 import { chromium } from '@playwright/test';
 
-const round2=process.argv.includes('--round-2');
+const round3=process.argv.includes('--round-3');
+const round2=round3||process.argv.includes('--round-2');
 const postQA=round2||process.argv.includes('--post-qa');
-const out = fileURLToPath(new URL(round2?'../report-previews/round-2-synthetic/':postQA?'../report-previews/qa-synthetic/':'../report-previews/', import.meta.url));
+const out = fileURLToPath(new URL(round3?'../report-previews/round-3-synthetic/':round2?'../report-previews/round-2-synthetic/':postQA?'../report-previews/qa-synthetic/':'../report-previews/', import.meta.url));
 const vite = await createServer({ server:{middlewareMode:true,hmr:false},appType:'custom',envFile:false });
 const check = process.argv.includes('--check');
 let browser;
 try {
   const {sampleReports} = await vite.ssrLoadModule('/tests/htmlReportFixtures.ts');
   const {renderHtmlReport} = await vite.ssrLoadModule('/src/core/report.ts');
-  const samples = await sampleReports(postQA,round2);
+  const samples = await sampleReports(postQA,round2,round3);
   const {signers} = await vite.ssrLoadModule('/tests/messageFixtures.ts');
   if (check) browser = await chromium.launch({headless:true});
   await Promise.all(['pt-BR','en','es'].map(async locale => {
@@ -27,6 +28,7 @@ try {
       if (check) {
         for(const field of [report.origin,report.method,report.verdict,report.payloadHash,report.chainIdHex,report.decision])
           if (field) assert.ok(html.includes(field),name+' '+field);
+        if (round3) assert.ok(report.networkLog.every(entry=>entry.status==='skipped'));
         const verifyAction = action => {
           for(const key of ['tokenAddress','spender','amountRaw','minOutputRaw','deadline','sigDeadline','allowanceScope','targetContract'])
             if(action[key]) assert.ok(html.includes(action[key]),name+' '+key);
@@ -101,6 +103,13 @@ try {
     'cow-eth':'CoW · Ordem em ETH','cow-capped':'CoW · 1,2 USDC','cow-unlimited':'CoW · Permissão ilimitada',
     'v4-partial':'Uniswap V4 · 3 ações não verificadas','v4-unwrap':'Uniswap V4 · Etapa em WETH e saída declarada em ETH',
   });
+  if (round3) Object.assign(labels,{
+    revoke:'Revoke · Pedido de zero sem consulta RPC',
+    'v4-22':'Ethereum · V4 e sufixo sintético de 22 bytes',
+    'v3-22':'Arbitrum · V3 e sufixo sintético de 22 bytes',
+    'relay':'Arbitrum · Aprovação e depósito sintético de 1,25 USDC na Relay',
+    'relay-partial':'Arbitrum · Mesmo autorizado e dados incompletos',
+  });
   const rows = Object.entries(labels).map(([name,label])=>`<article>
     <strong>${label}</strong><nav aria-label="${label}">
       <a href="pt-BR/${name}.html">PT-BR</a><a href="en/${name}.html">EN</a><a href="es/${name}.html">ES</a>
@@ -121,7 +130,7 @@ try {
     footer{border-top:1px solid var(--edge);padding-top:16px;color:var(--sub);font-size:13px}
     @media(max-width:680px){main{margin:0;border:0;border-radius:0}article{align-items:flex-start;flex-direction:column}}
     </style></head><body><main>${icons.logo}<h1>Prévias dos relatórios</h1>
-    <p>${samples.length} cenários de teste com dados sintéticos e respostas RPC simuladas. Nenhuma carteira real foi usada. O exemplo malicioso usa um endereço de teste.</p>
+    <p>${samples.length} cenários de teste com dados sintéticos ${round3?'sem consultas externas':'e respostas RPC simuladas'}. Nenhuma carteira real foi usada. O exemplo malicioso usa um endereço de teste.</p>
     ${rows.join('')}<footer>Escolha o idioma para abrir o HTML. Use o controle no cabeçalho para alternar entre os temas. Os arquivos JSON correspondem aos mesmos dados sanitizados.</footer>
     </main></body></html>`);
   console.log(out);

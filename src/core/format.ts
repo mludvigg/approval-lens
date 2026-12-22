@@ -1,4 +1,4 @@
-import { actionFacts, isRevoke, tradeFacts, viewModel } from './inspectionFacts';
+import { actionFacts, depositFacts, isRevoke, tradeFacts, viewModel } from './inspectionFacts';
 import { batchTransfer } from './htmlReport/model';
 import { formatUnits } from 'viem';
 import { isUnlimitedAmount, shortAddr } from './decoders/calldata';
@@ -265,7 +265,7 @@ export function buildPlainEnglishSummary(
   locale: Locale = 'en',
 ): string {
   const { decoded, onChain } = result;
-  if (batchTransfer(decoded) || decoded.orderDetails || decoded.functionName === 'stETH.submit(address)' || isRevoke(decoded))
+  if (decoded.depositor || batchTransfer(decoded) || decoded.orderDetails || decoded.functionName === 'stETH.submit(address)' || isRevoke(decoded))
     return actionFacts(viewModel(result,locale),locale).join(' · ');
   const msg = getMessages(locale);
   const symbol = onChain.tokenSymbol;
@@ -1055,7 +1055,7 @@ export function buildCompactReviewLead(
   locale: Locale = 'en',
 ): string {
   const { decoded, verdict } = result;
-  if (decoded.orderDetails || isRevoke(decoded) || batchTransfer(decoded) || decoded.functionName === 'stETH.submit(address)')
+  if (decoded.depositor || decoded.orderDetails || isRevoke(decoded) || batchTransfer(decoded) || decoded.functionName === 'stETH.submit(address)')
     return buildPlainEnglishSummary(result,locale);
 
   if (
@@ -1074,7 +1074,9 @@ export function buildCompactReviewLead(
     const limitation = routeLimitations(decoded, locale);
     const model = viewModel(result,locale);
     const swaps = actions.map(a=>tradeFacts(model,a)).filter(Boolean);
-    if (scope || limitation || swaps.length) return [scope && scope + '.', ...swaps, limitation].filter(Boolean).join(' ');
+    const deposits = depositFacts(model);
+    if (scope || limitation || swaps.length || deposits.length)
+      return [scope && scope.replace(/\.+$/, '') + '.', ...deposits, ...swaps, limitation].filter(Boolean).join(' ');
     return buildPlainEnglishSummary(result, locale);
   }
 

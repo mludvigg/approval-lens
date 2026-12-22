@@ -12,6 +12,26 @@ const MAX_MULTICALL_DEPTH = 3;
 // >= 2^255 is treated as effectively unlimited for ERC-20 uint256 allowances
 export const UNLIMITED_UINT256_THRESHOLD = 1n << 255n;
 
+// Only the four-argument overload has an explicit amount. See QA_RODADA_3_2026-12-22.md.
+const RELAY_ABI = parseAbi(['function depositErc20(address depositor,address token,uint256 amount,bytes32 id)']);
+
+function relayDeposit(data: Hex, target: string, chainId?: number): DecodedAction | undefined {
+  if (data.length !== 10 + 64 * 4 || (chainId !== 1 && chainId !== 42161) ||
+      lookupKnownContract(target, chainId)?.role !== 'relay_depository') return;
+  try {
+    const { args } = decodeFunctionData({abi: RELAY_ABI, data});
+    const [depositor, token, amount] = args;
+    if (token === ZERO_ADDRESS || encodeFunctionData({abi: RELAY_ABI, functionName:'depositErc20', args}) !== data.toLowerCase()) return;
+    // The opaque id contains no locally verifiable destination. Do not export it.
+    return {
+      kind:'PROTOCOL_CALL', protocolName:'Relay', functionName:'RelayDepository.depositErc20',
+      selector:'0xe8017952', targetContract:target, tokenAddress:token, amountRaw:String(amount),
+      depositor, abiSource:'local', isPartialDecode:true,
+      summary:'Relay ERC-20 deposit request on the source network. Destination and delivery unverified.',
+    };
+  } catch { return; }
+}
+
 const KNOWN_ABI = parseAbi([
   // ERC-20
   'function approve(address spender, uint256 amount)',
@@ -312,6 +332,8 @@ export function decodeWalletSendCalls(
         from: call.from ?? owner,
       },
       effectiveChainId,
+      (payload.chainId === undefined || batchChainIdNum === effectiveChainId) &&
+        (fallbackChainId === undefined || fallbackChainId === effectiveChainId),
     ),
   );
   if (batchAuth.is7702) {
@@ -347,7 +369,7 @@ export function decodeWalletSendCalls(
   };
 }
 
-export function decodeTransaction(tx: TxLike, chainId?: number): DecodedAction {
+export function decodeTransaction(tx: TxLike, chainId?: number, consistentNetwork = true): DecodedAction {
   const data = tx.data ?? tx.input ?? '0x';
   const target =
     typeof tx.to === 'string' && tx.to.trim().length > 0 ? tx.to.trim() : undefined;
@@ -415,7 +437,13 @@ export function decodeTransaction(tx: TxLike, chainId?: number): DecodedAction {
     };
   }
 
-  const decoded = decodeCalldata(data, target, 0, owner, chainId);
+  // Restrict attribution to direct, nonpayable calls with consistent chain evidence.
+  const deposit = consistentNetwork && target && isHexString(data) && data.slice(0,10).toLowerCase()==='0xe8017952' &&
+    (tx.chainId === undefined || (/^(0x[0-9a-f]+|[0-9]+)$/i.test(String(tx.chainId)) && Number(tx.chainId) === chainId)) &&
+    (tx.value === undefined || /^(0x)?0+$/i.test(String(tx.value))) &&
+    (tx.input === undefined || tx.input === data)
+    ? relayDeposit(data, target, chainId) : undefined;
+  const decoded = deposit ?? decodeCalldata(data, target, 0, owner, chainId);
   if (valBigInt > 0n || owner) {
     return {
       ...decoded,

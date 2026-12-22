@@ -54,7 +54,7 @@ function panel(r: SanitizedReport, m: Model) {
       ? {value:t('unknown'),unit:t('unavailable')} : quantity(current,a.tokenAddress,false,current===String((1n<<256n)-1n));
     const limit = amount(a);
     const requested = measure(t('requested'), a.approved === false && a.amountRaw!=='0' ? {value:t('revoke')} :
-      a.isUnlimited && m.locale==='pt-BR' && limit.unit ? {value:limit.unit+' sem limite'} : limit);
+      limit);
     main = a.kind === 'PERMIT2_SINGLE' || a.allowanceScope === 'time_bounded_permit2'
       ? requested : pair(measure(t('current'), observed), requested);
   } else if (a.kind === 'NFT_SET_APPROVAL_FOR_ALL') {
@@ -116,6 +116,7 @@ function operations(m: Model) {
     if (a.spender || allowance(a)) item('spender',a.spender && m.name(a.spender)!==a.spender
       ? m.name(a.spender)+' · '+a.spender : a.spender);
     if (a.recipient) item('recipient',a.recipient);
+    if (a.depositor) item('depositor',/^0x0{40}$/i.test(a.depositor)?'msg.sender':a.depositor.replace('(redacted)','('+t('redacted')+')'));
     if ((a.allowanceScope === 'time_bounded_permit2' && a.kind !== 'PERMIT2_BATCH') || a.kind === 'PERMIT2_SINGLE') item('expiry',m.expiry(a.deadline));
     if (a.sigDeadline) item('sigDeadline',m.date(a.sigDeadline));
     if (a.kind === 'ERC20_APPROVE' && a.allowanceScope === 'persistent_erc20' && !revoked(a)) item('expiry',t('noExpiry'));
@@ -201,6 +202,7 @@ function fields(m:Model, data:object, action?:Action):string {
       return row(m.t('expiry'),m.t('noExpiry'));
     if (key==='decodedArgs' && Array.isArray(value)) return value.map((arg,i)=>
       row(m.t('arg')+' '+(i+1)+' · '+arg.name,arg.type+' · '+arg.value)).join('');
+    if (key==='recipient' && !value && action?.functionName?.startsWith('UniversalRouter.execute')) return '';
     if (key==='parameterStatus') return row(m.t(key),m.t(value==='decoded'?'parametersRead':'parametersPartial'));
     if (key==='rawPreview' && action?.kind==='UNKNOWN_CALLDATA') return '';
     if (value === undefined || key === 'subActions' || key === 'summary' ||
@@ -297,7 +299,10 @@ function evidence(r:SanitizedReport,m:Model,locale:Locale) {
     ${row(t('confidence'),r.assessment?.confidence.classification ?? t('unknown'))}
     ${row(t('registry'),r.reputationVersion)}${row('SHA-256',r.payloadHash)}${row('Build',r.buildId)}${row(t('inspectedAt'),r.inspectedAt)}${row(t('gasLimit'),r.gasLimit)}${row(t('generated'),r.generatedAt)}${row(t('schema'),r.schema)}</dl>`;
   function record(a:Action,path=''):string {
-    return `<h3>${path} ${e(t(m.category(a)[0]))}</h3><dl>${fields(m,a,a)}</dl>`+
+    const missing = a.functionName?.startsWith('UniversalRouter.execute') && !a.recipient &&
+      !a.subActions?.some(step=>step.bridgeDetails);
+    const recipient = missing ? row(t('recipient'),t('finalRecipientUnknown')) : '';
+    return `<h3>${path} ${e(t(m.category(a)[0]))}</h3><dl>${fields(m,a,a)}${recipient}</dl>`+
       (a.subActions??[]).map((sub,i)=>record(sub,path+(i+1)+'.')).join('');
   }
   const actions=record(r.decoded);

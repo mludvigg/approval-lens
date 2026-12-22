@@ -88,6 +88,10 @@ export type BackgroundMessage =
       decision: UserDecision;
     }
   | {
+      type: 'FOCUS_REVIEW';
+      requestId: string;
+    }
+  | {
       type: 'GET_STATE';
     }
   | {

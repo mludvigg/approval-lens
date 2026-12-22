@@ -726,6 +726,23 @@ describe('Restricted build boundaries', () => {
     expect(isPrivilegedExtensionPageSender({ id, origin: 'https://example.org', url: origin + '/popup.html' }, id)).toBe(false);
   });
 
+  it('records one expiry when a suspended worker wakes to a stale pending request', async () => {
+    const storage = createMemorySessionStorage();
+    const result = await analyzeRequest(buildReq('eth_sendTransaction', [tx]));
+    const binding = { requestId: 'cold', senderOrigin: result.request.origin, tabId: 42 };
+    await new PendingSessionStore(storage).createPending({
+      ...binding, result, payloadHash: 'b'.repeat(64), nowMs: 1000,
+    });
+    const events: string[] = [];
+    const store = new PendingSessionStore(storage, false, async (_, __, decision, reason) => {
+      events.push(decision + '/' + reason);
+    });
+    const reconnect = () => store.awaitDecision({...binding, nowMs: 301000, isWindowOpen: async () => true});
+    expect((await reconnect()).decision).toBe('BLOCK');
+    expect((await reconnect()).decision).toBe('BLOCK');
+    expect(events).toEqual(['BLOCK/expired']);
+  });
+
   it('blocks at the exact deadline on submit, recovery and pending reads', async () => {
     const store = new PendingSessionStore(createMemorySessionStorage());
     const result = await analyzeRequest(buildReq('eth_sendTransaction', [tx]));

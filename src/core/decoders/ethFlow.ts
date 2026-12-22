@@ -2,11 +2,11 @@ import { decodeFunctionData, encodeFunctionData, parseAbi, type Hex } from 'viem
 import type { DecodedAction } from '../types';
 
 // Ethereum production deployment and EthFlowOrder.Data, see docs/POST_HTML_QA_2026-12-21.md.
-const contract = '0xba3cb449bd2b4adddbc894d8697f5170800eadec';
+import { lookupKnownContract } from '../reputation';
 const abi = parseAbi(['function createOrder((address buyToken,address receiver,uint256 sellAmount,uint256 buyAmount,bytes32 appData,uint256 feeAmount,uint32 validTo,bool partiallyFillable,int64 quoteId) order) payable returns (bytes32)']);
 
 export function ethFlow(data: Hex, target?: string, chain?: number, owner?: string): DecodedAction | undefined {
-  if (chain !== 1 || target?.toLowerCase() !== contract || data.length !== 10 + 9 * 64) return;
+  if (chain !== 1 || lookupKnownContract(target,chain)?.role !== 'eth_flow' || data.length !== 10 + 9 * 64) return;
   const { args } = decodeFunctionData({ abi, data });
   if (encodeFunctionData({ abi, functionName: 'createOrder', args }) !== data.toLowerCase()) return;
   const [order] = args;

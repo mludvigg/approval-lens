@@ -1,3 +1,4 @@
+import type { ReviewResolution } from '../core/types';
 import type { InspectionResult, InterceptedMethod, UserDecision } from '../core/types';
 import { withinSepoliaPolicy } from '../core/networkPolicy';
 import { INSPECTION_TTL_MS, hashRpcPayload } from '../shared/protocol';
@@ -163,7 +164,8 @@ export class PendingSessionStore {
   private readonly storage: SessionStorageLike;
   private readonly waiters = new Map<string, Array<(outcome: DecisionOutcome) => void>>();
 
-  constructor(storage: SessionStorageLike, private readonly restricted = false) {
+  constructor(storage: SessionStorageLike, private readonly restricted = false,
+    private readonly onResolved?: (id:string,result:InspectionResult,decision:UserDecision,resolution:ReviewResolution)=>Promise<void>) {
     this.storage = storage;
   }
 
@@ -221,6 +223,19 @@ export class PendingSessionStore {
     return session;
   }
 
+  async listPending() {
+    const sessions=await this.storage.getAll();
+    const items:{requestId:string;origin:string;expiresAt:number}[]=[];
+    for(const [key,raw] of Object.entries(sessions)){
+      if (!key.startsWith(PENDING_KEY_PREFIX) || (raw as StoredPendingSession)?.status!=='PENDING') continue;
+      const requestId=key.slice(PENDING_KEY_PREFIX.length);
+      const session=await this.pending(requestId);
+      if (session?.windowId!==undefined) items.push({requestId,origin:session.senderOrigin,
+        expiresAt:session.createdAtMs+INSPECTION_TTL_MS});
+    }
+    return items;
+  }
+
   async getPendingResult(requestId: string, nowMs?: number): Promise<InspectionResult | null> {
     return (await this.pending(requestId, nowMs))?.result ?? null;
   }
@@ -276,6 +291,9 @@ export class PendingSessionStore {
 
     const now = params.nowMs ?? Date.now();
     if (!fresh(session, now)) {
+      if (session.status === 'PENDING') {
+        await this.resolveDecision(params.requestId, 'BLOCK', EXPIRED, now);
+      }
       await this.storage.remove(k).catch(() => {});
       return {
         decision: 'BLOCK',
@@ -315,7 +333,19 @@ export class PendingSessionStore {
     return waiterPromise;
   }
 
-  async resolveDecision(
+  private readonly resolving = new Set<string>();
+
+  async resolveDecision(requestId:string,decision:UserDecision,customReason?:string,nowMs?:number) {
+    if (this.resolving.has(requestId)) return null;
+    this.resolving.add(requestId);
+    try {
+      return await this.finish(requestId,decision,customReason,nowMs);
+    } finally {
+      this.resolving.delete(requestId);
+    }
+  }
+
+  private async finish(
     requestId: string,
     decision: UserDecision,
     customReason?: string,
@@ -342,10 +372,14 @@ export class PendingSessionStore {
       };
     }
 
+    let resolution:ReviewResolution = customReason===EXPIRED?'expired':
+      customReason?.startsWith('Review window closed')?'closed':customReason?'interrupted':'explicit';
     if (!fresh(session, nowMs ?? Date.now())) {
+      resolution='expired';
       decision = 'BLOCK';
       customReason = EXPIRED;
     } else if (this.policyBlocked(session)) {
+      if (decision==='ALLOW') resolution='policy';
       decision = 'BLOCK';
       customReason = 'Closed beta only supports Sepolia requests.';
     }
@@ -377,6 +411,7 @@ export class PendingSessionStore {
       await this.storage.set({ [k]: resolvedSession });
     }
 
+    await this.onResolved?.(requestId,session.result,decision,resolution);
     return {
       result: session.result,
       windowId: session.windowId,

@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.18-mainnet-v4",
+  "version": "2026.12.22-mainnet-v5",
   "description": "Chain-scoped local threat intelligence & known-contract registry bundled with Approval Lens (Mainnet, Base, Arbitrum, OP Mainnet, Polygon PoS, and Sepolia). Test Lab vanity fixtures are explicitly marked isTestFixture: true; community phishing domains live in community-domains.json with license attribution.",
   "maliciousDomains": [
     {
@@ -86,6 +86,14 @@
       "symbol": "wstETH",
       "decimals": 18,
       "note": "Canonical Wrapped Liquid Staked Ether 2.0 (wstETH) contract on Ethereum Mainnet."
+    },
+    {
+      "address": "0xba3cb449bd2b4adddbc894d8697f5170800eadec",
+      "chainIds": [1],
+      "name": "CoW Swap ETH Flow",
+      "role": "eth_flow",
+      "verifiedSource": "https://github.com/cowprotocol/ethflowcontract/blob/main-artifacts/networks.prod.json",
+      "note": "Ethereum ETH order contract. Order execution and receipt are unverified."
     },
     {
       "address": "0x9008d19f58aabd9ed0d60971565aa8510560ab41",

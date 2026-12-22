@@ -114,5 +114,6 @@ export function decodeV4(data:Hex,owner?:string):Action {
   });
   if (count>20) unsupportedCommands.push(`21–${count}`);
   return {kind:'PROTOCOL_CALL',protocolName:'Uniswap v4',functionName:'V4_SWAP',commandOpcode:'0x10',
-    owner,commandCount:count,subActions,unsupportedCommands,isPartialDecode:true,summary:'V4_SWAP'};
+    owner,commandCount:count,subActions,unsupportedCommands,isPartialDecode:true,
+    parameterStatus:unsupportedCommands.length?'unverified':'decoded',summary:'V4_SWAP'};
 }

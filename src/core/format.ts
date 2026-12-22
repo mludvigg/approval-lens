@@ -38,7 +38,7 @@ export function formatTokenAmount(
 ): string {
   const msg = getMessages(locale);
   if (isUnlimited) {
-    const base = `${msg.unlimitedWord}${symbol ? ` ${symbol}` : ''}`;
+    const base = locale==='pt-BR' && symbol ? `${symbol} sem limite` : `${msg.unlimitedWord}${symbol ? ` ${symbol}` : ''}`;
     return includeRaw && raw ? `${base} (raw: ${raw})` : base;
   }
   if (!raw) return '—';
@@ -102,7 +102,8 @@ function formatRelativeDuration(diffSec: bigint, locale: Locale, isPast: boolean
     qty = `${d}d`;
   } else {
     const y = abs / 31536000n;
-    qty = locale === 'en' ? `~${y}y` : locale === 'pt-BR' ? `~${y}a` : `~${y}a`;
+    qty = locale === 'en' ? `about ${y} year${y===1n?'':'s'}` : locale === 'pt-BR' ?
+      `cerca de ${y} ano${y===1n?'':'s'}` : `unos ${y} años`;
   }
 
   if (isPast) {
@@ -289,24 +290,25 @@ export function buildPlainEnglishSummary(
     const submission = decoded.sigDeadline ?? decoded.deadline;
     const date = submission ? formatDeadline(submission, locale) : msg.unknownDurationValue;
     const scope = decoded.isUnlimited ? (symbol ?? 'tokens') : formattedAmt;
+    const duration = actionFacts(viewModel(result,locale),locale)[1];
     const revoked = decoded.approved === false || decoded.amountRaw === '0';
     const timing = `${msg.sigSubmissionDeadlineLabel}: ${date}.`;
     if (locale === 'pt-BR') {
       if (revoked) return `Esta assinatura pode revogar a permissão de ${actor}. ${timing}`;
       return decoded.isUnlimited
-        ? `Esta assinatura pode autorizar ${actor} a gastar ${scope} sem limite. ${timing} Após o envio, a permissão pode incluir saldos futuros, conforme a lógica do contrato, até ser alterada ou revogada.`
-        : `Esta assinatura pode autorizar ${actor} a gastar até ${scope}. ${timing} A permissão não expira automaticamente nessa data. Vale até o uso, alteração ou revogação.`;
+        ? `Esta assinatura pode autorizar ${actor} a gastar ${scope} sem limite. ${timing} ${duration}`
+        : `Esta assinatura pode autorizar ${actor} a gastar até ${scope}. ${timing} A permissão não expira automaticamente nessa data. ${duration}`;
     }
     if (locale === 'es') {
       if (revoked) return `Esta firma puede revocar el permiso de ${actor}. ${timing}`;
       return decoded.isUnlimited
-        ? `Esta firma puede autorizar a ${actor} a gastar ${scope} sin límite. ${timing} Una vez enviada, el permiso puede incluir saldos futuros, según el contrato, hasta que se cambie o revoque.`
-        : `Esta firma puede autorizar a ${actor} a gastar hasta ${scope}. ${timing} El permiso no vence automáticamente en esa fecha. Sigue vigente hasta su uso, cambio o revocación.`;
+        ? `Esta firma puede autorizar a ${actor} a gastar ${scope} sin límite. ${timing} ${duration}`
+        : `Esta firma puede autorizar a ${actor} a gastar hasta ${scope}. ${timing} El permiso no vence automáticamente en esa fecha. ${duration}`;
     }
     if (revoked) return `This signature can revoke the allowance for ${actor}. ${timing}`;
     return decoded.isUnlimited
-      ? `This signature can authorize ${actor} to spend unlimited ${scope}, including future balances where contract behavior permits. ${timing} Once submitted, the allowance can persist until changed or revoked.`
-      : `This signature can authorize ${actor} to spend up to ${scope}. ${timing} The allowance does not automatically expire at that deadline. It lasts until used, changed or revoked.`;
+      ? `This signature can authorize ${actor} to spend unlimited ${scope}, including future balances where contract behavior permits. ${timing} ${duration}`
+      : `This signature can authorize ${actor} to spend up to ${scope}. ${timing} The allowance does not automatically expire at that deadline. ${duration}`;
   }
   const deadlineAlreadyPast = isDeadlineExpired(decoded.deadline);
   const nativeEthClause =
@@ -1072,7 +1074,7 @@ export function buildCompactReviewLead(
     const limitation = routeLimitations(decoded, locale);
     const model = viewModel(result,locale);
     const swaps = actions.map(a=>tradeFacts(model,a)).filter(Boolean);
-    if (scope || limitation || swaps.length) return [scope && scope + '.', ...swaps.filter(s=>!limitation || !s.includes(model.t('unknown'))), limitation].filter(Boolean).join(' ');
+    if (scope || limitation || swaps.length) return [scope && scope + '.', ...swaps, limitation].filter(Boolean).join(' ');
     return buildPlainEnglishSummary(result, locale);
   }
 
@@ -1098,12 +1100,12 @@ export function buildCompactReviewLead(
 
   if (decoded.kind === 'PROTOCOL_CALL' && decoded.functionName?.startsWith('UniversalRouter.execute')) {
     const limits = routeLimitations(decoded, locale);
-    if (limits) return limits;
+    if (limits && !decoded.subActions?.some(a=>a.subActions?.some(s=>s.minOutputRaw!==undefined))) return limits;
     const trade = tradeFacts(viewModel(result,locale),decoded);
-    const scope=locale==='pt-BR'?'Parâmetros da troca lidos localmente. O resultado final não foi simulado.' :
-      locale==='es'?'Parámetros del swap leídos localmente. El resultado final no fue simulado.' :
-      'Declared swap parameters were checked locally. The final swap outcome was not simulated.';
-    return [trade,scope].filter(Boolean).join('. ');
+    const scope=locale==='pt-BR'?'Parâmetros declarados na troca.' :
+      locale==='es'?'Parámetros declarados del swap.' :
+      'Declared swap parameters.';
+    return [limits || scope,trade].filter(Boolean).join(' ');
   }
 
   if (

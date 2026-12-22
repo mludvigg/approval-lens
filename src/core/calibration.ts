@@ -226,13 +226,6 @@ export function buildAssessmentSummary(params: {
         a.isUnlimited &&
         !hasFiniteAllowanceExpiration(a.deadline)),
   );
-  const timeBoundedPermit2Action = permActions.find(
-    (a) =>
-      (a.allowanceScope === 'time_bounded_permit2' ||
-        a.kind === 'PERMIT2_SINGLE' ||
-        a.kind === 'PERMIT2_BATCH') &&
-      hasFiniteAllowanceExpiration(a.deadline),
-  );
   const broadTimeBounded = permActions.find(
     (a) =>
       a.isUnlimited &&
@@ -275,10 +268,6 @@ export function buildAssessmentSummary(params: {
     exposureClass = 'BROAD_PERSISTENT';
     isUnlimited = true;
     isTimeBounded = false;
-    // Preserve Permit2 allowance expiry alongside persistent ERC-20 grant ONLY when both exist in a batch
-    if (timeBoundedPermit2Action?.deadline) {
-      deadline = timeBoundedPermit2Action.deadline;
-    }
     sigDeadline =
       persistentUnlimited.kind === 'EIP2612_PERMIT'
         ? (persistentUnlimited.sigDeadline ?? persistentUnlimited.deadline)
@@ -317,6 +306,9 @@ export function buildAssessmentSummary(params: {
 
   const exposure: ExposureAssessment = {
     classification: exposureClass,
+    grants: decoded.kind==='MULTICALL' ? permActions.filter(a=>!a.subActions?.length).map(
+      ({spender,tokenAddress,amountRaw,deadline,sigDeadline,allowanceScope,isUnlimited})=>
+        ({spender,tokenAddress,amountRaw,deadline,sigDeadline,allowanceScope,isUnlimited})) : undefined,
     isUnlimited,
     isTimeBounded,
     deadline,
@@ -376,6 +368,8 @@ export function buildAssessmentSummary(params: {
   // Never claim "No ongoing allowance" when execution includes unverified or partially decoded commands
   if (exposure.classification === 'NONE' && confidenceClass !== 'DECODED_STATIC') {
     exposure.classification = 'UNCONFIRMED_PARTIAL';
+    delete exposure.hasPersistentApproval;
+    delete exposure.hasPermit2Allowance;
   }
 
   if (!rpcEnabled) {

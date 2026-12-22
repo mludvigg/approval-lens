@@ -55,7 +55,7 @@ describe('Approval Lens v0.2.5 — Local-First Multi-Language (i18n)', () => {
       'Unlimited USDC',
     );
     expect(formatTokenAmount(maxUint256.toString(), 6, 'USDC', true, false, 'pt-BR')).toBe(
-      'Ilimitado USDC',
+      'USDC sem limite',
     );
     expect(formatTokenAmount(maxUint256.toString(), 6, 'USDC', true, false, 'es')).toBe(
       'Ilimitado USDC',

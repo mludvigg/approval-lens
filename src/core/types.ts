@@ -147,6 +147,10 @@ export interface DecodedAction {
   commandCount?: number;
   inputCount?: number;
   commandOpcode?: string;
+  recipientIsAccount?: boolean;
+  parameterStatus?: 'decoded'|'unverified';
+  outerEncoding?: 'canonical' | 'non_canonical';
+  trailingBytes?: number;
   conditional?: boolean;
   recipientRole?: 'sender' | 'router' | 'explicit';
   amountSource?: 'open_delta' | 'contract_balance';
@@ -256,6 +260,7 @@ export interface CounterpartyAssessment {
 }
 
 export interface ExposureAssessment {
+  grants?: Array<Pick<DecodedAction, 'spender'|'tokenAddress'|'amountRaw'|'deadline'|'sigDeadline'|'allowanceScope'|'isUnlimited'>>;
   classification: PermissionExposureClass;
   isUnlimited: boolean;
   isTimeBounded: boolean;
@@ -281,6 +286,7 @@ export interface AssessmentSummary {
 }
 
 export interface InspectionResult {
+  buildId?: string;
   blockedByNetworkPolicy?: boolean;
   policyMode?: 'mainnet' | 'sepolia_closed_beta' | 'dev';
   request: InspectionRequest;
@@ -309,7 +315,10 @@ export interface ExtensionSettings {
 
 export type UserDecision = 'ALLOW' | 'BLOCK';
 
+export type ReviewResolution = 'explicit'|'closed'|'expired'|'interrupted'|'policy';
+
 export interface HistoryRecord {
+  resolution?: ReviewResolution;
   requestId: string;
   timestamp: string;
   origin: string;

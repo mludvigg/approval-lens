@@ -6,17 +6,18 @@ import { strict as assert } from 'node:assert';
 import { createServer } from 'vite';
 import { chromium } from '@playwright/test';
 
-const postQA=process.argv.includes('--post-qa');
-const out = fileURLToPath(new URL(postQA?'../report-previews/qa-synthetic/':'../report-previews/', import.meta.url));
+const round2=process.argv.includes('--round-2');
+const postQA=round2||process.argv.includes('--post-qa');
+const out = fileURLToPath(new URL(round2?'../report-previews/round-2-synthetic/':postQA?'../report-previews/qa-synthetic/':'../report-previews/', import.meta.url));
 const vite = await createServer({ server:{middlewareMode:true,hmr:false},appType:'custom',envFile:false });
 const check = process.argv.includes('--check');
 let browser;
 try {
   const {sampleReports} = await vite.ssrLoadModule('/tests/htmlReportFixtures.ts');
   const {renderHtmlReport} = await vite.ssrLoadModule('/src/core/report.ts');
-  const samples = await sampleReports(postQA);
+  const samples = await sampleReports(postQA,round2);
   if (check) browser = await chromium.launch({headless:true});
-  for (const locale of ['pt-BR','en','es']) {
+  await Promise.all(['pt-BR','en','es'].map(async locale => {
     const folder = join(out,locale);
     await mkdir(folder,{recursive:true});
     for (const {name,report} of samples) {
@@ -71,13 +72,19 @@ try {
       await page.close();
       console.log(locale, name, report.verdict, 'OK');
     }
-  }
+  }));
   const {icons} = await vite.ssrLoadModule('/src/core/htmlReport/art.ts');
   const labels = {
     aave:'Aave · Permissão de 1 USDC', lido:'Lido · Staking de ETH',
     uniswap:'Uniswap · ETH → USDC', unlimited:'Aprovação ilimitada',
     'permit2-batch':'Permit2 · Vários tokens', malicious:'Indicador malicioso', unknown:'Contrato desconhecido',
   };
+  if (round2) Object.assign(labels,{
+    '04a':'CoW · Ordem em ETH com mínimo em USDC','04b':'CoW · Permissão de 0,202821 USDC',
+    '05a':'V4 · ETH → USDC','05b':'V4 · USDC → ETH e duas permissões',
+    '05c':'Arbitrum · V3 e UNWRAP_WETH','06a':'Arbitrum · V3, UNWRAP_WETH e SWEEP',
+    '07':'Chamada desconhecida com ETH e conta mascarada',
+  });
   if (postQA) Object.assign(labels,{
     revoke:'Revoke · 66 → 0 USDC (pedido bloqueado)', 'eth-batch':'Ethereum · 3 chamadas',
     'arb-batch':'Arbitrum One · 2 chamadas','signature-transfer':'Permit2 · Transferência única de USDC e WETH',

@@ -1,4 +1,4 @@
-import { actionFacts, auditFacts, isRevoke, operationFacts, viewModel } from '../../core/inspectionFacts';
+import { actionFacts, auditFacts, isRevoke, operationFacts, inspectionLimit, tradeFacts, viewModel } from '../../core/inspectionFacts';
 import { batchTransfer, exactOut } from '../../core/htmlReport/model';
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -74,7 +74,9 @@ const ROUTINE_SECONDARY_FINDING_IDS = new Set([
 function SplitAddress({
   address,
   danger = false,
+  masked = false,
 }: {
+  masked?: boolean;
   address: string;
   danger?: boolean;
 }) {
@@ -83,7 +85,7 @@ function SplitAddress({
   }
   const edgeClass = danger ? 'addr-edge-danger' : 'addr-edge';
   return (
-    <span className="addr-split" title={address}>
+    <span className="addr-split" title={masked?undefined:address}>
       <span className={edgeClass}>{address.slice(0, 6)}</span>
       <span className="addr-mid">…</span>
       <span className={edgeClass}>{address.slice(-4)}</span>
@@ -736,7 +738,7 @@ function ReviewApp() {
         <span className="kv-val mono">{request.payloadHash}</span>
       </div>
 
-      {decoded.rawPreview && (
+      {decoded.kind !== 'UNKNOWN_CALLDATA' && decoded.rawPreview && (
         <div>
           <div className="muted" style={{ fontSize: 11, marginBottom: 4 }}>
             {msg.payloadPreview}
@@ -789,7 +791,7 @@ function ReviewApp() {
         </div>
         <ul className="list-plain">
           {limitations.map((item, idx) => (
-            <li key={idx}>{localizeLimitation(item, locale)}</li>
+            <li key={idx}>{inspectionLimit(item,facts,locale) ?? localizeLimitation(item, locale)}</li>
           ))}
         </ul>
       </div>
@@ -851,7 +853,7 @@ function ReviewApp() {
           <div className="context-secondary-row">
             {displayAccount ? (
               <span>
-                {msg.accountLabel} <SplitAddress address={displayAccount} />
+                {msg.accountLabel} <SplitAddress address={displayAccount} masked />
               </span>
             ) : (
               <span className="mono">{request.method}</span>
@@ -877,7 +879,7 @@ function ReviewApp() {
               </div>
               <h1 className="request-title-main">{reqHeader.title}</h1>
               <p className="impact-body">{compactReviewLead}</p>
-              {decoded.kind==='EIP2612_PERMIT' && actionFacts(facts,locale).slice(1).map(line=>
+              {decoded.kind==='EIP2612_PERMIT' && actionFacts(facts,locale).slice(2).map(line=>
                 <p className="impact-body" key={line}>{line}</p>)}
             </section>
 
@@ -906,6 +908,15 @@ function ReviewApp() {
               </div>
 
               <div className="detail-ledger">
+                {(onChain.rpcEnabled || revoke) && currentAllowanceDisplay && (
+                  <div className="detail-row">
+                    <span className="detail-label">{msg.currentAllowanceLabel}</span>
+                    <span className="detail-val">
+                      <span>{currentAllowanceDisplay}</span>
+                    </span>
+                  </div>
+                )}
+
                 {counterpartyAddr && (knownCounterparty || badCounterparty) ? (
                   <>
                     <div className="detail-row">
@@ -988,19 +999,9 @@ function ReviewApp() {
                   <strong>EIP-5792 · {request.method} ({decoded.itemCount ?? decoded.subActions?.length})</strong>
                   {decoded.subActions?.map((sub,i)=><div key={i}>{i+1}. {localizeActionSummary(sub,locale,
                     addr=>lookupKnownContract(addr,onChain.chainId))}
-                    {sub.functionName?.startsWith('UniversalRouter.execute') && !sub.subActions?.some(a=>a.bridgeDetails) &&
-                      !sub.amountRaw && <> · {facts.t('tradeInput')} · {facts.t('unknown')}</>}
+                    {tradeFacts(facts,sub) && <div>{tradeFacts(facts,sub)}</div>}
                   </div>)}
                 </div>}
-                {(onChain.rpcEnabled || revoke) && currentAllowanceDisplay && (
-                  <div className="detail-row">
-                    <span className="detail-label">{msg.currentAllowanceLabel}</span>
-                    <span className="detail-val">
-                      <span>{currentAllowanceDisplay}</span>
-                    </span>
-                  </div>
-                )}
-
                 {(decoded.kind === 'EIP2612_PERMIT' ||
                   decoded.kind === 'PERMIT2_SINGLE' ||
                   decoded.kind === 'PERMIT2_BATCH' ||
@@ -1085,13 +1086,14 @@ function ReviewApp() {
                         )}
                       </span>
                     </div>
-                    <div className="detail-row">
+                    {!revoke && <div className="detail-row">
                       <span className="detail-label">{msg.assessmentExposureLabel}</span>
                       <span className="detail-val">
                         {(() => {
                           const exp = result.assessment.exposure;
-                          const expDate = exp.deadline
-                            ? formatDeadline(exp.deadline, locale)
+                          const expiry=exp.deadline ?? exp.grants?.find(g=>g.allowanceScope==='time_bounded_permit2')?.deadline;
+                          const expDate = expiry
+                            ? formatDeadline(expiry, locale)
                             : undefined;
                           switch (exp.classification) {
                             case 'BROAD_PERSISTENT':
@@ -1133,11 +1135,11 @@ function ReviewApp() {
                               );
                             case 'NONE':
                             default:
-                              return revoke ? facts.t('requested')+' · '+focal.value : msg.exposureNone;
+                              return msg.exposureNone;
                           }
                         })()}
                       </span>
-                    </div>
+                    </div>}
                   </div>
                 )}
               </div>
@@ -1409,7 +1411,7 @@ function ReviewApp() {
             <section className="scope-privacy-block">
               <span
                 className="privacy-exec-note"
-                title={limitations.map((l) => localizeLimitation(l, locale)).join(' ')}
+                title={limitations.map((l) => inspectionLimit(l,facts,locale) ?? localizeLimitation(l, locale)).join(' ')}
               >
                 <LockPrivacyIcon size={12} />
                 <span>{privacyCompactLine}</span>

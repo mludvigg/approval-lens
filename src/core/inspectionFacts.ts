@@ -27,7 +27,7 @@ export function actionFacts(m:Model, locale:Locale, a=m.actions[0]):string[] {
   if (a.orderDetails) {
     const order=a.orderDetails;
     return [`CoW Swap · ${t('native')} ${eth(a.nativeValueRaw)}`,
-      `${l('Sale','Venda','Venta')} ${eth(order.sellAmountRaw)} + ${l('fee','taxa','comisión')} ${eth(order.feeAmountRaw)}`,
+      `${l('Sale','Venda','Venta')} ${eth(order.sellAmountRaw)} + ${l('Order fee','Taxa da ordem','Comisión de la orden')} ${eth(order.feeAmountRaw)}`,
       `${l('Full order minimum','Mínimo da ordem completa','Mínimo de la orden completa')} · ${words(m.quantity(order.buyAmountRaw,a.outputTokenAddress))} · ${addr(a.outputTokenAddress)}`,
       `${t('recipient')} · ${addr(a.recipient)}`, `${l('Valid until','Válida até','Válida hasta')} · ${m.date(a.deadline)}`,
       `${l('Partial fills (pro rata)','Execução parcial (proporcional)','Ejecución parcial (proporcional)')} · ${order.partiallyFillable?t('yes'):t('no')}`,
@@ -37,9 +37,13 @@ export function actionFacts(m:Model, locale:Locale, a=m.actions[0]):string[] {
     ...(a.subActions??[]).map((x,i)=>`${i+1}. ${words(m.amount(x))} · ${addr(x.tokenAddress)} → ${addr(x.spender)}`)];
   if (a.kind==='EIP2612_PERMIT' && a.amountRaw!=='0') return [
     `${t('sigDeadline')} · ${m.date(a.sigDeadline??a.deadline)}`,
-    l('The allowance can last until spent or revoked. Only this permit was reviewed.',
-      'A permissão pode durar até o uso ou a revogação. Só este permit foi analisado.',
-      'El permiso puede durar hasta su uso o revocación. Solo se analizó este permiso.'),
+    a.isUnlimited ? l('If granted, this allowance can remain active after the swap, including for future balances, until you change or revoke it.',
+      'Se concedida, essa permissão pode continuar ativa após a troca, inclusive para saldos futuros, até você alterá-la ou revogá-la.',
+      'Si se concede, el permiso puede seguir activo después del intercambio, incluso para saldos futuros, hasta que lo modifiques o revoques.')
+      : l('If granted, the allowance remains valid until the limit is exhausted, changed or revoked.',
+      'Se concedida, a permissão continua válida até esgotar o limite, alterá-lo ou revogar o acesso.',
+      'Si se concede, el permiso sigue vigente hasta agotar el límite, modificarlo o revocar el acceso.'),
+    l('Only the permit was reviewed.','Só este permit foi analisado.','Solo se analizó este permiso.'),
     ...(a.isUnlimited?[l('If available, choose Partial approval in the app and limit the amount to what you intend to use.',
       'Se disponível, escolha Aprovação parcial no aplicativo e limite o valor ao que pretende usar.',
       'Si está disponible, elige Aprobación parcial en la aplicación y limita el importe a lo que piensas usar.')]:[])];
@@ -116,11 +120,48 @@ export function tradeFacts(m:Model,route:DecodedAction):string {
     (trade ? words(m.amount(trade)) : route.nativeValueRaw ? words(m.quantity(route.nativeValueRaw,undefined,true)) : t('unknown'))];
   if (route.inputIsNative && trade?.tokenAddress && legs.some(a=>a.functionName==='WRAP_ETH'))
     lines.unshift(t('native')+' · '+words(m.quantity(route.nativeValueRaw,undefined,true)));
-  if (route.minOutputIsNative && trade?.outputTokenAddress && legs.some(a=>a.functionName==='UNWRAP_WETH'))
-    lines.push(t('intermediate')+' · WETH');
-  if (route.recipient && (route.outputTokenAddress || route.minOutputIsNative)) {
-    lines.push((exactOut(route)?t('exact'):t('min'))+' · '+words(m.quantity(route.minOutputRaw,route.outputTokenAddress,route.minOutputIsNative)));
-    lines.push(t('recipient')+' · '+(/^0x[0-9a-f]{40}$/i.test(route.recipient)?route.recipient.slice(0,6)+'…'+route.recipient.slice(-4):route.recipient.replace('(redacted)','('+t('redacted')+')')));
-  } else lines.push(t('finalUnknown'));
+  if (route.outerEncoding==='non_canonical') lines.push(t('nonCanonical'));
+  const recipient=(a:DecodedAction)=>{
+    if (a.recipientRole==='router') return 'Universal Router';
+    return a.recipient?.replace(/^0x([a-f\d]{4})[a-f\d]{32}([a-f\d]{4})$/i,'0x$1…$2')
+      .replace('(redacted)','('+t('redacted')+')') ?? t('unknown');
+  };
+  for (const command of route.subActions??[]) {
+    if (command.parameterStatus) lines.push(t(command.parameterStatus==='decoded'?'parametersRead':'parametersPartial'));
+    if (command.functionName==='V4_SWAP' && command.conditional) lines.push(t('conditional'));
+  }
+  for (const step of legs) {
+    const fn=step.functionName??'';
+    const swap=fn.includes('_SWAP_EXACT_');
+    if (!swap && !['TAKE','TAKE_ALL','TAKE_PORTION','UNWRAP_WETH','SWEEP'].includes(fn)) continue;
+    if (step.conditional) lines.push(t('conditional'));
+    if (step.minOutputRaw!==undefined) {
+      const constraint=exactOut(step)?t('exact'):swap?t('stepMin'):fn+' · '+t('min');
+      const token=step.outputTokenAddress??(fn==='SWEEP'?step.tokenAddress:undefined);
+      lines.push(constraint+' · '+words(m.quantity(step.minOutputRaw,token,step.minOutputIsNative)));
+    }
+    if (step.recipient || step.recipientRole)
+      lines.push(t('recipientAt')+' '+fn+' · '+recipient(step));
+    if (swap && step.recipientRole==='router' && m.quantity('0',step.outputTokenAddress).unit==='WETH')
+      lines.push(t('intermediate')+' · WETH');
+  }
+  if (!route.recipient && !legs.some(a=>a.functionName==='TAKE'||a.functionName==='UNWRAP_WETH')) lines.push(t('finalUnknown'));
+  lines.push(t('noOutcome'));
   return lines.join(' · ');
+}
+
+export function inspectionLimit(item:string,m:Model,locale:Locale):string|undefined {
+  if (!item.startsWith('Static decoding inspected')) return;
+  const l=language(locale), a=m.actions[0];
+  if (a.functionName==='stETH.submit(address)') return l(
+    'The function and referral address were identified. Internal effects and stETH output were not simulated.',
+    'A função e o endereço de indicação foram identificados. Os efeitos internos e a quantidade de stETH a receber não foram simulados.',
+    'Se identificaron la función y la dirección de referencia. No se simularon los efectos internos ni la cantidad de stETH a recibir.');
+  if (a.orderDetails) {
+    const min=words(m.quantity(a.orderDetails.buyAmountRaw,a.outputTokenAddress));
+    return l(`The order declares a minimum of ${min}. Execution and receipt were not simulated.`,
+      `O mínimo de ${min} foi declarado na ordem. A execução e o recebimento não foram simulados.`,
+      `La orden declara un mínimo de ${min}. No se simularon la ejecución ni la recepción.`);
+  }
+  if (m.actions.some(x=>x.outerEncoding==='non_canonical')) return m.t('nonCanonical');
 }

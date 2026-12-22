@@ -38,7 +38,7 @@ export function batchRequest() {
   }];
   return req;
 }
-export async function sampleReports(postQA=false) {
+export async function sampleReports(postQA=false,round2=false) {
   const permit = fixture('CAL-AAVE-PERMIT');
   permit.origin = 'https://app.aave.com';
   const staking = fixture('CAL-LIDO');
@@ -56,6 +56,18 @@ export async function sampleReports(postQA=false) {
   if (postQA) {
     const qa=await import('./postHtmlFixtures');
     allowanceRpc=qa.rpc(66000000n);
+    if (round2) {
+      const {roundSwap,roundOrder}=await import('./round2Fixtures');
+      const limited=fixture('CAL-COW-PERMIT');
+      (limited.params[1] as {message:{value:string}}).message.value='202821';
+      Object.assign(staking.params[0] as object,{value:'0x'+(150000000000000n).toString(16)});
+      cases.push(['04a',roundOrder(),'BLOCK'],['04b',limited,'BLOCK']);
+      for (const id of ['05a','05b','05c','06a'] as const)
+        cases.push([id,roundSwap(id,true),'BLOCK']);
+      const unknown=qa.request(qa.other,`0x49290c1c${'0'.repeat(24)}${qa.owner.slice(2)}`,682499586204124n);
+      Object.assign(unknown.params[0] as object,{gas:'0x62ac'});
+      cases.push(['07',unknown,'BLOCK']);
+    }
     const capped=fixture('CAL-COW-PERMIT');
     (capped.params[1] as {message:{value:string}}).message.value='1200000';
     cases.push(['revoke',qa.revoke(),'BLOCK'],['eth-batch',qa.batch(false,true),'BLOCK'],

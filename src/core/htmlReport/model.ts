@@ -119,7 +119,7 @@ export function reportModel(report: Pick<SanitizedReport,'decoded'|'onChain'|'ch
     root.tokenAddress.toLowerCase() === onChain.allowanceToken?.toLowerCase() &&
     root.spender.toLowerCase() === onChain.allowanceSpender?.toLowerCase();
   const currentRaw = bound ? onChain.currentAllowanceRaw : undefined;
-  return { t, actions, children, focus, currentRaw, title: t(title), icon, unknownBatch, bridge,
+  return { t, locale, actions, children, focus, currentRaw, title: t(title), icon, unknownBatch, bridge,
     network, chain, amount, quantity, date, expiry, name, category };
 }
 export type Model = ReturnType<typeof reportModel>;

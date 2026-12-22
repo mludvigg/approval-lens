@@ -1,3 +1,4 @@
+import { BUILD_ID } from '../shared/protocol';
 import { buildAssessmentSummary, pickCalibratedVerdict } from './calibration';
 import { lookupAbiAndDecode, type CachedAbiEntry } from './abiLookup';
 import {
@@ -1179,6 +1180,7 @@ export async function analyzeRequest(
   const sortedFindings = sortFindingsBySeverity(findings);
 
   return {
+    buildId: BUILD_ID,
     policyMode: options.enforceSepoliaOnly
       ? 'sepolia_closed_beta'
       : options.mainnetPolicy

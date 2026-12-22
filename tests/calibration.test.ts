@@ -261,7 +261,9 @@ describe('Risk Calibration & Alert Fatigue Prevention', () => {
     expect(buildCompactReviewLead(res, 'en')).toContain('Final output unverified');
     expect(res.assessment?.counterparty.classification).toBe('RECOGNIZED_PROTOCOL_ROLE');
     expect(res.assessment?.exposure.classification).toBe('BROAD_PERSISTENT');
-    expect(res.assessment?.exposure.deadline).toBe('1899936000');
+    expect(res.assessment?.exposure.deadline).toBeUndefined();
+    expect(res.assessment?.exposure.grants?.[0].deadline).toBeUndefined();
+    expect(res.assessment?.exposure.grants?.[1].deadline).toBe('1899936000');
     expect(res.assessment?.confidence.classification).toBe('PARTIAL_DECODE');
     expect(res.assessment?.simulationPerformed).toBe(false);
 

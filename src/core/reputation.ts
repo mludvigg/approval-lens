@@ -16,6 +16,7 @@ export interface MaliciousAddressMatch {
 
 export type KnownContractRole =
   | 'permit2_escrow'
+  | 'eth_flow'
   | 'dex_router'
   | 'lending_pool'
   | 'liquid_staking'

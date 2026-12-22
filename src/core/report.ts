@@ -5,14 +5,18 @@ import type {
   InspectionResult,
   NetworkLogEntry,
   RiskFinding,
-  UserDecision,
+  UserDecision, ReviewResolution,
 } from './types';
 
 export interface SanitizedReport {
   schema: 'approval-lens-report/v1';
   generatedAt: string;
+  buildId?: string;
+  inspectedAt?: string;
+  gasLimit?: string;
   reputationVersion: string;
   decision?: UserDecision;
+  resolution?: ReviewResolution;
   verdict: InspectionResult['verdict'];
   headline: string;
   origin: string;
@@ -83,6 +87,7 @@ function redactIfSensitiveAddress(
 function sanitizeDecodedAction(
   decoded: DecodedAction,
   sensitiveLowerAddrs: ReadonlySet<string>,
+  account?: string,
 ): DecodedAction {
   return {
     ...decoded,
@@ -91,8 +96,9 @@ function sanitizeDecodedAction(
     owner: decoded.owner
       ? redactAddress(decoded.owner)
       : undefined,
+    recipientIsAccount: account && decoded.recipient?.toLowerCase()===account.toLowerCase() ? true : undefined,
     recipient: redactIfSensitiveAddress(decoded.recipient, sensitiveLowerAddrs),
-    rawPreview: decoded.rawPreview
+    rawPreview: decoded.kind !== 'UNKNOWN_CALLDATA' && decoded.rawPreview
       ? scrubUrlsAndSensitiveAddresses(decoded.rawPreview, sensitiveLowerAddrs)
       : undefined,
     decodedArgs: decoded.decodedArgs?.map((arg) => ({
@@ -108,7 +114,7 @@ function sanitizeDecodedAction(
         }
       : undefined,
     subActions: decoded.subActions?.map((sub) =>
-      sanitizeDecodedAction(sub, sensitiveLowerAddrs),
+      sanitizeDecodedAction(sub, sensitiveLowerAddrs, account),
     ),
     seaportDetails: decoded.seaportDetails
       ? {
@@ -168,6 +174,7 @@ function sanitizeNetworkLog(
 export function buildSanitizedReport(
   result: InspectionResult,
   decision?: UserDecision,
+  resolution?: ReviewResolution,
 ): SanitizedReport {
   const sensitiveLowerAddrs = new Set<string>();
   const candidates = [
@@ -188,8 +195,12 @@ export function buildSanitizedReport(
   const report:SanitizedReport = {
     schema: 'approval-lens-report/v1',
     generatedAt: new Date().toISOString(),
+    buildId: result.buildId,
+    inspectedAt: result.request.createdAt,
+    gasLimit: result.gasEstimate?.gasLimit,
     reputationVersion: result.reputationVersion,
     decision,
+    resolution,
     verdict: result.verdict,
     headline: scrubUrlsAndSensitiveAddresses(result.headline, sensitiveLowerAddrs),
     origin: sanitizeOrigin(result.request.origin),
@@ -200,7 +211,7 @@ export function buildSanitizedReport(
     method: result.request.method,
     chainIdHex: result.request.chainIdHex,
     payloadHash: result.request.payloadHash,
-    decoded: sanitizeDecodedAction(result.decoded, sensitiveLowerAddrs),
+    decoded: sanitizeDecodedAction(result.decoded, sensitiveLowerAddrs, result.request.account),
     assessment: result.assessment && {
       ...result.assessment,
       counterparty: { ...result.assessment.counterparty,

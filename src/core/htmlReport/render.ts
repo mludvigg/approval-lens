@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import { actionFacts, auditFacts, tradeFacts } from '../inspectionFacts';
+import { actionFacts, auditFacts, tradeFacts, inspectionLimit } from '../inspectionFacts';
 import { formatNetworkDisplayName } from '../networks';
 import type { SanitizedReport } from '../report';
 import type { DecodedAction as Action, Locale, RiskFinding } from '../types';
@@ -52,7 +52,9 @@ function panel(r: SanitizedReport, m: Model) {
     const current = m.currentRaw;
     const observed = !o.rpcEnabled ? {value:t('notQueried')} : current===undefined
       ? {value:t('unknown'),unit:t('unavailable')} : quantity(current,a.tokenAddress,false,current===String((1n<<256n)-1n));
-    const requested = measure(t('requested'), a.approved === false && a.amountRaw!=='0' ? { value:t('revoke') } : amount(a));
+    const limit = amount(a);
+    const requested = measure(t('requested'), a.approved === false && a.amountRaw!=='0' ? {value:t('revoke')} :
+      a.isUnlimited && m.locale==='pt-BR' && limit.unit ? {value:limit.unit+' sem limite'} : limit);
     main = a.kind === 'PERMIT2_SINGLE' || a.allowanceScope === 'time_bounded_permit2'
       ? requested : pair(measure(t('current'), observed), requested);
   } else if (a.kind === 'NFT_SET_APPROVAL_FOR_ALL') {
@@ -68,6 +70,10 @@ function panel(r: SanitizedReport, m: Model) {
     main = pair(measure(t(exactOut(focus) ? 'max' : 'amount'), input),
       measure(t(exactOut(focus) ? 'exact' : 'min'), quantity(focus.minOutputRaw, focus.outputTokenAddress, focus.minOutputIsNative)));
     address = focus.recipient; label = 'recipient';
+    if (a.outerEncoding && !a.recipient) {
+      main=measure(t(a.nativeValueRaw?'native':'tradeInput'),input);
+      address=a.targetContract; label='targetContract';
+    }
   } else if (a.nativeValueRaw || a.amountRaw !== undefined) {
     main = a.nativeValueRaw ? measure(t('native'), quantity(a.nativeValueRaw, undefined, true)) :
       measure(a.kind === 'NFT_TRANSFER' ? t('tokenId') : t('amount'), amount(a));
@@ -88,19 +94,25 @@ function panel(r: SanitizedReport, m: Model) {
 
 function operations(m: Model) {
   const {t} = m;
-  const list = m.children.map((a,i) => {
+  function listOf(children:Action[],prefix=''):string {
+    return children.map((a,i) => {
+    const path=prefix+(i+1)+'.';
     const title = m.category(a)[0];
     const lines: string[] = [];
     const item = (key:string, value?:string) => lines.push(e(t(key)) + ' · ' + code(value || t('unknown')));
-    if (allowance(a) || a.amountRaw !== undefined || a.tokenAddress) {
+    const trade=tradeFacts(m,a);
+    if (!trade && (allowance(a) || a.amountRaw !== undefined || a.tokenAddress)) {
       lines.push((exactOut(a)||a.functionName==='SETTLE_ALL'?t('max')+' · ':'')+bold(words(m.amount(a))));
       if (!a.inputIsNative && a.kind !== 'NATIVE_TRANSFER') item('tokenAddress',a.tokenAddress);
     }
-    const trade=tradeFacts(m,a);
-    if (trade) lines.push(bold(trade));
+    if (trade) {
+      lines.push(bold(trade));
+      if (a.tokenAddress) item('tokenAddress',a.tokenAddress);
+    }
     if (a.targetContract && !a.commandOpcode) item('targetContract',a.targetContract);
     if (a.conditional) item('conditional',t('yes'));
     if (a.recipientRole==='router') item('recipient','Universal Router');
+    if (a.deadline && a.functionName?.startsWith('UniversalRouter.execute')) item('deadline',m.date(a.deadline));
     if (a.spender || allowance(a)) item('spender',a.spender && m.name(a.spender)!==a.spender
       ? m.name(a.spender)+' · '+a.spender : a.spender);
     if (a.recipient) item('recipient',a.recipient);
@@ -110,11 +122,16 @@ function operations(m: Model) {
     if (a.allowanceScope === 'one_time_permit2_transfer') item('usage',t('singleUse'));
     if (a.bridgeDetails) item('destinationChainId', a.bridgeDetails.destinationKnown && a.bridgeDetails.destinationChainId ? networkLabel(a.bridgeDetails.destinationChainId) : undefined);
     if (a.nativeValueRaw) item('native',words(m.quantity(a.nativeValueRaw,undefined,true)));
-    if (a.minOutputRaw) item(exactOut(a) ? 'exact' : 'min',words(m.quantity(a.minOutputRaw,a.outputTokenAddress,a.minOutputIsNative)));
+    if (!trade && a.minOutputRaw) item(exactOut(a) ? 'exact' : 'min',words(m.quantity(a.minOutputRaw,
+      a.outputTokenAddress??(a.functionName==='SWEEP'?a.tokenAddress:undefined),a.minOutputIsNative)));
     if (a.unsupportedCommands?.length) item('unsupportedCommands',a.unsupportedCommands.join(', ').replaceAll('malformed input',t('invalidInput')));
-    return `<li><h3>${i+1}. ${e(t(title))} ${a.functionName ? '<span>'+e(a.functionName)+'</span>' : ''}</h3>${lines.map(l=>'<p>'+l+'</p>').join('')}</li>`;
-  });
-  return list.length ? `<section><h2>${t('operations')}</h2><ol class="items">${list.join('')}</ol></section>` : '';
+    const nested=a.subActions?.length?'<ol class="items">'+listOf(a.subActions,path)+'</ol>':'';
+    const name=a.kind==='ERC20_APPROVE' && a.allowanceScope==='time_bounded_permit2'?'permitOnChain':title;
+    return `<li><h3>${path} ${e(t(name))} ${a.functionName ? '<span>'+e(a.functionName)+'</span>' : ''}</h3>${lines.map(l=>'<p>'+l+'</p>').join('')}${nested}</li>`;
+    }).join('');
+  }
+  const list=listOf(m.actions[0].subActions??[]);
+  return list.length ? `<section><h2>${t('operations')}</h2><ol class="items">${list}</ol></section>` : '';
 }
 
 function findingCopy(f: RiskFinding, m: Model, locale: Locale) {
@@ -127,7 +144,7 @@ function findingCopy(f: RiskFinding, m: Model, locale: Locale) {
     const date = bold(m.date(String(d.sigDeadline)));
     const intro = locale === 'pt-BR' ? 'A assinatura poderia ser apresentada até' :
       locale === 'es' ? 'La firma podría presentarse hasta' : 'The signature could be submitted until';
-    return {title:t('sigDeadline'), body: `${intro} ${date}. ${t('persistent')}`, icon:icons.clock};
+    return {title:t('sigDeadline'), body: `${intro} ${date}.`, icon:icons.clock};
   }
   if (f.source === 'rpc_read' && d?.isTokenContractProxy === true && d.spenderName && d.proxySymbol &&
       ['OZ_LEGACY_PROXY_CONTRACT','EIP1967_PROXY_CONTRACT','CUSTOM_IMPL_PROXY_CONTRACT'].includes(f.id)) {
@@ -178,6 +195,14 @@ function row(label: string, value: unknown) {
 function fields(m:Model, data:object, action?:Action):string {
   return Object.entries(data).map(([key,value])=>{
     if (action?.kind==='MULTICALL' && action.functionName?.includes('wallet_sendCalls') && key==='targetContract') return '';
+    if (value===null && ['commandCount','unsupportedCommands','decimals','symbol'].includes(key)) return '';
+    if (value===null && ['spender','spenderName'].includes(key) && !m.actions.some(a=>a.spender)) return '';
+    if (value===null && key==='deadline' && 'allowanceScope' in data && data.allowanceScope==='persistent_erc20')
+      return row(m.t('expiry'),m.t('noExpiry'));
+    if (key==='decodedArgs' && Array.isArray(value)) return value.map((arg,i)=>
+      row(m.t('arg')+' '+(i+1)+' · '+arg.name,arg.type+' · '+arg.value)).join('');
+    if (key==='parameterStatus') return row(m.t(key),m.t(value==='decoded'?'parametersRead':'parametersPartial'));
+    if (key==='rawPreview' && action?.kind==='UNKNOWN_CALLDATA') return '';
     if (value === undefined || key === 'subActions' || key === 'summary' ||
         key === 'formattedSigDeadline' || key === 'formattedAllowanceExpiry') return '';
     if (key==='functionName' && action?.functionName?.includes('wallet_sendCalls')) return row(m.t('method'),value);
@@ -191,6 +216,8 @@ function fields(m:Model, data:object, action?:Action):string {
       const date = expiry ? m.expiry(value) : m.date(value);
       return row(m.t(label), value == null ? m.t('unknown') : date + ' · ' + value);
     }
+    if (key==='ethAmount' && typeof value==='string' && m.locale!=='en')
+      return row(m.t(key),value.replace(/(\d)\.(\d)/,'$1,$2'));
     const text = value === null ? m.t('unknown') : typeof value==='boolean' ? m.t(value?'yes':'no') : value;
     return row(m.t(key),typeof text === 'string' ? text.replace(/\(redacted\)$/,'('+m.t('redacted')+')') : text);
   }).join('');
@@ -218,10 +245,12 @@ function audit(r: SanitizedReport, m: Model, locale: Locale) {
   const host = targets.size === 1 ? '<p>'+code(r.networkLog[0].target)+'</p>' : '';
   const count = t('executed')+' · '+countExecutedExternalQueries(r.networkLog);
   const table = `<table><thead><tr><th>${t('query')}</th><th>${t('time')}</th><th>${t('result')}</th></tr></thead><tbody>${rows}</tbody></table>`;
-  return fold(icons.globe,t('queries'),count,`<p>${count}</p>${host}${rows?table:''}`);
+  return fold(icons.globe,t('queries'),count,`${host}${rows?table:''}`);
 }
 
 function uncertainty(item:string,m:Model,locale:Locale) {
+  const specific=inspectionLimit(item,m,locale);
+  if (specific) return specific;
   if (locale === 'en') return item;
   const {t} = m;
   if (item.startsWith('One or more call payloads')) return t('noMatch');
@@ -235,16 +264,28 @@ function uncertainty(item:string,m:Model,locale:Locale) {
 
 function evidence(r:SanitizedReport,m:Model,locale:Locale) {
   const {t} = m;
-  const addresses = new Map<string,string>();
+  const addresses = new Map<string,{address:string;labels:Set<string>}>();
+  const add=(addr:string,role:string,chain?:number,account=false)=>{
+    // Masked strings are display labels, never identifiers.
+    const key=account?chain+':active-account':/^0x[0-9a-f]{40}$/i.test(addr)?chain+':'+addr.toLowerCase():'masked:'+addresses.size;
+    const entry=addresses.get(key)??{address:addr,labels:new Set<string>()};
+    const name=chain===m.chain?m.name(addr):addr;
+    if (name!==addr) entry.labels.add(name);
+    entry.labels.add(role);
+    addresses.set(key,entry);
+  };
   for (const a of m.actions) {
     for (const key of ['spender','tokenAddress','targetContract','recipient','outputTokenAddress'] as const) {
-      const addr = a[key];
-      if (addr && !addresses.has(addr)) addresses.set(addr,m.name(addr)===addr?t(key):m.name(addr));
+      const addr=a[key];
+      const dest=a.bridgeDetails && (key==='recipient'||key==='outputTokenAddress');
+      if (addr && !(a.kind==='MULTICALL' && key==='targetContract' && r.method==='wallet_sendCalls'))
+        add(addr,t(key),dest?a.bridgeDetails?.destinationChainId:m.chain,key==='recipient' && a.recipientIsAccount);
     }
   }
-  const impl = r.onChain.proxyImplementation;
-  if (impl) addresses.set(impl,t('proxyImplementation'));
-  const contracts = Array.from(addresses,([address,label])=>row(label,address)).join('');
+  const impl=r.onChain.proxyImplementation;
+  const subject=r.onChain.proxyTargetAddress;
+  if (impl) add(impl,subject?t('implementationOf')+' '+m.name(subject):t('proxyImplementation'),m.chain);
+  const contracts=Array.from(addresses.values(),({address,labels})=>row([...labels].join(' · '),address)).join('');
   const info = r.findings.filter(f=>f.severity==='INFO').map(f=>{
     const copy = localizeFinding(f,locale);
     return `<p>${bold(copy.title)} · ${e(copy.explanation)}</p>`;
@@ -254,8 +295,12 @@ function evidence(r:SanitizedReport,m:Model,locale:Locale) {
     ${row(t('method'),r.method)}${row(t('verdict'),r.verdict)}${row(t('decision'),r.decision ?? t('pending'))}
     ${row(t('exposure'),r.assessment?.exposure.classification ?? t('unknown'))}
     ${row(t('confidence'),r.assessment?.confidence.classification ?? t('unknown'))}
-    ${row(t('registry'),r.reputationVersion)}${row('SHA-256',r.payloadHash)}${row(t('generated'),r.generatedAt)}${row(t('schema'),r.schema)}</dl>`;
-  const actions = m.actions.map((a,i)=>`<h3>${i?i+'. ':''}${e(t(m.category(a)[0]))}</h3><dl>${fields(m,a,a)}</dl>`).join('');
+    ${row(t('registry'),r.reputationVersion)}${row('SHA-256',r.payloadHash)}${row('Build',r.buildId)}${row(t('inspectedAt'),r.inspectedAt)}${row(t('gasLimit'),r.gasLimit)}${row(t('generated'),r.generatedAt)}${row(t('schema'),r.schema)}</dl>`;
+  function record(a:Action,path=''):string {
+    return `<h3>${path} ${e(t(m.category(a)[0]))}</h3><dl>${fields(m,a,a)}</dl>`+
+      (a.subActions??[]).map((sub,i)=>record(sub,path+(i+1)+'.')).join('');
+  }
+  const actions=record(r.decoded);
   const proofs = r.findings.map(f=>{
     const batch = f.title.includes('BATCH') && f.id.startsWith('PERMIT2_') ? m.actions.find(a=>a.kind==='PERMIT2_BATCH') : undefined;
     return `<dl>${row(evidenceLabel(f,m),f.id)}${fields(m,f.details??{},batch)}</dl>`;
@@ -263,7 +308,8 @@ function evidence(r:SanitizedReport,m:Model,locale:Locale) {
   // A batch-wide assessment may combine the first token with a different item's maximum.
   // Its classification is in the request record. Only individual actions can identify amounts.
   const aggregated = m.actions.some(a=>a.kind==='PERMIT2_BATCH'||a.kind==='MULTICALL'||batchTransfer(a));
-  const exposure = aggregated ? '<p>'+t('batchAggregate')+'</p>' :
+  const exposure = r.assessment?.exposure.classification==='UNCONFIRMED_PARTIAL'
+    ? '<dl>'+row(t('hasPersistentApproval'),t('unverifiedScope'))+'</dl>' : aggregated ? '<p>'+t('batchAggregate')+'</p>' :
     '<dl>'+fields(m,r.assessment?.exposure??{})+'</dl>';
   const limits = [...new Set([...r.limitations,...(r.assessment?.confidence.unresolvedItems??[])].map(s=>uncertainty(s,m,locale)))];
   const details = ids + actions + '<h3>RPC</h3><dl>'+fields(m,r.onChain)+'</dl>' +
@@ -282,6 +328,7 @@ export function renderHtmlReport(r: SanitizedReport, locale: Locale = 'en'): str
   const {t} = m;
   const {decoded:a} = r;
   const blocked = r.decision === 'BLOCK';
+  const resolution = r.resolution && r.resolution!=='explicit' ? r.resolution : undefined;
   const decision = blocked ? icons.block : r.decision === 'ALLOW' ? icons.arrow : icons.clock;
   const partial = m.unknownBatch ? t('incomplete') :
     a.kind==='UNKNOWN_CALLDATA' || a.kind==='TYPED_DATA_GENERIC' ? t('noMatch') :
@@ -292,6 +339,15 @@ export function renderHtmlReport(r: SanitizedReport, locale: Locale = 'en'): str
   const submission = (a.kind==='PERMIT2_SINGLE'||a.kind==='PERMIT2_BATCH'||a.kind==='PERMIT2_TRANSFER_FROM'||(a.kind==='EIP2612_PERMIT' && !a.sigDeadline))
     ? t('sigDeadline')+' · '+m.date(a.sigDeadline) : '';
   const dates = [duration,submission].filter(Boolean).join(' · ');
+  const highlights=actionFacts(m,locale);
+  const route=tradeFacts(m,a);
+  if (route) highlights.push(route);
+  if (a.kind==='MULTICALL') for (const grant of a.subActions??[]) {
+    if (grant.kind!=='ERC20_APPROVE' || !grant.spender) continue;
+    const viaPermit=grant.allowanceScope==='time_bounded_permit2';
+    highlights.push([viaPermit?t('permitOnChain'):'ERC-20',words(m.amount(grant)),m.name(grant.spender),
+      viaPermit?m.expiry(grant.deadline):t('noExpiry')].join(' · '));
+  }
   return `<!doctype html>
 <html lang="${e(locale)}"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; object-src 'none'; script-src 'none'; connect-src 'none'">
@@ -303,11 +359,11 @@ export function renderHtmlReport(r: SanitizedReport, locale: Locale = 'en'): str
 <section class="intro">
 <div class="meta"><span>${icons.globe}${e(r.origin.replace(/^https:\/\//,''))}</span><span>${m.chain===1?icons.ethereum:icons.layers}${e(m.network)}</span><span>${icons.wallet}${e(r.walletName||t('unknown'))}</span></div>
 ${r.topLevelOrigin ? '<p>'+t('frame')+' · '+e(r.topLevelOrigin)+'</p>' : ''}
-<div class="title"><h1>${e(m.title)}</h1><span class="decision${blocked?'':' neutral'}">${decision}${e(t(r.decision??'pending'))}</span></div>
-<p>${decisionText(r,m,locale)}</p></section>
-${panel(r,m)}${actionFacts(m,locale).map(line=>'<p class="scope">'+e(line)+'</p>').join('')}${dates ? '<p class="deadlines">'+e(dates)+'</p>':''}${findings(r,m,locale)}
+<div class="title"><h1>${e(m.title)}</h1><span class="decision${blocked?'':' neutral'}">${decision}${e(t(resolution??r.decision??'pending'))}</span></div>
+<p>${resolution?t('automaticBlock'):decisionText(r,m,locale)}</p></section>
+${panel(r,m)}${highlights.map(line=>'<p class="scope">'+e(line)+'</p>').join('')}${dates ? '<p class="deadlines">'+e(dates)+'</p>':''}${findings(r,m,locale)}
 ${warning?'<p class="scope">'+e(warning)+'</p>':''}
 ${operations(m)}<p class="scope">${e(auditFacts(r.networkLog,locale))}</p>${evidence(r,m,locale)}
 <footer><div>${icons.lock}<p>${t('privacy')}</p></div><div class="stamp"><span>Approval Lens</span><span>${t('generated')} ${e(m.date(r.generatedAt))}</span></div></footer>
-</main></body></html>`;
+</main></body></html>`.replaceAll('(redacted)','('+t('redacted')+')');
 }

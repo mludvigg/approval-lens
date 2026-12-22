@@ -437,7 +437,6 @@ export function decodeCalldata(
     return {
       kind: 'UNKNOWN_CALLDATA',
       targetContract,
-      rawPreview: typeof rawData === 'string' ? rawData.slice(0, 66) : '',
       summary: 'Malformed or truncated calldata (cannot be decoded)',
     };
   }
@@ -447,7 +446,6 @@ export function decodeCalldata(
       kind: 'UNKNOWN_CALLDATA',
       targetContract,
       selector: rawData.slice(0, 10),
-      rawPreview: `${rawData.slice(0, 66)}… (${rawData.length} chars)`,
       summary: `Oversized calldata (${Math.floor((rawData.length - 2) / 2)} bytes) exceeded safe decoding limit`,
     };
   }
@@ -955,10 +953,10 @@ export function decodeCalldata(
         });
         const canonical = encodeFunctionData({abi:KNOWN_ABI,functionName:'execute',
           args:deadline===undefined?[commandsHex as Hex,inputs as Hex[]]:[commandsHex as Hex,inputs as Hex[],BigInt(deadline)]});
-        if (!recognized || canonical !== rawData.toLowerCase()) {
+        const exactEncoding = canonical === rawData.toLowerCase();
+        if (!recognized || !exactEncoding) {
           cmdDetails.primaryRecipient = cmdDetails.primaryTokenOut = cmdDetails.primaryMinOutputRaw = undefined;
           cmdDetails.primaryMinOutputIsNative = false;
-          if (recognized) cmdDetails.unsupportedCommands.push('execute ABI');
         }
         // Retain nested warnings even when execution at this address cannot be attributed to Uniswap.
         if (!recognized) cmdDetails.unsupportedCommands.push('execute(bytes,bytes[])');
@@ -975,8 +973,11 @@ export function decodeCalldata(
           outputTokenAddress: cmdDetails.primaryTokenOut,
           amountRaw: cmdDetails.primaryAmountInRaw,
           minOutputRaw: cmdDetails.primaryMinOutputRaw,
-          minOutputIsNative: cmdDetails.primaryMinOutputIsNative,
-          inputIsNative: cmdDetails.primaryInputIsNative,
+          outerEncoding: exactEncoding?'canonical':'non_canonical',
+          trailingBytes: !exactEncoding && rawData.toLowerCase().startsWith(canonical)
+            ? (rawData.length-canonical.length)/2 : undefined,
+          minOutputIsNative: cmdDetails.primaryMinOutputIsNative || (cmdDetails.primaryTokenOut ? false : undefined),
+          inputIsNative: cmdDetails.primaryInputIsNative || (cmdDetails.primaryTokenIn ? false : undefined),
           owner: txOwner,
           recipient: cmdDetails.primaryRecipient,
           deadline,
@@ -1172,7 +1173,6 @@ export function decodeCalldata(
     kind: 'UNKNOWN_CALLDATA',
     selector,
     targetContract,
-    rawPreview: rawData.length > 74 ? `${rawData.slice(0, 74)}…` : rawData,
     summary: `Unrecognized contract call (selector ${selector}) — cannot decode safely`,
   };
 }

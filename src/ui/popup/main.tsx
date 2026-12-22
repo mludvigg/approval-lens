@@ -24,6 +24,7 @@ import {
 } from '../brand';
 import '../styles.css';
 
+type PendingReview = {requestId:string;origin:string;expiresAt:number};
 type PopupView = 'home' | 'settings';
 
 function downloadFile(filename: string, content: string, mimeType: string) {
@@ -53,6 +54,8 @@ function PopupApp() {
     customRpcUrl: '',
     theme: 'light',
   });
+  const [pending,setPending]=useState<PendingReview[]>([]);
+  const [focusError,setFocusError]=useState(false);
   const [history, setHistory] = useState<HistoryRecord[]>([]);
   const [stateLoaded, setStateLoaded] = useState(!RESTRICTED_BETA && !MAINNET_RELEASE);
   const [onboardingChecked, setOnboardingChecked] = useState(false);
@@ -64,7 +67,7 @@ function PopupApp() {
   useEffect(() => {
     chrome.runtime
       .sendMessage({ type: 'GET_STATE' })
-      .then((resp: { settings?: ExtensionSettings; history?: HistoryRecord[] } | undefined) => {
+      .then((resp: { settings?: ExtensionSettings; history?: HistoryRecord[]; pending?:PendingReview[] } | undefined) => {
         if (resp?.settings) {
           setSettings(resp.settings);
           setRpcDraft(resp.settings.customRpcUrl);
@@ -75,6 +78,7 @@ function PopupApp() {
             syncLocale(resp.settings.locale);
           }
         }
+        setPending(resp?.pending??[]);
         if (resp?.history) {
           setHistory(resp.history);
         }
@@ -92,6 +96,21 @@ function PopupApp() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [view]);
+
+  useEffect(()=>{
+    const refresh=async()=>{
+      const state=await chrome.runtime.sendMessage({type:'GET_STATE'});
+      if(state?.history) setHistory(state.history);
+      if(state?.pending) setPending(state.pending);
+    };
+    const listener=(changes:Record<string,unknown>,area:string)=>{
+      if (area==='session' && Object.keys(changes).some(k=>k==='approvalLensHistory'||k.startsWith('pending:')))
+        void refresh();
+    };
+    chrome.storage.onChanged.addListener(listener);
+    const timer=pending.length?setTimeout(refresh,Math.max(10,Math.min(...pending.map(p=>p.expiresAt))-Date.now()+1)):undefined;
+    return ()=>{clearTimeout(timer);chrome.storage.onChanged.removeListener(listener);};
+  },[pending]);
 
   const updateSettings = async (patch: Partial<ExtensionSettings>) => {
     setRpcError(null);
@@ -284,6 +303,15 @@ function PopupApp() {
             </div>
           </section>
 
+          {pending.map(({requestId,origin})=><section className="pending-review" key={requestId}>
+            <strong>{l('Pending review','Revisão pendente','Revisión pendiente')}</strong>
+            <div>{origin}</div>
+            <button type="button" className="btn-ghost" onClick={async()=>{
+              const response=await chrome.runtime.sendMessage({type:'FOCUS_REVIEW',requestId});
+              setFocusError(!response?.ok);
+            }}>{l('Show review window','Mostrar janela de revisão','Mostrar ventana de revisión')}</button>
+            {focusError && <span role="status">{l('Review unavailable','Revisão indisponível','Revisión no disponible')}</span>}
+          </section>)}
           {/* 3. Session Activity */}
           <section className="activity-section">
             <div className="activity-header">
@@ -309,7 +337,7 @@ function PopupApp() {
             ) : (
               <div className="history-list">
                 {history.slice(0, 8).map((item) => {
-                  const report = buildSanitizedReport(item.result, item.decision);
+                  const report = buildSanitizedReport(item.result, item.decision,item.resolution);
                   const m = reportModel(report,locale);
                   const title = getLocalizedRequestHeader(report.decoded,report.origin,locale,m.chain).title;
                   const focal = resolveFocalMeasure(item.result,locale);
@@ -330,13 +358,15 @@ function PopupApp() {
                             item.decision === 'BLOCK' ? 'blocked' : 'allowed'
                           }`}
                         >
-                          {m.t(item.decision)}
+                          {m.t(item.resolution && item.resolution!=='explicit'?item.resolution:item.decision)}
                         </span>
                       </div>
                       <div className="history-summary">{title} · {focal.value}</div>
                       <div className="history-origin">{m.network} · {m.date(item.timestamp)}</div>
                       <details className="history-details">
                         <summary>{l('Details','Detalhes','Detalles')}</summary>
+                        {report.inspectedAt && <p>{m.t('inspectedAt')} · {report.inspectedAt}</p>}
+                        {report.gasLimit && <p>{m.t('gasLimit')} · {report.gasLimit}</p>}
                         {current && <p>{msg.currentAllowanceLabel} · {current}</p>}
                         {!details.length && !report.decoded.subActions?.length && <p>{buildPlainEnglishSummary(item.result,locale)}</p>}
                         {report.decoded.spender && <p>{msg.spenderLabel} · {m.name(report.decoded.spender)} · {report.decoded.spender}</p>}

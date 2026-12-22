@@ -377,7 +377,7 @@ const MESSAGES: Record<Locale, UiMessages> = {
     focalLabelBatch: 'REQUESTED PERMISSIONS',
     focalLabelTransfer: 'REQUESTED TRANSFER',
     focalLabelEffect: 'DETERMINED EFFECT',
-    focalLabelValueSent: 'VALUE SENT TO CONTRACT',
+    focalLabelValueSent: 'REQUESTED VALUE',
     focalLabelAmount: 'AMOUNT INVOLVED',
     focalOutputUnverified: 'Output unverified',
     focalUnknownEffect: 'Unknown contract effect',
@@ -406,7 +406,7 @@ const MESSAGES: Record<Locale, UiMessages> = {
     sigSubmissionDeadlineLabel: 'Signature submission deadline',
     allowanceDurationLabel: 'Resulting allowance duration',
     untilConsumedOrRevokedValue:
-      'Does not expire at signature deadline (until used, changed, or revoked)',
+      'Does not expire at signature deadline (until exhausted, changed, or revoked)',
     oneTimeNonceTransferValue: 'One-time nonce-bound transfer (no ongoing allowance)',
     bridgeRouteLabel: 'Cross-chain route',
     unverifiedDestinationValue: 'Unverified destination',
@@ -468,7 +468,7 @@ const MESSAGES: Record<Locale, UiMessages> = {
     exposureBroadTimeBounded: (expiry) =>
       expiry ? `Unlimited · Expires ${expiry}` : 'Unlimited · Time-bounded',
     exposureCappedTemp: 'Capped · Time-bounded',
-    exposureCappedPerm: 'Capped · Until used, changed or revoked',
+    exposureCappedPerm: 'Capped · Until exhausted, changed or revoked',
     exposureOneTimePermit: 'One-time transfer · Nonce-bound',
     exposureUnconfirmedPartial: 'Incomplete verification (inner steps unverified)',
     exposureNone: 'No ongoing permission',
@@ -624,7 +624,7 @@ const MESSAGES: Record<Locale, UiMessages> = {
     focalLabelBatch: 'PERMISSÕES SOLICITADAS',
     focalLabelTransfer: 'TRANSFERÊNCIA SOLICITADA',
     focalLabelEffect: 'EFEITO DETERMINADO',
-    focalLabelValueSent: 'VALOR ENVIADO AO CONTRATO',
+    focalLabelValueSent: 'VALOR SOLICITADO',
     focalLabelAmount: 'VALOR DA OPERAÇÃO',
     focalOutputUnverified: 'Saída não verificada',
     focalUnknownEffect: 'Efeito não verificado',
@@ -653,7 +653,7 @@ const MESSAGES: Record<Locale, UiMessages> = {
     sigSubmissionDeadlineLabel: 'Prazo para envio da assinatura',
     allowanceDurationLabel: 'Duração da permissão resultante',
     untilConsumedOrRevokedValue:
-      'Não expira no prazo da assinatura (até usar, alterar ou revogar)',
+      'Não expira no prazo da assinatura (até esgotar o limite, alterar ou revogar)',
     oneTimeNonceTransferValue: 'Transferência única por nonce (sem permissão contínua)',
     bridgeRouteLabel: 'Rota cross-chain',
     unverifiedDestinationValue: 'Destino não verificado',
@@ -691,7 +691,7 @@ const MESSAGES: Record<Locale, UiMessages> = {
     kvTokenAndTarget: 'Token e alvo',
     kvTargetContract: 'Contrato alvo',
     kvTokenContract: 'Contrato do token',
-    kvSpenderAddress: 'Endereço gastador',
+    kvSpenderAddress: 'Endereço autorizado',
     kvRecipientAddress: 'Endereço destinatário',
     kvRawUnits: 'Unidades brutas',
     kvRawDeadline: 'Prazo bruto',
@@ -715,7 +715,7 @@ const MESSAGES: Record<Locale, UiMessages> = {
     exposureBroadTimeBounded: (expiry) =>
       expiry ? `Ilimitada · Expira em ${expiry}` : 'Ilimitada · Com prazo',
     exposureCappedTemp: 'Limitada · Com prazo',
-    exposureCappedPerm: 'Limitada · Até o uso, alteração ou revogação',
+    exposureCappedPerm: 'Limitada · Até esgotar o limite, alterar ou revogar',
     exposureOneTimePermit: 'Transferência única · Por nonce',
     exposureUnconfirmedPartial: 'Verificação incompleta (etapas internas não verificadas)',
     exposureNone: 'Sem permissão contínua',
@@ -871,7 +871,7 @@ const MESSAGES: Record<Locale, UiMessages> = {
     focalLabelBatch: 'PERMISOS SOLICITADOS',
     focalLabelTransfer: 'TRANSFERENCIA SOLICITADA',
     focalLabelEffect: 'EFECTO DETERMINADO',
-    focalLabelValueSent: 'VALOR ENVIADO AL CONTRATO',
+    focalLabelValueSent: 'VALOR SOLICITADO',
     focalLabelAmount: 'MONTO INVOLUCRADO',
     focalOutputUnverified: 'Salida no verificada',
     focalUnknownEffect: 'Efecto no verificado',
@@ -900,7 +900,7 @@ const MESSAGES: Record<Locale, UiMessages> = {
     sigSubmissionDeadlineLabel: 'Plazo para enviar la firma',
     allowanceDurationLabel: 'Duración del permiso resultante',
     untilConsumedOrRevokedValue:
-      'No vence con la firma (hasta usarse, cambiarse o revocarse)',
+      'No vence con la firma (hasta agotar el límite, modificarlo o revocarlo)',
     oneTimeNonceTransferValue: 'Transferencia única por nonce (sin permiso continuo)',
     bridgeRouteLabel: 'Ruta cross-chain',
     unverifiedDestinationValue: 'Destino no verificado',
@@ -962,7 +962,7 @@ const MESSAGES: Record<Locale, UiMessages> = {
     exposureBroadTimeBounded: (expiry) =>
       expiry ? `Ilimitada · Expira ${expiry}` : 'Ilimitada · Con vencimiento',
     exposureCappedTemp: 'Limitada · Con vencimiento',
-    exposureCappedPerm: 'Limitada · Hasta su uso, cambio o revocación',
+    exposureCappedPerm: 'Limitada · Hasta agotar el límite, modificarlo o revocarlo',
     exposureOneTimePermit: 'Transferencia única · Por nonce',
     exposureUnconfirmedPartial: 'Verificación incompleta (pasos internos sin verificar)',
     exposureNone: 'Sin permiso continuo',
@@ -1841,7 +1841,8 @@ export function localizeFinding(
           explanation: 'Solicitud bloqueada. La cartera y la solicitud deben estar vinculadas a Sepolia. No se admiten otras redes ni firmas sin red definida. La restricción solo se aplica a solicitudes interceptadas por Approval Lens.' };
   }
 
-  const d = finding.details ?? {};
+  const d = {...finding.details};
+  if (typeof d.ethAmount==='string') d.ethAmount=d.ethAmount.replace(/(\d)\.(\d)/,'$1,$2');
   if (finding.id==='INCOMPLETE_SIGNATURE_TRANSFER') return locale==='pt-BR'
     ? {title:'Lote SignatureTransfer incompleto',explanation:'Alguns itens ou campos obrigatórios não puderam ser verificados.'}
     : {title:'Lote SignatureTransfer incompleto',explanation:'No se pudieron verificar algunos elementos o campos obligatorios.'};
@@ -1894,7 +1895,7 @@ export function localizeFinding(
         } else if (cRole === 'dex_router') {
           desc = `Roteador DEX reconhecido localmente (${cName}) para execução de swaps.`;
         } else if (cRole === 'permit2_escrow') {
-          desc = 'Contrato canônico Uniswap Permit2. Assinaturas Permit2 concedem poder de gasto ao endereço autorizado especificado na mensagem.';
+          desc = 'Contrato canônico Uniswap Permit2. A função approve concede permissão on-chain ao autorizado.';
         } else if (cRole === 'settlement_relayer') {
           desc = `Contrato relayer/liquidação reconhecido localmente (${cName}). Confira sempre os valores e permissões concedidas.`;
         } else if (cRole === 'liquid_staking') {
@@ -2246,7 +2247,7 @@ export function localizeFinding(
       } else if (cRole === 'dex_router') {
         desc = `Router DEX reconocido localmente (${cName}) para ejecución de swaps.`;
       } else if (cRole === 'permit2_escrow') {
-        desc = 'Contrato canónico Uniswap Permit2. Las firmas Permit2 otorgan permiso de gasto al autorizado indicado en el mensaje.';
+        desc = 'Contrato canónico Uniswap Permit2. La función approve concede un permiso en cadena al autorizado.';
       } else if (cRole === 'settlement_relayer') {
         desc = `Contrato relayer/liquidación reconocido localmente (${cName}). Verifica siempre los montos y permisos otorgados.`;
       } else if (cRole === 'liquid_staking') {
@@ -2592,6 +2593,10 @@ export function localizeLimitation(item: string, locale: Locale = 'en'): string 
       ? 'O esquema do payload ou ABI não foi reconhecido; a avaliação de risco é parcial e marcada como NÃO ANALISADO.'
       : 'El esquema del payload o ABI no fue reconocido; la evaluación de riesgo es parcial y se marca como SIN ANALIZAR.';
   }
+  if (item.startsWith('Static decoding inspected the request structure')) {
+    return locale==='pt-BR'?'A estrutura foi identificada. Os efeitos internos não foram simulados.':
+      'Se identificó la estructura. No se simularon los efectos internos.';
+  }
   if (item.startsWith('Static decoding inspected')) {
     return item.includes('unsupported router command')
       ? locale === 'pt-BR'
@@ -2744,7 +2749,7 @@ export function localizeActionSummary(
     if (locale === 'pt-BR') {
       return action.isUnlimited
         ? `Conceder aprovação ERC-20 ILIMITADA de ${tokenLabel} para ${spenderLabel} (até revogar)`
-        : `Aprovar gasto de ${tokenLabel} para ${spenderLabel} (até usar, alterar ou revogar)`;
+        : `Aprovar gasto de ${tokenLabel} para ${spenderLabel} (até esgotar o limite, alterar ou revogar)`;
     }
     if (locale === 'es') {
       return action.isUnlimited
@@ -2753,7 +2758,7 @@ export function localizeActionSummary(
     }
     return action.isUnlimited
       ? `Grant UNLIMITED ERC-20 allowance for ${tokenLabel} to ${spenderLabel} (until revoked)`
-      : `Approve ${tokenLabel} spending allowance for ${spenderLabel} (until used, changed or revoked)`;
+      : `Approve ${tokenLabel} spending allowance for ${spenderLabel} (until exhausted, changed or revoked)`;
   }
 
   if (action.kind === 'ERC20_INCREASE_ALLOWANCE') {

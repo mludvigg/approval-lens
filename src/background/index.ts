@@ -3,7 +3,7 @@ import { analyzeRequest } from '../core/analyzer';
 import { validateCustomRpcUrl } from '../core/rpc';
 import type {
   ExtensionSettings,
-  HistoryRecord,
+  HistoryRecord, ReviewResolution,
   InspectionRequest,
   InspectionResult,
   UserDecision,
@@ -53,7 +53,7 @@ const stormLimiter = new PopupStormLimiter({
   windowMs: 5_000,
 });
 
-const sessionStore = new PendingSessionStore(chromeSessionAdapter, RESTRICTED_BETA);
+const sessionStore = new PendingSessionStore(chromeSessionAdapter, RESTRICTED_BETA,recordHistoryEntry);
 const activeReviewPorts = new Set<chrome.runtime.Port>();
 
 async function getSettings(): Promise<ExtensionSettings> {
@@ -87,10 +87,15 @@ async function getHistory(): Promise<HistoryRecord[]> {
   return (stored[HISTORY_KEY] as HistoryRecord[] | undefined) ?? [];
 }
 
-async function appendHistory(record: HistoryRecord): Promise<void> {
-  const current = await getHistory();
-  const next = [record, ...current].slice(0, MAX_HISTORY);
-  await chrome.storage.session.set({ [HISTORY_KEY]: next });
+// Different origins can finish at the same time. Serialize read-modify-write and clear.
+let historyWrites = Promise.resolve();
+function updateHistory(record?: HistoryRecord): Promise<void> {
+  const write = historyWrites.then(async () => {
+    const next = record ? [record, ...await getHistory()].slice(0, MAX_HISTORY) : [];
+    await chrome.storage.session.set({ [HISTORY_KEY]: next });
+  });
+  historyWrites = write.catch(() => {});
+  return write;
 }
 
 function parseOriginSafe(url?: string): string | undefined {
@@ -106,8 +111,10 @@ async function recordHistoryEntry(
   requestId: string,
   result: InspectionResult,
   decision: UserDecision,
+  resolution: ReviewResolution,
 ): Promise<void> {
-  await appendHistory({
+  stormLimiter.release(requestId);
+  await updateHistory({
     requestId,
     timestamp: new Date().toISOString(),
     origin: result.request.origin,
@@ -115,18 +122,15 @@ async function recordHistoryEntry(
     verdict: result.verdict,
     headline: result.headline,
     decision,
-    result,
+    resolution,
+    // History never needs the frozen transaction payload. Keep the digest and interpreted evidence.
+    result: {...result,request:{...result.request,params:[]}},
   }).catch(() => {});
 }
 
 // Fail-closed: closing the isolated review popup window blocks the request (even after a cold SW restart)
 chrome.windows.onRemoved.addListener((closedWindowId) => {
-  void sessionStore.handleWindowRemoved(closedWindowId).then(async (closedList) => {
-    for (const item of closedList) {
-      stormLimiter.release(item.requestId);
-      await recordHistoryEntry(item.requestId, item.result, 'BLOCK');
-    }
-  });
+  void sessionStore.handleWindowRemoved(closedWindowId);
 });
 
 chrome.runtime.onInstalled.addListener(() => {
@@ -380,9 +384,7 @@ chrome.runtime.onMessage.addListener(
               // Ignore disconnected ports
             }
           }
-          if (cancelled.result) {
-            await recordHistoryEntry(message.requestId, cancelled.result, 'BLOCK');
-          }
+
         }
         sendResponse({ ok: cancelled.cancelled });
       })();
@@ -474,13 +476,6 @@ chrome.runtime.onMessage.addListener(
           normalizedDecision,
         );
         stormLimiter.release(message.requestId);
-        if (resolved && !resolved.alreadyResolved) {
-          await recordHistoryEntry(
-            message.requestId,
-            resolved.result,
-            resolved.decision,
-          );
-        }
         const winIdToClose = resolved?.windowId ?? sender.tab?.windowId;
         if (
           winIdToClose !== undefined &&
@@ -497,13 +492,31 @@ chrome.runtime.onMessage.addListener(
       return true;
     }
 
+    if (message.type==='FOCUS_REVIEW') {
+      if (!isPrivilegedExtensionPageSender(sender,chrome.runtime.id,{requiredPath:'/popup.html'})) {
+        sendResponse({ok:false});
+        return false;
+      }
+      void (async()=>{
+        const session=await sessionStore.pending(message.requestId);
+        if (session?.windowId===undefined) return false;
+        const win=await chrome.windows.get(session.windowId,{populate:true});
+        const expected=chrome.runtime.getURL('review.html?id='+encodeURIComponent(message.requestId));
+        if (!win.tabs?.some(tab=>tab.url===expected)) return false;
+        await chrome.windows.update(session.windowId,{focused:true});
+        return true;
+      })().then(ok=>sendResponse({ok}),()=>sendResponse({ok:false}));
+      return true;
+    }
+
     if (message.type === 'GET_STATE') {
       if (!isPrivilegedExtensionPageSender(sender, chrome.runtime.id)) {
         sendResponse({});
         return false;
       }
-      void Promise.all([getSettings(), getHistory()]).then(([settings, history]) => {
-        sendResponse({ settings, history });
+      void sessionStore.listPending().then(async pending=>{
+        const [settings,history]=await Promise.all([getSettings(),getHistory()]);
+        sendResponse({ settings, history, pending });
       });
       return true;
     }
@@ -524,7 +537,7 @@ chrome.runtime.onMessage.addListener(
         sendResponse({ ok: false });
         return false;
       }
-      void chrome.storage.session.set({ [HISTORY_KEY]: [] }).then(() => {
+      void updateHistory().then(() => {
         sendResponse({ ok: true });
       });
       return true;

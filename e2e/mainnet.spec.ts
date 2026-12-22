@@ -729,3 +729,104 @@ for (const locale of ['en','pt-BR','es']) for (const theme of ['light','dark']) 
     await shot(popup,'history');
   });
 }
+
+test('Round 2 • refocus pending review, reject duplicate and distinguish termination reasons',async()=>{
+  const popup=await context.newPage();
+  await popup.goto(base+'/popup.html');
+  await completeOnboarding(popup);
+  const req=revoke();
+  const original=await startRequest(req.method,req.params);
+  const id=new URL(original.review.url()).searchParams.get('id')!;
+  const repeat=await page.evaluate(params=>window.mainnetFixture.send('eth_sendTransaction',params),req.params);
+  expect(repeat).toBe('4001');
+  await popup.reload();
+  await expect(popup.locator('.pending-review')).toHaveCount(1);
+  await expect(popup.locator('.history-item')).toHaveCount(0);
+  expect(await popup.evaluate(id=>chrome.runtime.sendMessage({type:'FOCUS_REVIEW',requestId:id}),id)).toEqual({ok:true});
+  await popup.locator('.pending-review button').click();
+  expect(context.pages().filter(p=>p.url().includes('review.html'))).toHaveLength(1);
+  await clickDecisionAndWaitClose(original.review,/Block request/i);
+  expect(await original.outcome).toBe('4001');
+  await expect(popup.locator('.pending-review')).toHaveCount(0);
+  await expect(popup.locator('.history-item')).toHaveCount(1);
+  await expect(popup.locator('.history-decision')).toHaveText('Blocked');
+  expect(await popup.evaluate(id=>chrome.runtime.sendMessage({type:'FOCUS_REVIEW',requestId:id}),id)).toEqual({ok:false});
+  const second=await startRequest(req.method,req.params);
+  await expect(second.review.locator('.decision-card')).toBeVisible();
+  await second.review.close();
+  expect(await second.outcome).toBe('4001');
+  await expect(popup.locator('.history-decision').first()).toContainText('Closed');
+  const third=await startRequest(req.method,req.params);
+  await expect(third.review.locator('.decision-card')).toBeVisible();
+  const key='pending:'+new URL(third.review.url()).searchParams.get('id');
+  await context.serviceWorkers()[0].evaluate(async key=>{
+    const data=(await chrome.storage.session.get(key))[key];
+    await chrome.storage.session.set({[key]:{...data,createdAtMs:Date.now()-301000}});
+  },key);
+  await popup.reload();
+  await expect(popup.locator('.history-decision').first()).toContainText('Expired');
+  expect(await third.outcome).toBe('4001');
+  await expect(popup.locator('.history-item')).toHaveCount(3);
+  await expect(popup.locator('.pending-review')).toHaveCount(0);
+  expect(await page.evaluate(()=>window.mainnetFixture.forwarded)).toBe(0);
+});
+
+test('Round 2 • opaque first argument stays out of review, history, and downloads',async()=>{
+  const body='0x49290c1c'+'0'.repeat(24)+account.slice(2)+'00'.repeat(32);
+  const {review,outcome}=await startRequest('eth_sendTransaction',[{from:account,to:'0x'+'3'.repeat(40),data:body,value:'0x'+682499586204124n.toString(16)}]);
+  await completeOnboarding(review);
+  await review.setViewportSize({width:1080,height:780});
+  await expect(review.locator('.decision-card')).toBeVisible();
+  expect((await review.content()).toLowerCase()).not.toContain(account.slice(2));
+  const check=async(view:Page)=>{
+    for(const type of ['HTML','JSON']){
+      const download=view.waitForEvent('download');
+      await view.getByRole('button',{name:new RegExp(type)}).click();
+      const chunks:Buffer[]=[];
+      for await(const chunk of await (await download).createReadStream())chunks.push(chunk);
+      const text=Buffer.concat(chunks).toString();
+      expect(text.toLowerCase()).not.toContain(account.slice(2));
+      expect(text).toContain('0x49290c1c');
+      expect(text).toContain('682499586204124');
+      expect(text).toContain('HIGH_RISK');
+    }
+  };
+  await check(review);
+  await clickDecisionAndWaitClose(review,/Block request/i);
+  expect(await outcome).toBe('4001');
+  const popup=await context.newPage();
+  await popup.goto(base+'/popup.html');
+  await popup.locator('.history-details summary').click();
+  expect((await popup.content()).toLowerCase()).not.toContain(account.slice(2));
+  await check(popup);
+  expect(await page.evaluate(()=>window.mainnetFixture.forwarded)).toBe(0);
+});
+
+import {roundSwap} from '../tests/round2Fixtures';
+
+test('Round 2 • per-step minimums at 372px with external lookups disabled',async()=>{
+  await context.serviceWorkers()[0].evaluate(async()=>{
+    await chrome.storage.local.set({approvalLensSettings:{locale:'pt-BR',theme:'dark',enabled:true,
+      mainnetOnboardingCompleted:true,rpcEnrichmentEnabled:false,abiLookupEnabled:false}});
+  });
+  for (const [id,value] of [['05a','1,025499 USDC'],['05b','0,000817131382601058 ETH'],
+    ['05c','0,000932431463286898 ETH'],['06a','0,000933174917228793 ETH']] as const) {
+    const req=roundSwap(id,true);
+    await page.evaluate(chain=>window.mainnetFixture.setChain(chain),req.chainIdHex!);
+    const {review,outcome}=await startRequest(req.method,req.params);
+    await review.setViewportSize({width:372,height:590});
+    const card=review.locator('.decision-card');
+    await expect(review.locator('.intent-block .impact-body')).toContainText(value);
+    if (id!=='05a') await expect(card).toContainText(value);
+    await expect(review.locator('body')).not.toContainText(/execute ABI|entrada da troca · desconhecido|rede de destino/i);
+    if(id==='06a')await expect(card).toContainText('SWEEP');
+    await review.evaluate(()=>document.fonts.ready);
+    expect(await review.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    const block=review.locator('button[class*="btn-block"]');
+    await expect(block).toBeInViewport({ratio:1});
+    await expect(review.locator('button[class*="btn-allow"]')).toBeInViewport({ratio:1});
+    await block.click();
+    expect(await outcome).toBe('4001');
+  }
+  expect(await page.evaluate(()=>window.mainnetFixture.forwarded)).toBe(0);
+});

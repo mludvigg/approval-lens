@@ -1,5 +1,5 @@
 import { decodeV4, deployedWeth } from './v4';
-import { decodeAbiParameters, parseAbiParameters, type Hex } from 'viem';
+import { encodeAbiParameters, decodeAbiParameters, parseAbiParameters, type Hex } from 'viem';
 import type { DecodedAction } from '../types';
 
 const MSG_SENDER_SENTINEL = '0x0000000000000000000000000000000000000001';
@@ -104,6 +104,20 @@ function extractV3PathTokens(pathHex: string, reverseForExactOut: boolean): {
     : { tokenIn: firstToken, tokenOut: lastToken };
 }
 
+// Keep the declared path even for legacy layouts, but don't promote an
+// unverified encoding into a route-level bound.
+function validV3(input: Hex, modern: boolean): boolean {
+  const layouts = modern ? [PARAMS_SWAP_BYTES_5, PARAMS_SWAP_BYTES_6] : [PARAMS_SWAP_BYTES_5];
+  return layouts.some(types => {
+    try {
+      const args = decodeAbiParameters(types, input);
+      const hops = (args[3].length - 42) / 46;
+      return Number.isInteger(hops) && hops > 0 && (!args[5]?.length || args[5].length === hops)
+        && encodeAbiParameters(types, args) === input.toLowerCase();
+    } catch { return false; }
+  });
+}
+
 function decodeSwapInputs(inputHex: Hex, isV3: boolean) {
   if (isV3) {
     try {
@@ -200,6 +214,7 @@ export function decodeUniversalRouterCommands(params: {
           subActions.push({
             kind: 'PROTOCOL_CALL',
             protocolName: 'Uniswap v3',
+            parameterStatus: validV3(inputHex, !!deployedWeth(params.chainId, routerAddress)) ? 'decoded' : 'unverified',
             functionName: 'V3_SWAP_EXACT_IN',
             commandOpcode: cmdHex,
             targetContract: routerAddress,
@@ -228,6 +243,7 @@ export function decodeUniversalRouterCommands(params: {
           subActions.push({
             kind: 'PROTOCOL_CALL',
             protocolName: 'Uniswap v3',
+            parameterStatus: validV3(inputHex, !!deployedWeth(params.chainId, routerAddress)) ? 'decoded' : 'unverified',
             functionName: 'V3_SWAP_EXACT_OUT',
             commandOpcode: cmdHex,
             targetContract: routerAddress,
@@ -540,7 +556,9 @@ export function decodeUniversalRouterCommands(params: {
         summary: `Universal Router command ${cmdHex} input could not be decoded cleanly`,
       });
     }
-    if (rawByte & 0x80) for (const item of subActions.slice(start)) item.conditional = true;
+    for (const item of subActions.slice(start)) {
+      if (rawByte & 0x80) item.conditional = true;
+    }
   }
 
   // Promote a leg to a final bound only for a single unambiguous delivery.
@@ -550,12 +568,18 @@ export function decodeUniversalRouterCommands(params: {
   const steps = wrap || prefix?.functionName === 'PERMIT2_TRANSFER_FROM' ? subActions.slice(1) : subActions;
   const [first, last] = steps;
   const v4 = first?.functionName === 'V4_SWAP';
-  const [leg, settle, take] = v4 ? first.subActions ?? [] : [first];
-  const simple = !hasUnsupportedCommand && !subActions.some(a => a.conditional) &&
+  const plan = first?.subActions ?? [];
+  const settleFirst = plan[0]?.functionName?.startsWith('SETTLE');
+  const leg = v4 ? plan[settleFirst ? 1 : 0] : first;
+  const settle = plan[settleFirst ? 0 : 1];
+  const take = plan[2];
+  const simple = leg?.parameterStatus!=='unverified' && !hasUnsupportedCommand && !subActions.some(a => a.conditional) &&
     leg?.functionName?.includes('_SWAP_EXACT_') && (leg.tokenAddress || leg.inputIsNative) &&
     (leg.outputTokenAddress || leg.minOutputIsNative) && (!wrap || (prefix.recipientRole==='router' &&
       weth && leg.tokenAddress?.toLowerCase()===weth)) && (!v4 ||
-      (first.subActions?.length === 3 && settle?.functionName?.startsWith('SETTLE') &&
+      (plan.length === 3 && settle?.functionName?.startsWith('SETTLE') &&
+       (!settleFirst || (settle.functionName==='SETTLE' && settle.amountRaw!==undefined &&
+         settle.amountRaw===leg.amountRaw && !leg.functionName.includes('EXACT_OUT'))) &&
        settle.tokenAddress === leg.tokenAddress && ['TAKE','TAKE_ALL'].includes(take?.functionName ?? '') &&
        take.outputTokenAddress === leg.outputTokenAddress && (take.amountSource === 'open_delta' || take.functionName === 'TAKE_ALL')));
   if (simple && leg) {

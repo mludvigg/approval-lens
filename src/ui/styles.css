@@ -1021,7 +1021,7 @@ code,
 
 .kv-grid {
   display: grid;
-  grid-template-columns: 118px 1fr;
+  grid-template-columns: minmax(0, 36%) minmax(0, 1fr);
   gap: 6px var(--space-3);
   font-size: var(--text-meta);
 }
@@ -1032,7 +1032,8 @@ code,
 
 .kv-val {
   color: var(--text);
-  word-break: break-all;
+  word-break: normal;
+  overflow-wrap: anywhere;
 }
 
 .raw-preview-box {
@@ -1636,3 +1637,16 @@ button:disabled {
   .detail-val { text-align: left; justify-content: flex-start; }
   .actions-bar { padding-block: 8px; gap: 6px; }
 }
+
+.pending-review {
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-md);
+  padding: 12px;
+  margin-bottom: 12px;
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.pending-review button { margin-top: 6px; }
+html:has(.actions-bar) { scroll-padding-bottom: 160px; }
+.kv-label { overflow-wrap: anywhere; }

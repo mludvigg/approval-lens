@@ -8,6 +8,7 @@ import {
   INSPECTION_TTL_MS,
   isInterceptedMethod,
   safeClone,
+  snapshotRpc,
   type ContentDecisionMessage,
   type InpageCancelMessage,
   type InpageInspectMessage,
@@ -37,6 +38,7 @@ const safeDefineProperty = Object.defineProperty;
 const safeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
 const safeFreeze = Object.freeze;
 const safeIsArray = Array.isArray;
+const cloneEnvelope = window.structuredClone.bind(window);
 const safeNow = Date.now.bind(Date);
 const safeGetRandomValues = crypto.getRandomValues.bind(crypto);
 const safeAddEventListener = window.addEventListener.bind(window);
@@ -152,12 +154,6 @@ function detectWalletName(provider: EIP1193Provider, explicitName?: string): str
   if (provider.isRabby) return 'Rabby Wallet';
   if (provider.isMetaMask) return 'MetaMask';
   return 'EIP-1193 Wallet';
-}
-
-function normalizeParams(params: unknown): unknown[] {
-  if (safeIsArray(params)) return params;
-  if (params === undefined || params === null) return [];
-  return [params];
 }
 
 function handlePrivatePortMessage(event: MessageEvent): void {
@@ -479,181 +475,90 @@ function wrapProvider(provider: EIP1193Provider, explicitWalletName?: string): E
 
   const walletName = detectWalletName(provider, explicitWalletName);
 
+  type Snapshot = ReturnType<typeof snapshotRpc>;
+  type Callback = (err: unknown, response?: unknown) => void;
+  const capture = (input: unknown) => {
+    try {
+      if (safeIsArray(input)) {
+        const batch = cloneEnvelope(input);
+        if (!batchContainsInterceptedOrInvalidCall(batch)) return {pass: batch};
+      } else {
+        const {method, params, id, jsonrpc} = input as Parameters<typeof snapshotRpc>[0];
+        if (typeof method === 'string' && method && !isInterceptedMethod(method)) {
+          // Preserve named and omitted parameters for unrelated RPCs.
+          return {pass: {method, ...(params !== undefined ? {params} : {}),
+            ...(id !== undefined ? {id} : {}), ...(jsonrpc !== undefined ? {jsonrpc} : {})}};
+        }
+        return {review: snapshotRpc({method, params, id, jsonrpc})};
+      }
+    } catch {
+      // Accessors, unsupported data and malformed batches must never reach the wallet.
+    }
+    throw createBlockedError('Invalid or unsupported RPC payload (fail-closed).');
+  };
+
+  async function authorize(target: EIP1193Provider, {method, params}: Snapshot) {
+    if (!isInterceptedMethod(method)) throw createBlockedError('Unsupported inspection method.');
+    const [chainIdHex, account] = await SafePromise.all([
+      resolveChainId(target), resolveActiveAccount(target),
+    ]);
+    const outcome = await requestInspection(target, method, params, walletName, chainIdHex, account);
+    if (outcome.decision !== 'ALLOW') throw createBlockedError(outcome.reason);
+    if (!(await verifyPreHandoffContext(target, chainIdHex, account))) {
+      throw createBlockedError('Wallet account or network changed before handoff (fail-closed).');
+    }
+    grantApprovedPostCredit(method, params);
+  }
+
   const proxy = new SafeProxy(provider, {
     get(target, prop, receiver) {
       if (prop === 'request') {
-        return async (args: { method: string; params?: unknown[] | object }) => {
-          if (safeIsArray(args)) {
-            if (batchContainsInterceptedOrInvalidCall(args)) {
-              throw createBlockedError(
-                'JSON-RPC batch signing requests are blocked by Approval Lens.',
-              );
-            }
-            return target.request(args as unknown as { method: string });
-          }
-
-          if (!args || !isInterceptedMethod(args.method)) {
-            return target.request(args);
-          }
-
-          // TOCTOU mitigation: deep-clone & freeze params BEFORE inspection
-          const frozenParams = deepFreeze(safeClone(normalizeParams(args.params)));
-          const [chainIdHex, account] = await SafePromise.all([
-            resolveChainId(target),
-            resolveActiveAccount(target),
-          ]);
-
-          const outcome = await requestInspection(
-            target,
-            args.method,
-            frozenParams,
-            walletName,
-            chainIdHex,
-            account,
-          );
-
-          if (outcome.decision !== 'ALLOW') {
-            throw createBlockedError(outcome.reason);
-          }
-
-          if (!(await verifyPreHandoffContext(target, chainIdHex, account))) {
-            throw createBlockedError(
-              'Wallet account or network changed before handoff (fail-closed).',
-            );
-          }
-
-          // Allow the underlying EIP-1193 bridge (e.g. MetaMask WindowPostMessageStream)
-          // to emit this exact pre-approved payload once without re-triggering inspection.
-          grantApprovedPostCredit(args.method, frozenParams);
-
-          // Forward the exact frozen snapshot the user reviewed
-          return target.request({
-            method: args.method,
-            params: safeClone(frozenParams),
-          });
+        return async (input: unknown) => {
+          const {pass, review} = capture(input);
+          if (!review) return target.request(pass as Snapshot);
+          await authorize(target, review);
+          return target.request({method:review.method, params:cloneEnvelope(review.params)});
         };
       }
 
-      if (prop === 'sendAsync' && typeof target.sendAsync === 'function') {
-        return (
-          payload: { method: string; params?: unknown[] } | unknown[],
-          cb: (err: unknown, response?: unknown) => void,
-        ) => {
-          if (safeIsArray(payload)) {
-            if (batchContainsInterceptedOrInvalidCall(payload)) {
-              cb(
-                createBlockedError(
-                  'JSON-RPC batch signing requests are blocked by Approval Lens.',
-                ),
-              );
-              return;
-            }
-            return target.sendAsync!(
-              payload as unknown as { method: string; params?: unknown[] },
-              cb,
-            );
+      if ((prop === 'sendAsync' && typeof target.sendAsync === 'function') ||
+          (prop === 'send' && typeof target.send === 'function')) {
+        return (input: unknown, second?: unknown) => {
+          const cb = typeof second === 'function' ? second as Callback : undefined;
+          const byName = typeof input === 'string' && prop === 'send';
+          let rpc;
+          try {
+            rpc = capture(byName ? {method:input,params:second} : input);
+          } catch (error) {
+            if (cb) return cb(error);
+            return SafePromise.reject(error);
           }
-
-          if (!payload || !isInterceptedMethod(payload.method)) {
-            return target.sendAsync!(payload, cb);
+          if (prop === 'sendAsync' && !cb) throw createBlockedError('Missing RPC callback.');
+          if (!rpc.review) {
+            if (prop === 'sendAsync') return target.sendAsync!(rpc.pass as Snapshot, cb!);
+            return byName ? target.send!(input, second) : target.send!(rpc.pass, second);
           }
-
-          const frozenParams = deepFreeze(safeClone(normalizeParams(payload.params)));
-          void SafePromise.all([resolveChainId(target), resolveActiveAccount(target)]).then(
-            ([chainIdHex, account]) =>
-              requestInspection(
-                target,
-                payload.method as InterceptedMethod,
-                frozenParams,
-                walletName,
-                chainIdHex,
-                account,
-              ).then(async (outcome) => {
-                if (outcome.decision !== 'ALLOW') {
-                  cb(createBlockedError(outcome.reason));
-                  return;
-                }
-                if (!(await verifyPreHandoffContext(target, chainIdHex, account))) {
-                  cb(
-                    createBlockedError(
-                      'Wallet account or network changed before handoff (fail-closed).',
-                    ),
-                  );
-                  return;
-                }
-                grantApprovedPostCredit(payload.method as InterceptedMethod, frozenParams);
-                target.sendAsync!({ ...payload, params: safeClone(frozenParams) }, cb);
-              }),
-          );
-        };
-      }
-
-      if (prop === 'send' && typeof target.send === 'function') {
-        return (...sendArgs: unknown[]) => {
-          const firstArg = sendArgs[0];
-          const secondArg = sendArgs[1];
-
-          // Form 0: JSON-RPC batch array smuggling via provider.send([...], cb?)
-          if (safeIsArray(firstArg)) {
-            if (batchContainsInterceptedOrInvalidCall(firstArg)) {
-              const err = createBlockedError(
-                'JSON-RPC batch signing requests are blocked by Approval Lens.',
-              );
-              if (typeof secondArg === 'function') {
-                (secondArg as (e: unknown) => void)(err);
-                return undefined;
-              }
-              return SafePromise.reject(err);
-            }
-            return target.send!(...sendArgs);
+          const snapshot = rpc.review;
+          const ready = authorize(target, snapshot);
+          if (cb && target.sendAsync) {
+            let called = false;
+            const once: Callback = (err, response) => {
+              if (called) return;
+              called = true;
+              cb(err, response);
+            };
+            void ready.then(() => target.sendAsync!(cloneEnvelope(snapshot), once)).catch(once);
+            return;
           }
-
-          // Form 1: provider.send(method: string, params?: unknown[]) -> Promise
-          if (typeof firstArg === 'string') {
-            if (isInterceptedMethod(firstArg)) {
-              return (proxy.request as EIP1193Provider['request'])({
-                method: firstArg,
-                params: normalizeParams(secondArg),
-              });
-            }
-            return target.send!(...sendArgs);
-          }
-
-          // Form 2 & Form 3: provider.send(payloadObject, callback?)
-          const payload = firstArg as
-            | { id?: unknown; method?: string; params?: unknown[] }
-            | undefined;
-          if (payload && typeof payload === 'object' && isInterceptedMethod(payload.method)) {
-            const cb = secondArg as ((err: unknown, response?: unknown) => void) | undefined;
-            if (typeof cb === 'function') {
-              if (typeof proxy.sendAsync === 'function') {
-                return proxy.sendAsync(
-                  { method: payload.method, params: normalizeParams(payload.params) },
-                  cb,
-                );
-              }
-              void (proxy.request as EIP1193Provider['request'])({
-                method: payload.method,
-                params: normalizeParams(payload.params),
-              }).then(
-                (result) => cb(null, { id: payload.id, jsonrpc: '2.0', result }),
-                (error) => cb(error),
-              );
-              return undefined;
-            }
-
-            // 1-arg legacy provider.send(payloadObject) without callback: NEVER bypass to target.send!
-            return (proxy.request as EIP1193Provider['request'])({
-              method: payload.method,
-              params: normalizeParams(payload.params),
-            }).then((result) => ({
-              id: payload.id,
-              jsonrpc: '2.0',
-              result,
-            }));
-          }
-
-          return target.send!(...sendArgs);
+          const result = ready.then(() => target.request({
+            method:snapshot.method, params:cloneEnvelope(snapshot.params),
+          }));
+          if (byName) return result;
+          const response = result.then(result => ({
+            id:snapshot.id, jsonrpc:snapshot.jsonrpc ?? '2.0', result,
+          }));
+          if (!cb) return response;
+          void response.then(value => cb(null, value), error => cb(error));
         };
       }
 

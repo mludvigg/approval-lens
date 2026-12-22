@@ -4,7 +4,7 @@
 
 **Approval Lens** is an open-source, local-first Chrome Manifest V3 extension that intercepts EVM wallet approval and signature requests *before* MetaMask, Rabby, or any `EIP-1193` / `EIP-6963` wallet prompts you—translating raw hex permissions into plain language (`EN` / `PT-BR` / `ES`) and surfacing transparent, evidence-backed risk verdicts.
 
-> Built to prioritize **explainability, local-first privacy (`0` outbound network calls by default), honest uncertainty, and minimal Chrome privileges (`["storage"]` only)**—never opaque "100% Safe" scores and never requesting custody of keys.
+**Internal QA only.** See [current scope and version](DEVELOPMENT_STATUS.md). The extension requests the `storage` API permission and injects scripts into matching HTTP and HTTPS pages and frames. [Nine supported methods](docs/ARCHITECTURE.md) are covered through supported interception paths. External enrichment is off by default. The site and wallet can communicate independently.
 
 ---
 

@@ -1,5 +1,22 @@
 # Architecture — Approval Lens
 
+## Internal QA after round 3 · 2026-12-22 · #9a806c86
+
+The [Mainnet manifest template](../public/manifest.json) requests the `storage` API permission. Its content script matches also give it broad site coverage. At `document_start` the provider wrapper runs in MAIN and the bridge runs in ISOLATED on matching HTTP and HTTPS pages, including matching frames (`all_frames`). Browser rules and site access settings still apply. The [protocol](../src/shared/protocol.ts) selects nine methods.
+
+| Request | Methods |
+|---|---|
+| Transactions and batches | `eth_sendTransaction`, `wallet_sendCalls` |
+| Authorizations | `wallet_signAuthorization`, `eth_signAuthorization` |
+| Typed signatures | `eth_signTypedData_v4`, `eth_signTypedData_v3`, `eth_signTypedData` |
+| Other signatures | `personal_sign`, `eth_sign` |
+
+The wrapper captures method, normalized parameters and legacy correlation fields before awaiting wallet context. It hashes the method and parameters together. It rechecks account and network before forwarding the reviewed values once. Correlation fields are outside that digest. Unsupported signing batches and unrepresentable payloads fail closed. Users can pause inspection. Wallet-internal actions and unsupported transports can fall outside the interception path.
+
+The extension defaults to local analysis. Wallet calls for account and chain context and the site's own traffic are separate from optional extension RPC and ABI lookups. Check the per-request log for attempted, skipped and cached reads. The worker requests `TRUSTED_CONTEXTS` for local storage before using settings. Only the toolbar popup receives the custom endpoint in settings responses and may change protection or lookup preferences. Review pages receive locale, theme, onboarding and lookup flags. Trusted extension pages still share the browser's extension privilege boundary.
+
+A live review holds its request in session storage. On resolution, raw parameters are discarded. A decision awaiting reconnection retains the original creation time, origin, tab, frame, document when supplied by Chrome, decision and reason or approval hash. The worker serializes consumption by request ID. The original five-minute deadline never resets. Cleanup runs on worker start, new inspections, pending lists and history clearing. A suspended worker may leave expired metadata until the next cleanup. Clearing history leaves active requests and fresh decisions intact. The separate 30-entry session history retains interpreted evidence and can identify accounts. New personal and generic typed-message history entries also omit free text.
+
 ## Mainnet RC inspection model · 2026-12-18
 
 Each intercepted request has its own frozen payload. Static decoding, registry identity, RPC observations, external ABI matches and unverified selector hints have independent provenance. `assessment` separates exposure, counterparty and confidence. A partially decoded call cannot qualify for `PERMISSION_NOTICE`. No component simulates execution.
@@ -29,7 +46,7 @@ sequenceDiagram
 
     Note over Inpage,Content: document_start: 256-bit boot secret pairs private MessageChannel (0 runtime window.postMessage)
     DApp->>Inpage: provider.request / sendAsync / send (9 intercepted RPC methods)
-    Inpage->>Inpage: Deep-clone + Object.freeze(params) + SHA-256 hashRpcPayload
+    Inpage->>Inpage: Snapshot method, params and correlation, then hash method and params
     Inpage->>Content: INSPECT_REQUEST (over private MessagePort)
     Content->>Content: Validate method, hex requestId & <= 300 KB payload cap
     Content->>BG: chrome.runtime.sendMessage(INSPECT_REQUEST)
@@ -48,8 +65,8 @@ sequenceDiagram
         BG-->>Content: DECIDED: ALLOW + verifiedPayloadHash
         Content-->>Inpage: INSPECT_DECISION(ALLOW, verifiedPayloadHash)
         Inpage->>Inpage: Verify verifiedPayloadHash === expectedPayloadHash
-        Inpage->>Wallet: Forward safeClone(frozenParams)
-        Wallet-->>DApp: User confirms in wallet -> txHash / signature
+        Inpage->>Wallet: Forward reviewed method and parameters
+        Wallet-->>DApp: Independent wallet response or rejection
     end
 ```
 

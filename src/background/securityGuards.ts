@@ -111,15 +111,15 @@ export interface SessionStorageLike {
 }
 
 export interface StoredPendingSession {
-  status: 'PENDING' | 'RESOLVED';
+  status: 'PENDING';
   result: InspectionResult;
   payloadHash: string;
   senderOrigin: string;
   tabId?: number;
   windowId?: number;
+  frameId?: number;
+  documentId?: string;
   createdAtMs: number;
-  decision?: UserDecision;
-  reason?: string;
 }
 
 export interface DecisionOutcome {
@@ -128,10 +128,28 @@ export interface DecisionOutcome {
   payloadHash?: string;
 }
 
+interface Recovery extends DecisionOutcome {
+  status: 'RESOLVED';
+  senderOrigin: string;
+  tabId?: number;
+  frameId?: number;
+  documentId?: string;
+  createdAtMs: number;
+}
+
+type Session = StoredPendingSession | Recovery;
+type Client = Pick<StoredPendingSession, 'senderOrigin'|'tabId'|'frameId'|'documentId'>;
+
+function matches(session: Session, client: Client) {
+  return session.senderOrigin === client.senderOrigin && session.tabId === client.tabId &&
+    session.frameId === client.frameId && session.documentId === client.documentId;
+}
+
+export const INTERRUPTED_PREFIX = 'interrupted:';
 const PENDING_KEY_PREFIX = 'pending:';
 const EXPIRED = 'Inspection expired. Start a new request.';
 
-function fresh(session: StoredPendingSession, now: number): boolean {
+function fresh(session: Session, now: number): boolean {
   const age = now - session.createdAtMs;
   return age >= 0 && age < INSPECTION_TTL_MS;
 }
@@ -162,7 +180,7 @@ export function isPrivilegedExtensionPageSender(
 
 export class PendingSessionStore {
   private readonly storage: SessionStorageLike;
-  private readonly waiters = new Map<string, Array<(outcome: DecisionOutcome) => void>>();
+  private readonly waiters = new Map<string, (outcome: DecisionOutcome) => void>();
 
   constructor(storage: SessionStorageLike, private readonly restricted = false,
     private readonly onResolved?: (id:string,result:InspectionResult,decision:UserDecision,resolution:ReviewResolution)=>Promise<void>) {
@@ -173,12 +191,25 @@ export class PendingSessionStore {
     return `${PENDING_KEY_PREFIX}${requestId}`;
   }
 
+  // Serialize storage transitions per ID. Never hold the lock while waiting for user input.
+  private readonly writes = new Map<string, Promise<void>>();
+  private async transition<T>(id: string, operation: () => Promise<T>): Promise<T> {
+    const previous = this.writes.get(id) ?? Promise.resolve();
+    const next = previous.then(operation);
+    const done = next.then(() => {}, () => {});
+    this.writes.set(id, done);
+    try { return await next; }
+    finally { if (this.writes.get(id) === done) this.writes.delete(id); }
+  }
+
   async createPending(params: {
     requestId: string;
     result: InspectionResult;
     payloadHash: string;
     senderOrigin: string;
     tabId?: number;
+    frameId?: number;
+    documentId?: string;
     windowId?: number;
     nowMs?: number;
   }): Promise<void> {
@@ -188,13 +219,23 @@ export class PendingSessionStore {
       payloadHash: params.payloadHash,
       senderOrigin: params.senderOrigin,
       tabId: params.tabId,
+      frameId: params.frameId,
+      documentId: params.documentId,
       windowId: params.windowId,
       createdAtMs: params.nowMs ?? Date.now(),
     };
-    await this.storage.set({ [this.key(params.requestId)]: session });
+    await this.transition(params.requestId, async () => {
+      const key = this.key(params.requestId);
+      if ((await this.storage.get(key))[key]) throw new Error('Duplicate inspection');
+      await this.storage.set({ [key]: session });
+    });
   }
 
   async attachWindowId(requestId: string, windowId: number): Promise<{ stillPending: boolean }> {
+    return this.transition(requestId, () => this.attach(requestId, windowId));
+  }
+
+  private async attach(requestId: string, windowId: number) {
     const k = this.key(requestId);
     const stored = await this.storage.get(k);
     const session = stored[k] as StoredPendingSession | undefined;
@@ -223,7 +264,34 @@ export class PendingSessionStore {
     return session;
   }
 
+  async sweep(now = Date.now()): Promise<void> {
+    const all = await this.storage.getAll();
+    for (const [key, raw] of Object.entries(all)) {
+      if (key.startsWith(INTERRUPTED_PREFIX)) {
+        if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= now || raw > now + INSPECTION_TTL_MS)
+          await this.storage.remove(key);
+        continue;
+      }
+      if (!key.startsWith(PENDING_KEY_PREFIX)) continue;
+      const id = key.slice(PENDING_KEY_PREFIX.length);
+      await this.transition(id, async () => {
+        const current = (await this.storage.get(key))[key] as Session | undefined;
+        if (!current) return;
+        if (!fresh(current, now)) {
+          // A new request can appear between the scan and this read.
+          if (current.createdAtMs > now && current.createdAtMs <= Date.now()) return;
+          if (current.status === 'PENDING') await this.finish(id, 'BLOCK', EXPIRED, now);
+          else await this.storage.remove(key);
+        } else if (current.status === 'RESOLVED' && 'result' in current) {
+          // Pre-upgrade sessions lack document binding. Never replay their approval.
+          await this.storage.remove(key);
+        }
+      });
+    }
+  }
+
   async listPending() {
+    await this.sweep();
     const sessions=await this.storage.getAll();
     const items:{requestId:string;origin:string;expiresAt:number}[]=[];
     for(const [key,raw] of Object.entries(sessions)){
@@ -242,16 +310,18 @@ export class PendingSessionStore {
 
   waitInMemory(requestId: string, remainingMs = INSPECTION_TTL_MS): Promise<DecisionOutcome> {
     return new Promise<DecisionOutcome>((resolve) => {
-      const list = this.waiters.get(requestId) ?? [];
+      if (this.waiters.has(requestId)) {
+        resolve({decision:'BLOCK', reason:'Inspection already claimed (fail-closed).'});
+        return;
+      }
       const timer = setTimeout(() => {
         void this.resolveDecision(requestId, 'BLOCK', EXPIRED)
-          .finally(() => resolve({ decision: 'BLOCK', reason: EXPIRED }));
+          .catch(() => {}).finally(() => resolve({ decision: 'BLOCK', reason: EXPIRED }));
       }, Math.max(0, remainingMs));
-      list.push(outcome => {
+      this.waiters.set(requestId, outcome => {
         clearTimeout(timer);
         resolve(outcome);
       });
-      this.waiters.set(requestId, list);
     });
   }
 
@@ -263,86 +333,47 @@ export class PendingSessionStore {
     requestId: string;
     senderOrigin: string;
     tabId?: number;
+    frameId?: number;
+    documentId?: string;
     isWindowOpen: (windowId: number) => Promise<boolean>;
     nowMs?: number;
   }): Promise<DecisionOutcome> {
-    const k = this.key(params.requestId);
-    const stored = await this.storage.get(k);
-    const session = stored[k] as StoredPendingSession | undefined;
-
-    if (!session) {
-      return {
-        decision: 'BLOCK',
-        reason: 'Inspection session expired or was not found (fail-closed).',
-      };
-    }
-
-    // Strict origin & tab binding so no other tab/frame can poll or consume this requestId
-    if (
-      session.senderOrigin !== params.senderOrigin ||
-      (session.tabId !== undefined &&
-        session.tabId !== params.tabId)
-    ) {
-      return {
-        decision: 'BLOCK',
-        reason: 'Unauthorized origin or tab for pending inspection (fail-closed).',
-      };
-    }
-
-    const now = params.nowMs ?? Date.now();
-    if (!fresh(session, now)) {
-      if (session.status === 'PENDING') {
-        await this.resolveDecision(params.requestId, 'BLOCK', EXPIRED, now);
+    const id = params.requestId;
+    const k = this.key(id);
+    const blocked = (reason:string): DecisionOutcome => ({decision:'BLOCK',reason});
+    const state = await this.transition(id, async () => {
+      const session = (await this.storage.get(k))[k] as Session | undefined;
+      if (!session || !matches(session, params)) {
+        return {outcome: blocked('Unauthorized or missing inspection session (fail-closed).')};
       }
-      await this.storage.remove(k).catch(() => {});
-      return {
-        decision: 'BLOCK',
-        reason: 'Approval Lens inspection session timed out (fail-closed).',
-      };
-    }
-
-    if (session.status === 'RESOLVED' && session.decision) {
-      await this.storage.remove(k);
-      if (this.policyBlocked(session)) return { decision: 'BLOCK', reason: 'Sepolia only.' };
-      return {
-        decision: session.decision,
-        reason: session.reason,
-        payloadHash: session.decision === 'ALLOW' ? session.payloadHash : undefined,
-      };
-    }
-
-    // Register in-memory waiter BEFORE async isWindowOpen check so a concurrent
-    // SUBMIT_DECISION arriving mid-check can never miss the waiter!
-    const waiterPromise = this.waitInMemory(params.requestId, session.createdAtMs + INSPECTION_TTL_MS - now);
-
-    // Verify the isolated review popup window is still alive (handles window closure while SW was stopped)
-    if (session.windowId !== undefined) {
-      const open = await params.isWindowOpen(session.windowId).catch(() => false);
-      if (!open) {
-        await this.resolveDecision(
-          params.requestId,
-          'BLOCK',
-          'Review window closed without approval (fail-closed).',
-          params.nowMs,
-        );
-        await this.storage.remove(k).catch(() => {});
-        return waiterPromise;
+      const now = params.nowMs ?? Date.now();
+      if (!fresh(session, now)) {
+        if (session.status === 'PENDING') await this.finish(id, 'BLOCK', EXPIRED, now);
+        else await this.storage.remove(k);
+        return {outcome: blocked(EXPIRED)};
       }
+      if (session.status === 'RESOLVED') {
+        await this.storage.remove(k);
+        if ('result' in session) return {outcome: blocked(EXPIRED)};
+        const outcome: DecisionOutcome = session.decision === 'ALLOW' && session.payloadHash
+          ? {decision:'ALLOW', payloadHash:session.payloadHash}
+          : blocked(session.reason ?? 'Blocked by Approval Lens.');
+        return {outcome};
+      }
+      if (session.status !== 'PENDING' || this.waiters.has(id))
+        return {outcome: blocked('Inspection already claimed (fail-closed).')};
+      return {windowId:session.windowId, waiter:this.waitInMemory(id,
+        session.createdAtMs + INSPECTION_TTL_MS - now)};
+    });
+    if (state.outcome) return state.outcome;
+    if (state.windowId !== undefined && !await params.isWindowOpen(state.windowId).catch(()=>false)) {
+      await this.resolveDecision(id, 'BLOCK', 'Review window closed without approval (fail-closed).', params.nowMs);
     }
-
-    return waiterPromise;
+    return state.waiter!;
   }
 
-  private readonly resolving = new Set<string>();
-
   async resolveDecision(requestId:string,decision:UserDecision,customReason?:string,nowMs?:number) {
-    if (this.resolving.has(requestId)) return null;
-    this.resolving.add(requestId);
-    try {
-      return await this.finish(requestId,decision,customReason,nowMs);
-    } finally {
-      this.resolving.delete(requestId);
-    }
+    return this.transition(requestId, () => this.finish(requestId,decision,customReason,nowMs));
   }
 
   private async finish(
@@ -360,17 +391,7 @@ export class PendingSessionStore {
     const k = this.key(requestId);
     const stored = await this.storage.get(k);
     const session = stored[k] as StoredPendingSession | undefined;
-    if (!session) return null;
-
-    if (session.status === 'RESOLVED') {
-      return {
-        result: session.result,
-        windowId: session.windowId,
-        payloadHash: session.payloadHash,
-        decision: session.decision ?? 'BLOCK',
-        alreadyResolved: true,
-      };
-    }
+    if (!session || session.status !== 'PENDING') return null;
 
     let resolution:ReviewResolution = customReason===EXPIRED?'expired':
       customReason?.startsWith('Review window closed')?'closed':customReason?'interrupted':'explicit';
@@ -391,24 +412,25 @@ export class PendingSessionStore {
       payloadHash: decision === 'ALLOW' ? session.payloadHash : undefined,
     };
 
-    const activeWaiters = this.waiters.get(requestId);
+    const waiter = this.waiters.get(requestId);
     this.waiters.delete(requestId);
 
-    if (activeWaiters && activeWaiters.length > 0) {
-      await this.storage.remove(k).catch(() => {});
-      for (const resolve of activeWaiters) {
-        resolve(outcome);
+    if (waiter || resolution === 'expired') {
+      try {
+        await this.storage.remove(k);
+      } catch (error) {
+        waiter?.({decision:'BLOCK', reason:'Session cleanup failed.'});
+        throw error;
       }
+      waiter?.(outcome);
     } else {
-      // SW cold-restarted and SUBMIT_DECISION arrived before content script's AWAIT_PENDING_DECISION reconnect:
-      // Persist RESOLVED state briefly in chrome.storage.session so AWAIT_PENDING_DECISION consumes & deletes it.
-      const resolvedSession: StoredPendingSession = {
-        ...session,
-        status: 'RESOLVED',
-        decision,
-        reason,
+      // Persist only the already policy-checked decision until its original deadline.
+      const recovery: Recovery = {
+        status:'RESOLVED', senderOrigin:session.senderOrigin, tabId:session.tabId,
+        frameId:session.frameId, documentId:session.documentId, createdAtMs:session.createdAtMs,
+        ...outcome,
       };
-      await this.storage.set({ [k]: resolvedSession });
+      await this.storage.set({[k]:recovery});
     }
 
     await this.onResolved?.(requestId,session.result,decision,resolution);
@@ -425,6 +447,8 @@ export class PendingSessionStore {
     requestId: string;
     senderOrigin: string;
     tabId?: number;
+    frameId?: number;
+    documentId?: string;
     reason?: string;
     nowMs?: number;
   }): Promise<{
@@ -437,10 +461,7 @@ export class PendingSessionStore {
     if (!session || session.status !== 'PENDING') {
       return { cancelled: false };
     }
-    if (
-      session.senderOrigin !== params.senderOrigin ||
-      (session.tabId !== undefined && session.tabId !== params.tabId)
-    ) {
+    if (!matches(session, params)) {
       return { cancelled: false };
     }
     const res = await this.resolveDecision(

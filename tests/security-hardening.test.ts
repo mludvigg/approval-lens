@@ -760,3 +760,47 @@ describe('Restricted build boundaries', () => {
     expect(await store.getPendingResult('read', 301000)).toBeNull();
   });
 });
+
+describe('Cold decision minimization', () => {
+  const binding = {senderOrigin:'https://dapp.example.org',tabId:41,frameId:2,documentId:'doc'};
+  async function setup() {
+    const db = createMemorySessionStorage();
+    const result = await analyzeRequest(buildReq('personal_sign',['PRIVATE_SAMPLE',USER_ADDR]));
+    for (const requestId of ['cold','active']) {
+      await new PendingSessionStore(db).createPending({...binding,requestId,result,windowId:4,
+        payloadHash:'b'.repeat(64),nowMs:Date.now()});
+    }
+    return {db,store:new PendingSessionStore(db)};
+  }
+  it('discards raw results at resolution and delivers exactly once to the bound document',async()=>{
+    const {db,store}=await setup();
+    await store.resolveDecision('cold','ALLOW');
+    const saved=(await db.getAll())['pending:cold'];
+    expect.soft(saved).not.toHaveProperty('result');
+    expect.soft(JSON.stringify(saved).includes('PRIVATE_SAMPLE')).toBe(false);
+    const client={...binding,requestId:'cold',isWindowOpen:async()=>true};
+    const restarted=new PendingSessionStore(db);
+    const wrong={...client,documentId:'other'};
+    expect.soft((await restarted.awaitDecision(wrong)).decision).toBe('BLOCK');
+    const outcomes=await Promise.all([restarted.awaitDecision(client),restarted.awaitDecision(client)]);
+    expect(outcomes.filter(o=>o.decision==='ALLOW')).toEqual([{decision:'ALLOW',payloadHash:'b'.repeat(64)}]);
+    expect(await db.getAll()).not.toHaveProperty('pending:cold');
+  });
+  it('sweeps expired decisions and interruptions while keeping active and unrelated state',async()=>{
+    const {db,store}=await setup();
+    await store.resolveDecision('cold','BLOCK');
+    const saved=(await db.getAll())['pending:cold'] as object;
+    expect.soft(saved).not.toHaveProperty('result');
+    await db.set({'pending:cold':{...saved,createdAtMs:Date.now()-301000},
+      'interrupted:old':true,'interrupted:expired':Date.now()-1,'interrupted:recent':Date.now()+5000,unrelated:123});
+    expect((await store.listPending()).map(item=>item.requestId)).toEqual(['active']);
+    expect(Object.keys(await db.getAll()).sort()).toEqual(['interrupted:recent','pending:active','unrelated']);
+  });
+  it('serializes two legitimate recovery attempts', async()=>{
+    const {store}=await setup();
+    await store.resolveDecision('cold','ALLOW');
+    const client={...binding,requestId:'cold',isWindowOpen:async()=>true};
+    const outcomes=await Promise.all([store.awaitDecision(client),store.awaitDecision(client)]);
+    expect(outcomes.map(o=>o.decision).sort()).toEqual(['ALLOW','BLOCK']);
+  });
+});

@@ -138,7 +138,7 @@ const copy = {
   confidence: ["Analysis","Análise","Análisis"],
   registry: ["Local registry","Registro local","Registro local"],
   generated: ["Generated","Gerado em","Generado el"],
-  privacy: ["Wallet identifiers are masked. Public contracts, values, timestamps, message previews and the request hash may remain visible. Review before sharing.","A carteira foi mascarada. Contratos públicos, valores, horários, prévias de mensagens e o hash da solicitação podem permanecer visíveis. Revise antes de compartilhar.","La cartera se ha ocultado. Los contratos públicos, importes, horarios, vistas previas y el hash de la solicitud pueden seguir visibles. Revisa antes de compartir."],
+  privacy: ["Wallet identifiers are masked. Personal messages and generic typed-data text are omitted. Public contracts, values, timestamps and the request hash may remain visible. Review before sharing.","A carteira foi mascarada. O texto de mensagens pessoais e de dados tipados genéricos foi omitido. Contratos públicos, valores, horários e o hash da solicitação podem permanecer visíveis. Revise antes de compartilhar.","La cartera se ha ocultado. Se omite el texto de mensajes personales y datos tipados genéricos. Los contratos públicos, importes, horarios y el hash de la solicitud pueden seguir visibles. Revisa antes de compartir."],
   local_decoder: ["Local analysis","Análise local","Análisis local"],
   local_reputation: ["Local registry","Registro local","Registro local"],
   rpc_read: ["RPC query","Consulta RPC","Consulta RPC"],

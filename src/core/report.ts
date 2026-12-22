@@ -93,7 +93,22 @@ function sanitizeDecodedAction(
   account?: string,
 ): DecodedAction {
   const freeText = decoded.kind === 'PERSONAL_SIGN' || decoded.kind === 'TYPED_DATA_GENERIC';
-  const omitPreview = decoded.kind === 'UNKNOWN_CALLDATA' || (freeText && !sensitive);
+  // Never spread message fields here. Historical previews, argument names, SIWE
+  // identifiers and even the EIP-712 type name can contain user-supplied text.
+  if (freeText) {
+    const address = (value?: string) => value && /^0x[\da-f]{40}$/i.test(value)
+      ? redactIfSensitiveAddress(value, sensitive) : undefined;
+    return {
+      kind: decoded.kind,
+      summary: decoded.kind === 'PERSONAL_SIGN'
+        ? 'Personal signature message omitted' : 'Unrecognized EIP-712 fields omitted',
+      targetContract: address(decoded.targetContract),
+      spender: address(decoded.spender),
+      isPartialDecode: decoded.isPartialDecode,
+      subActions: decoded.subActions?.map(sub => sanitizeDecodedAction(sub, sensitive, account)),
+    };
+  }
+  const omitPreview = decoded.kind === 'UNKNOWN_CALLDATA';
   return {
     ...decoded,
     spender: redactIfSensitiveAddress(decoded.spender, sensitive),
@@ -143,7 +158,11 @@ function sanitizeFindings(
   findings: readonly RiskFinding[],
   sensitive: RegExp | undefined,
 ): RiskFinding[] {
-  return findings.map((f) => ({
+  return findings.map((f) => f.id === 'SIWE_DOMAIN_MISMATCH' ? {
+    id:f.id, severity:f.severity, source:f.source,
+    title:'Sign-In domain mismatch',
+    explanation:'The sign-in domain differs from the requesting site. Signing could allow session hijacking.',
+  } : ({
     ...f,
     title: scrubUrlsAndSensitiveAddresses(f.title, sensitive),
     explanation: scrubUrlsAndSensitiveAddresses(f.explanation, sensitive),
@@ -184,6 +203,8 @@ export function buildSanitizedReport(
   // Bind before shortening addresses. Equal prefixes and suffixes do not prove identity.
   const verifiedRead = !result.request.account ||
     result.request.account.toLowerCase() === result.decoded.owner?.toLowerCase();
+  const decoded = sanitizeDecodedAction(result.decoded, sensitive, result.request.account);
+  const message = decoded.kind === 'PERSONAL_SIGN' || decoded.kind === 'TYPED_DATA_GENERIC';
   const report:SanitizedReport = {
     schema: 'approval-lens-report/v1',
     generatedAt: new Date().toISOString(),
@@ -194,7 +215,7 @@ export function buildSanitizedReport(
     decision,
     resolution,
     verdict: result.verdict,
-    headline: scrubUrlsAndSensitiveAddresses(result.headline, sensitive),
+    headline: message ? decoded.summary : scrubUrlsAndSensitiveAddresses(result.headline, sensitive),
     origin: sanitizeOrigin(result.request.origin),
     topLevelOrigin: result.request.topLevelOrigin
       ? sanitizeOrigin(result.request.topLevelOrigin)
@@ -203,11 +224,12 @@ export function buildSanitizedReport(
     method: result.request.method,
     chainIdHex: result.request.chainIdHex,
     payloadHash: result.request.payloadHash,
-    decoded: sanitizeDecodedAction(result.decoded, sensitive, result.request.account),
+    decoded,
     assessment: result.assessment && {
       ...result.assessment,
       counterparty: { ...result.assessment.counterparty,
-        address: redactIfSensitiveAddress(result.assessment.counterparty.address, sensitive) },
+        address: message && !/^0x[\da-f]{40}$/i.test(result.assessment.counterparty.address ?? '')
+          ? undefined : redactIfSensitiveAddress(result.assessment.counterparty.address, sensitive) },
     },
     findings: sanitizeFindings(result.findings, sensitive),
     limitations: result.limitations,
@@ -218,7 +240,7 @@ export function buildSanitizedReport(
     },
     networkLog: sanitizeNetworkLog(result.networkLog, sensitive),
     redactionNotice:
-      'Active wallet/owner address occurrences redacted across decoded fields and URL paths/queries/fragments stripped. Target contracts, spenders, amounts, and payload SHA-256 are retained for security triage — verify personal message previews before sharing externally.',
+      'Active wallet/owner address occurrences redacted across decoded fields and URL paths/queries/fragments stripped. Target contracts, spenders, amounts, and payload SHA-256 are retained for security triage — personal messages and generic typed-data text omitted. Review before sharing.',
   };
   // Apply the same redaction to nested optional metadata and future string fields.
   // Keep the payload digest unchanged even if it happens to contain an address.

@@ -1,6 +1,12 @@
 # Approval Lens `v0.6.0-rc.1` — Development Status
 
-## Current candidate · 2026-12-18
+## Internal QA · 2026-12-22
+
+The local Mainnet RC candidate is #9a806c86 on `fix/round-3-review`, based on #20245e1c (`e025a5c`). The independent review used sanitized source #5f63e1b2. See [scope and recovery](docs/ARCHITECTURE.md), [report privacy](docs/HTML_EXPORTS.md) and [remaining gates](KNOWN_LIMITATIONS.md). The five founder checks on #5ce66200 have not been repeated on this candidate.
+
+The root benchmark JSON files and corresponding documents are historical snapshots from December 18. The new [evaluation and calibration](benchmarks/9a806c86/) were run in a separate directory. The local evidence bundle records the source commit, toolchain, checksums and separate sanitized source identity.
+
+## Historical candidate · 2026-12-18
 
 **Feature freeze** on `feat/mainnet-rc` following `7054b87`. See the [founder checklist](FOUNDER_ACCEPTANCE_CHECKLIST.md) and [known limitations and release blockers](KNOWN_LIMITATIONS.md). Build **#48cd1b57** replaces the previously packaged #2fea2970. Use the [founder report](FOUNDER_FINE_TUNING_REPORT.md) for the acceptance matrix, wallet status, limitations and current screenshots. No distribution is authorized.
 

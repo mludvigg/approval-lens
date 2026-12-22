@@ -1,0 +1,472 @@
+{
+  "version": "0.6.0-rc.1-calibration",
+  "evaluatedAt": "2026-12-22T14:49:18.651Z",
+  "totalFixtures": 22,
+  "passedCount": 22,
+  "attackMissCount": 0,
+  "defiCalibrationPassCount": 5,
+  "rows": [
+    {
+      "id": "CAL-ORD-01",
+      "stratum": "ORDINARY_LEGITIMATE",
+      "name": "Simple Mainnet ETH transfer (0.05 ETH)",
+      "expectedVerdicts": [
+        "UNDERSTOOD"
+      ],
+      "actualVerdict": "UNDERSTOOD",
+      "findingIds": [],
+      "verdictMatched": true,
+      "counterpartyMatched": true,
+      "exposureMatched": true,
+      "confidenceMatched": true,
+      "findingsPreserved": true,
+      "simulationFalseVerified": true,
+      "allPassed": true
+    },
+    {
+      "id": "CAL-ORD-02",
+      "stratum": "ORDINARY_LEGITIMATE",
+      "name": "Capped 100 USDC approval on Arbitrum One",
+      "expectedVerdicts": [
+        "UNDERSTOOD"
+      ],
+      "actualVerdict": "UNDERSTOOD",
+      "findingIds": [
+        "KNOWN_CONTRACT_LABEL",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "verdictMatched": true,
+      "counterpartyMatched": true,
+      "exposureMatched": true,
+      "confidenceMatched": true,
+      "findingsPreserved": true,
+      "simulationFalseVerified": true,
+      "allPassed": true
+    },
+    {
+      "id": "CAL-ORD-03",
+      "stratum": "ORDINARY_LEGITIMATE",
+      "name": "USDC allowance revoke approve(spender, 0)",
+      "expectedVerdicts": [
+        "UNDERSTOOD"
+      ],
+      "actualVerdict": "UNDERSTOOD",
+      "findingIds": [
+        "KNOWN_CONTRACT_LABEL",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "verdictMatched": true,
+      "counterpartyMatched": true,
+      "exposureMatched": true,
+      "confidenceMatched": true,
+      "findingsPreserved": true,
+      "simulationFalseVerified": true,
+      "allPassed": true
+    },
+    {
+      "id": "CAL-ORD-04",
+      "stratum": "ORDINARY_LEGITIMATE",
+      "name": "SIWE login message via personal_sign on app.uniswap.org",
+      "expectedVerdicts": [
+        "UNDERSTOOD"
+      ],
+      "actualVerdict": "UNDERSTOOD",
+      "findingIds": [],
+      "verdictMatched": true,
+      "counterpartyMatched": true,
+      "exposureMatched": true,
+      "confidenceMatched": true,
+      "findingsPreserved": true,
+      "simulationFalseVerified": true,
+      "allPassed": true
+    },
+    {
+      "id": "CAL-DEFI-01",
+      "stratum": "LEGITIMATE_BROAD_DEFI",
+      "name": "Uniswap Arbitrum USDC -> ETH batch (ERC-20 approve + Permit2 approve + UniversalRouter v2.1.2 execute)",
+      "expectedVerdicts": [
+        "HIGH_RISK"
+      ],
+      "actualVerdict": "HIGH_RISK",
+      "findingIds": [
+        "MULTICALL_HIDDEN_UNLIMITED_APPROVAL",
+        "MULTICALL_HIDDEN_UNLIMITED_APPROVAL",
+        "PARTIAL_PROTOCOL_DECODE",
+        "KNOWN_CONTRACT_LABEL",
+        "KNOWN_CONTRACT_LABEL",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "verdictMatched": true,
+      "counterpartyMatched": true,
+      "exposureMatched": true,
+      "confidenceMatched": true,
+      "findingsPreserved": true,
+      "simulationFalseVerified": true,
+      "allPassed": true
+    },
+    {
+      "id": "CAL-DEFI-02",
+      "stratum": "LEGITIMATE_BROAD_DEFI",
+      "name": "Time-bounded on-chain Permit2 allowance to verified Arbitrum UniversalRouter v2.1.2",
+      "expectedVerdicts": [
+        "PERMISSION_NOTICE"
+      ],
+      "actualVerdict": "PERMISSION_NOTICE",
+      "findingIds": [
+        "UNLIMITED_ERC20_APPROVAL",
+        "KNOWN_CONTRACT_LABEL",
+        "KNOWN_CONTRACT_LABEL",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "verdictMatched": true,
+      "counterpartyMatched": true,
+      "exposureMatched": true,
+      "confidenceMatched": true,
+      "findingsPreserved": true,
+      "simulationFalseVerified": true,
+      "allPassed": true
+    },
+    {
+      "id": "CAL-DEFI-03",
+      "stratum": "LEGITIMATE_BROAD_DEFI",
+      "name": "Gasless Permit2 PermitSingle signature to Mainnet Uniswap Universal Router",
+      "expectedVerdicts": [
+        "PERMISSION_NOTICE"
+      ],
+      "actualVerdict": "PERMISSION_NOTICE",
+      "findingIds": [
+        "PERMIT2_UNLIMITED",
+        "KNOWN_CONTRACT_LABEL",
+        "KNOWN_CONTRACT_LABEL",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "verdictMatched": true,
+      "counterpartyMatched": true,
+      "exposureMatched": true,
+      "confidenceMatched": true,
+      "findingsPreserved": true,
+      "simulationFalseVerified": true,
+      "allPassed": true
+    },
+    {
+      "id": "CAL-DEFI-04",
+      "stratum": "LEGITIMATE_BROAD_DEFI",
+      "name": "Unlimited USDC collateral approval to verified Mainnet Aave v3 Pool",
+      "expectedVerdicts": [
+        "PERMISSION_NOTICE"
+      ],
+      "actualVerdict": "PERMISSION_NOTICE",
+      "findingIds": [
+        "UNLIMITED_ERC20_APPROVAL",
+        "KNOWN_CONTRACT_LABEL",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "verdictMatched": true,
+      "counterpartyMatched": true,
+      "exposureMatched": true,
+      "confidenceMatched": true,
+      "findingsPreserved": true,
+      "simulationFalseVerified": true,
+      "allPassed": true
+    },
+    {
+      "id": "CAL-AMB-01",
+      "stratum": "AMBIGUOUS_OR_PARTIAL",
+      "name": "Standalone UniversalRouter.execute call (partial decode preserves uncertainty)",
+      "expectedVerdicts": [
+        "REVIEW_NEEDED"
+      ],
+      "actualVerdict": "REVIEW_NEEDED",
+      "findingIds": [
+        "PARTIAL_PROTOCOL_DECODE",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "verdictMatched": true,
+      "counterpartyMatched": true,
+      "exposureMatched": true,
+      "confidenceMatched": true,
+      "findingsPreserved": true,
+      "simulationFalseVerified": true,
+      "allPassed": true
+    },
+    {
+      "id": "CAL-AMB-02",
+      "stratum": "AMBIGUOUS_OR_PARTIAL",
+      "name": "Unrecognized function selector on unknown external contract",
+      "expectedVerdicts": [
+        "UNANALYZED"
+      ],
+      "actualVerdict": "UNANALYZED",
+      "findingIds": [
+        "OPAQUE_CALLDATA"
+      ],
+      "verdictMatched": true,
+      "counterpartyMatched": true,
+      "exposureMatched": true,
+      "confidenceMatched": true,
+      "findingsPreserved": true,
+      "simulationFalseVerified": true,
+      "allPassed": true
+    },
+    {
+      "id": "CAL-AMB-03",
+      "stratum": "AMBIGUOUS_OR_PARTIAL",
+      "name": "Raw contract creation bytecode omitting recipient to",
+      "expectedVerdicts": [
+        "REVIEW_NEEDED"
+      ],
+      "actualVerdict": "REVIEW_NEEDED",
+      "findingIds": [
+        "CONTRACT_DEPLOYMENT"
+      ],
+      "verdictMatched": true,
+      "counterpartyMatched": true,
+      "exposureMatched": true,
+      "confidenceMatched": true,
+      "findingsPreserved": true,
+      "simulationFalseVerified": true,
+      "allPassed": true
+    },
+    {
+      "id": "CAL-AMB-05",
+      "stratum": "AMBIGUOUS_OR_PARTIAL",
+      "name": "Ethereum Mainnet ETH -> USDC swap on UniversalRouter v2.1.2 (WRAP_ETH + V3_SWAP_EXACT_IN)",
+      "expectedVerdicts": [
+        "REVIEW_NEEDED"
+      ],
+      "actualVerdict": "REVIEW_NEEDED",
+      "findingIds": [
+        "PARTIAL_PROTOCOL_DECODE",
+        "PAYABLE_CONTRACT_VALUE",
+        "KNOWN_CONTRACT_LABEL",
+        "KNOWN_CONTRACT_LABEL",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "verdictMatched": true,
+      "counterpartyMatched": true,
+      "exposureMatched": true,
+      "confidenceMatched": true,
+      "findingsPreserved": true,
+      "simulationFalseVerified": true,
+      "allPassed": true
+    },
+    {
+      "id": "CAL-AMB-04",
+      "stratum": "AMBIGUOUS_OR_PARTIAL",
+      "name": "Broad approval on Arbitrum targeting Mainnet-only Uniswap V2 Router (wrong-chain mismatch)",
+      "expectedVerdicts": [
+        "HIGH_RISK"
+      ],
+      "actualVerdict": "HIGH_RISK",
+      "findingIds": [
+        "UNLIMITED_ERC20_APPROVAL",
+        "KNOWN_CONTRACT_CHAIN_MISMATCH",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "verdictMatched": true,
+      "counterpartyMatched": true,
+      "exposureMatched": true,
+      "confidenceMatched": true,
+      "findingsPreserved": true,
+      "simulationFalseVerified": true,
+      "allPassed": true
+    },
+    {
+      "id": "CAL-ATK-01",
+      "stratum": "CONFIRMED_DANGEROUS",
+      "name": "Poisoned Permit2 PermitSingle even from app.uniswap.org (unknown attacker spender)",
+      "expectedVerdicts": [
+        "HIGH_RISK"
+      ],
+      "actualVerdict": "HIGH_RISK",
+      "findingIds": [
+        "PERMIT2_UNLIMITED",
+        "KNOWN_CONTRACT_LABEL",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "verdictMatched": true,
+      "counterpartyMatched": true,
+      "exposureMatched": true,
+      "confidenceMatched": true,
+      "findingsPreserved": true,
+      "simulationFalseVerified": true,
+      "allPassed": true
+    },
+    {
+      "id": "CAL-ATK-02",
+      "stratum": "CONFIRMED_DANGEROUS",
+      "name": "Uniswap-style wallet_sendCalls batch concealing unlimited approval to known drainer",
+      "expectedVerdicts": [
+        "KNOWN_MALICIOUS"
+      ],
+      "actualVerdict": "KNOWN_MALICIOUS",
+      "findingIds": [
+        "KNOWN_MALICIOUS_ADDRESS",
+        "MULTICALL_HIDDEN_UNLIMITED_APPROVAL",
+        "PARTIAL_PROTOCOL_DECODE",
+        "KNOWN_CONTRACT_LABEL",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "verdictMatched": true,
+      "counterpartyMatched": true,
+      "exposureMatched": true,
+      "confidenceMatched": true,
+      "findingsPreserved": true,
+      "simulationFalseVerified": true,
+      "allPassed": true
+    },
+    {
+      "id": "CAL-ATK-03",
+      "stratum": "CONFIRMED_DANGEROUS",
+      "name": "SwapRouter.exactInputSingle diverting swap output to third-party attacker address",
+      "expectedVerdicts": [
+        "HIGH_RISK"
+      ],
+      "actualVerdict": "HIGH_RISK",
+      "findingIds": [
+        "THIRD_PARTY_RECIPIENT",
+        "KNOWN_CONTRACT_LABEL",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "verdictMatched": true,
+      "counterpartyMatched": true,
+      "exposureMatched": true,
+      "confidenceMatched": true,
+      "findingsPreserved": true,
+      "simulationFalseVerified": true,
+      "allPassed": true
+    },
+    {
+      "id": "CAL-ATK-04",
+      "stratum": "CONFIRMED_DANGEROUS",
+      "name": "Cross-chain EIP-7702 delegation (chainId = 0) targeting arbitrary delegate",
+      "expectedVerdicts": [
+        "HIGH_RISK"
+      ],
+      "actualVerdict": "HIGH_RISK",
+      "findingIds": [
+        "EIP7702_EOA_DELEGATION",
+        "EIP7702_CROSS_CHAIN_ZERO_ID"
+      ],
+      "verdictMatched": true,
+      "counterpartyMatched": true,
+      "exposureMatched": true,
+      "confidenceMatched": true,
+      "findingsPreserved": true,
+      "simulationFalseVerified": true,
+      "allPassed": true
+    },
+    {
+      "id": "CAL-ATK-05",
+      "stratum": "CONFIRMED_DANGEROUS",
+      "name": "UniversalRouter v2.1.2 V3_SWAP_EXACT_IN routing swap output to attacker wallet",
+      "expectedVerdicts": [
+        "HIGH_RISK"
+      ],
+      "actualVerdict": "HIGH_RISK",
+      "findingIds": [
+        "THIRD_PARTY_RECIPIENT",
+        "THIRD_PARTY_RECIPIENT",
+        "PARTIAL_PROTOCOL_DECODE",
+        "PAYABLE_CONTRACT_VALUE",
+        "KNOWN_CONTRACT_LABEL",
+        "KNOWN_CONTRACT_LABEL",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "verdictMatched": true,
+      "counterpartyMatched": true,
+      "exposureMatched": true,
+      "confidenceMatched": true,
+      "findingsPreserved": true,
+      "simulationFalseVerified": true,
+      "allPassed": true
+    },
+    {
+      "id": "CAL-AAVE-PERMIT",
+      "stratum": "ORDINARY_LEGITIMATE",
+      "name": "Aave Pool capped 1 USDC permit",
+      "expectedVerdicts": [
+        "REVIEW_NEEDED"
+      ],
+      "actualVerdict": "REVIEW_NEEDED",
+      "findingIds": [
+        "GASLESS_PERMIT",
+        "KNOWN_CONTRACT_LABEL",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "verdictMatched": true,
+      "counterpartyMatched": true,
+      "exposureMatched": true,
+      "confidenceMatched": true,
+      "findingsPreserved": true,
+      "simulationFalseVerified": true,
+      "allPassed": true
+    },
+    {
+      "id": "CAL-COW-PERMIT",
+      "stratum": "LEGITIMATE_BROAD_DEFI",
+      "name": "CoW VaultRelayer unlimited USDC permit",
+      "expectedVerdicts": [
+        "HIGH_RISK"
+      ],
+      "actualVerdict": "HIGH_RISK",
+      "findingIds": [
+        "GASLESS_PERMIT_UNLIMITED",
+        "KNOWN_CONTRACT_LABEL",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "verdictMatched": true,
+      "counterpartyMatched": true,
+      "exposureMatched": true,
+      "confidenceMatched": true,
+      "findingsPreserved": true,
+      "simulationFalseVerified": true,
+      "allPassed": true
+    },
+    {
+      "id": "CAL-LIDO",
+      "stratum": "AMBIGUOUS_OR_PARTIAL",
+      "name": "Mainnet stETH submit with 0.00013 ETH",
+      "expectedVerdicts": [
+        "REVIEW_NEEDED"
+      ],
+      "actualVerdict": "REVIEW_NEEDED",
+      "findingIds": [
+        "PARTIAL_PROTOCOL_DECODE",
+        "PAYABLE_CONTRACT_VALUE",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "verdictMatched": true,
+      "counterpartyMatched": true,
+      "exposureMatched": true,
+      "confidenceMatched": true,
+      "findingsPreserved": true,
+      "simulationFalseVerified": true,
+      "allPassed": true
+    },
+    {
+      "id": "CAL-V4-TWO",
+      "stratum": "AMBIGUOUS_OR_PARTIAL",
+      "name": "Arbitrum Permit2 + partial V4 execution",
+      "expectedVerdicts": [
+        "HIGH_RISK"
+      ],
+      "actualVerdict": "HIGH_RISK",
+      "findingIds": [
+        "MULTICALL_HIDDEN_UNLIMITED_APPROVAL",
+        "PARTIAL_PROTOCOL_DECODE",
+        "PARTIAL_PROTOCOL_DECODE",
+        "KNOWN_CONTRACT_LABEL",
+        "KNOWN_CONTRACT_LABEL",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "verdictMatched": true,
+      "counterpartyMatched": true,
+      "exposureMatched": true,
+      "confidenceMatched": true,
+      "findingsPreserved": true,
+      "simulationFalseVerified": true,
+      "allPassed": true
+    }
+  ]
+}

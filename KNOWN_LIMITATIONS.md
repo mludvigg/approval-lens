@@ -1,4 +1,12 @@
-# Known limitations · Mainnet RC v0.6.0-rc.1 · #48cd1b57
+# Known limitations · Mainnet RC v0.6.0-rc.1
+
+## Internal QA · #9a806c86 · 22 December 2026
+
+Founder acceptance and independent security sign-off remain release blockers. External distribution remains on hold. The [current scope](docs/ARCHITECTURE.md) describes site access, message privacy, recovery and residual risk.
+
+The Permit2 SignatureTransfer blocker below describes #48cd1b57. The [decoder](src/core/decoders/typedData.ts) already separated `PermitBatchTransferFrom` items in #20245e1c. The [Chromium regression](e2e/mainnet.spec.ts) verifies both orders of 1.2 USDC and maximum WETH on the reference and current builds. The review shows the capped amount and emphasizes unlimited WETH. JSON and HTML retain both amounts and HIGH_RISK. The [decoder and report tests](tests/post-html.test.ts) also cover incomplete items. This specific blocker is closed for the tested formats. Older incomplete reports cannot recover missing fields. Live behavior and Permit2 internal allowances remain unverified.
+
+## Historical founder checkpoint · #48cd1b57
 
 **Feature freeze · 18 December 2026 · Local founder acceptance only.** The [founder report](FOUNDER_FINE_TUNING_REPORT.md) records 114 unit, 64 historical, 22 calibration and 28 browser checks passing. The [Sepolia cancellation record](docs/reports/founder/test10.txt) covers a disposable MetaMask account on a controlled site. Live Mainnet acceptance and independent security review remain open.
 

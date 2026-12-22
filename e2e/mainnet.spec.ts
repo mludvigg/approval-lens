@@ -877,7 +877,7 @@ for (const locale of ['pt-BR', 'en', 'es']) {
           expect(json.verdict).toBe('HIGH_RISK');
           expect(html).toContain('0x49290c1c');
           expect(JSON.stringify(json)).not.toContain('rawPreview');
-        } else expect(json.decoded.rawPreview).toContain('Confirm account');
+        } else {          expect.soft(json.decoded.rawPreview).toBeUndefined();          expect.soft(JSON.stringify(json)).not.toContain('Confirm account');          expect.soft(html).not.toContain('Confirm account');        }
         return json;
       };
       await expect(review.locator('.decision-card')).toBeVisible();
@@ -949,3 +949,115 @@ for (const locale of ['pt-BR','en','es'] as const) {
     expect(await page.evaluate(()=>window.mainnetFixture.forwarded)).toBe(0);
   });
 }
+
+test('Cold storage • clear keeps active and recent recovery, discards expired records',async()=>{
+  const worker=context.serviceWorkers()[0];
+  await worker.evaluate(async()=>{
+    const now=Date.now();
+    const resolved={status:'RESOLVED',senderOrigin:'https://synthetic.invalid',tabId:1,
+      decision:'BLOCK',createdAtMs:now,reason:'Blocked by user in Approval Lens.'};
+    await chrome.storage.session.set({'pending:recent':resolved,'pending:stale':{...resolved,createdAtMs:now-301000},
+      'interrupted:old':true,'interrupted:recent':now+5000,approvalLensHistory:[]});
+    await chrome.storage.local.set({approvalLensSettings:{mainnetOnboardingCompleted:true,customRpcUrl:'https://rpc.invalid/private-fixture'}});
+  });
+  const {review,outcome}=await startRequest('personal_sign',['private-fixture',account]);
+  await expect(review.locator('.decision-card')).toBeVisible();
+  const id=new URL(review.url()).searchParams.get('id')!;
+  const response=await review.evaluate(async requestId=>{
+    const send=(type:string)=>chrome.runtime.sendMessage({type,requestId});
+    return [await send('GET_PENDING_INSPECTION'),await send('GET_STATE'),
+      await chrome.runtime.sendMessage({type:'UPDATE_SETTINGS',settings:{enabled:false}})];
+  },id);
+  expect.soft(response[0].settings).not.toHaveProperty('customRpcUrl');
+  expect.soft(response[1]).toEqual({});
+  expect.soft(response[2].ok).toBe(false);
+  const popup=await context.newPage();
+  await popup.goto(base+'/popup.html');
+  await popup.evaluate(()=>chrome.runtime.sendMessage({type:'CLEAR_HISTORY'}));
+  const keys=await popup.evaluate(async()=>Object.keys(await chrome.storage.session.get(null)));
+  expect.soft(keys.sort()).toEqual(['pending:recent','pending:'+id,'interrupted:recent','approvalLensHistory'].sort());
+  await review.close();
+  expect(await outcome).toBe('4001');
+});
+
+import {items as permissionItems} from '../tests/postHtmlFixtures';
+test('PermitBatchTransferFrom • both orders stay distinct in UI, JSON and HTML',async()=>{
+  await context.serviceWorkers()[0].evaluate(()=>chrome.storage.local.set({approvalLensSettings:{mainnetOnboardingCompleted:true,locale:'en'}}));
+  for(const order of [permissionItems,[...permissionItems].reverse()]){
+    const req=transfers(order);
+    const {review,outcome}=await startRequest(req.method,req.params);
+    await expect(review.getByText(/1\.2 USDC/).first()).toBeVisible();
+    await review.setViewportSize({width:1080,height:820});
+    await expect(review.locator('.decision-card')).toContainText(/Unlimited WETH/i);
+    for(const kind of ['JSON','HTML']){
+      const event=review.waitForEvent('download');
+      await review.getByRole('button',{name:new RegExp(kind)}).click();
+      const chunks:Buffer[]=[];
+      for await(const chunk of await (await event).createReadStream()) chunks.push(chunk);
+      const file=Buffer.concat(chunks).toString();
+      expect(file).toContain('HIGH_RISK');
+      if(kind==='JSON') expect(JSON.parse(file).decoded.subActions).toMatchObject(
+        order.map(({token,amount})=>({tokenAddress:token,amountRaw:amount,isUnlimited:amount===String(maxUint256)})));
+      else {
+        expect(file).toContain('1.2 USDC');
+        expect(file).toMatch(/Unlimited WETH/i);
+      }
+    }
+    await review.close();
+    expect(await outcome).toBe('4001');
+  }
+});
+
+test('Cold storage • MV3 restart without a consumer leaves only a temporary decision',async()=>{
+  const worker=context.serviceWorkers()[0];
+  await worker.evaluate(()=>chrome.storage.local.set({approvalLensSettings:{mainnetOnboardingCompleted:true}}));
+  const {review,outcome}=await startRequest('personal_sign',['SYNTHETIC_ONLY',account]);
+  await expect(review.locator('.decision-card')).toBeVisible();
+  const key='pending:'+new URL(review.url()).searchParams.get('id');
+  // Disconnect the caller before killing the worker. The review page survives.
+  const ended=outcome.catch(()=>undefined);
+  await page.close();
+  await ended;
+  const cdp=await context.newCDPSession(review);
+  await cdp.send('ServiceWorker.enable');
+  await cdp.send('ServiceWorker.stopAllWorkers');
+  await cdp.detach();
+  await review.locator('button[class*="btn-block"]').click();
+  const popup=await context.newPage();
+  await popup.goto(base+'/popup.html');
+  const read=()=>popup.evaluate(async key=>(await chrome.storage.session.get(key))[key],key);
+  await expect.poll(async()=>(await read())?.status).toBe('RESOLVED');
+  const saved=await read();
+  expect.soft(saved).toMatchObject({decision:'BLOCK'});
+  expect.soft(saved).not.toHaveProperty('result');
+  expect.soft(saved).not.toHaveProperty('payloadHash');
+  const state=await popup.evaluate(()=>chrome.storage.session.get(null));
+  expect.soft(JSON.stringify(state).includes('SYNTHETIC_ONLY')).toBe(false);
+  await popup.evaluate(async key=>{
+    const row=(await chrome.storage.session.get(key))[key];
+    await chrome.storage.session.set({[key]:{...row,createdAtMs:Date.now()-301000}});
+    await chrome.runtime.sendMessage({type:'CLEAR_HISTORY'});
+  },key);
+  expect(await read()).toBeUndefined();
+});
+
+test('Local settings • content world cannot read the custom endpoint',async()=>{
+  const worker=context.serviceWorkers()[0];
+  await worker.evaluate(()=>chrome.storage.local.set({approvalLensSettings:{customRpcUrl:'https://rpc.invalid/private-fixture'}}));
+  const cdp=await context.newCDPSession(page);
+  const worlds:number[]=[];
+  cdp.on('Runtime.executionContextCreated',({context:world})=>{
+    if(world.auxData?.type==='isolated') worlds.push(world.id);
+  });
+  await cdp.send('Runtime.enable');
+  let verified=false;
+  for(const contextId of worlds){
+    const {result}=await cdp.send('Runtime.evaluate',{contextId,returnByValue:true,awaitPromise:true,
+      expression:"(async()=>{if(globalThis.chrome?.runtime?.id!=="+JSON.stringify(new URL(base).host)+")return 'other';try{await chrome.storage.local.get('approvalLensSettings');return 'readable'}catch{return 'restricted'}})()"});
+    if(result.value==='other') continue;
+    expect(result.value).toBe('restricted');
+    verified=true;
+  }
+  await cdp.detach();
+  expect(verified).toBe(true);
+});

@@ -1,4 +1,4 @@
-import type { InterceptedMethod, Locale, UserDecision } from '../core/types';
+import type { InterceptedMethod, Locale, ThemePreference, UserDecision } from '../core/types';
 
 declare const __SEPOLIA_BETA__: boolean;
 declare const __MAINNET_RELEASE__: boolean;
@@ -102,6 +102,7 @@ export type BackgroundMessage =
         abiLookupEnabled?: boolean;
         customRpcUrl?: string;
         locale?: Locale;
+        theme?: ThemePreference;
         mainnetOnboardingCompleted?: boolean;
       };
     }
@@ -165,4 +166,35 @@ export async function sha256Hex(input: string): Promise<string> {
 
 export async function hashRpcPayload(method: string, params: unknown[]): Promise<string> {
   return sha256Hex(canonicalJson({ method, params }));
+}
+
+// MV3 messaging uses JSON. Reject values that would change shape on the bridge.
+function assertJson(value: unknown, seen = new WeakSet<object>()): void {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean' ||
+      (typeof value === 'number' && Number.isFinite(value))) return;
+  if (!value || typeof value !== 'object' || seen.has(value)) throw new TypeError('Invalid RPC data');
+  seen.add(value);
+  if (Array.isArray(value)) {
+    if (Object.keys(value).length !== value.length) throw new TypeError('Invalid RPC array');
+    for (const item of value) assertJson(item, seen);
+  } else {
+    if (Object.getPrototypeOf(value) !== Object.prototype) throw new TypeError('Invalid RPC object');
+    for (const item of Object.values(value)) assertJson(item, seen);
+  }
+  seen.delete(value);
+}
+
+const cloneRpc = globalThis.structuredClone.bind(globalThis);
+
+export function snapshotRpc(input: {method: string; params?: unknown; id?: unknown; jsonrpc?: unknown}) {
+  const {method, params, id, jsonrpc} = input;
+  if (typeof method !== 'string' || !method ||
+      (id != null && typeof id !== 'string' && !Number.isFinite(id)) ||
+      (jsonrpc !== undefined && typeof jsonrpc !== 'string')) throw new TypeError('Invalid RPC envelope');
+  const snapshot = cloneRpc({
+    method, params: Array.isArray(params) ? params : params == null ? [] : [params],
+    ...(id !== undefined ? {id} : {}), ...(jsonrpc !== undefined ? {jsonrpc} : {}),
+  });
+  assertJson(snapshot);
+  return deepFreeze(snapshot);
 }

@@ -51,11 +51,11 @@ describe('Message export privacy', () => {
       expect(JSON.stringify(report)).not.toContain('rawPreview');
     });
   }
-  it('keeps a distinct public address and masks prefixed and repeated bare occurrences', async () => {
+  it('omits the entire free text including third-party addresses', async () => {
     const [a] = signers;
     const text = [a, a.toUpperCase(), a.slice(2), other, a.slice(2).toUpperCase()].join(' ');
     const result = await local(signRequest('text', a, text));
-    check(result, [a], [other]);
+    expect(JSON.stringify(check(result, [a]))).not.toContain(other);
   });
   it('omits a legacy message preview when no signer is available', async () => {
     const result = await local(signRequest('text'));
@@ -72,6 +72,35 @@ describe('Message export privacy', () => {
     result.onChain.allowanceOwner = c;
     result.decoded.rawPreview = a.slice(2) + b.slice(2) + c.slice(2) + ' ' + other;
     result.decoded.subActions = [{...result.decoded, owner:b}];
-    check(result, [a,b,c], [other]);
+    expect(JSON.stringify(check(result, [a,b,c]))).not.toContain(other);
   });
+});
+
+for (const format of formats) it('omits free text including nested and legacy fields · '+format,async()=>{
+  const marker='private-test-marker';
+  const request=signRequest(format,signers[0],marker+'.invalid wants you to sign in with your Ethereum account:\n'+marker+'\nURI: https://'+marker+'.invalid/');
+  if(format==='typed') {
+    const typed=JSON.parse(String(request.params[1]));
+    typed.primaryType=marker;
+    typed.domain.verifyingContract=marker;
+    typed.domain.name=marker;
+    typed.message={nested:{[marker]:marker}};
+    request.params[1]=JSON.stringify(typed);
+  }
+  const r=await local(request);
+  expect(r.decoded.rawPreview).toContain(marker);
+  const warnings=r.findings.map(f=>f.id);
+  for(const history of [false,true]) {
+    const copy=structuredClone(r);
+    if(history) {
+      copy.request.params=[];
+      copy.decoded.subActions=[{...copy.decoded,decodedArgs:[{name:marker,type:'string',value:marker}]}];
+    }
+    const report=buildSanitizedReport(copy,history?'BLOCK':undefined);
+    expect(report.findings.map(f=>f.id)).toEqual(warnings);
+    expect(report.payloadHash).toBe(request.payloadHash);
+    for(const file of [JSON.stringify(report),...(['pt-BR','en','es'] as const).map(l=>renderHtmlReport(report,l))])
+      expect.soft(file.includes(marker)).toBe(false);
+  }
+  expect(r.decoded.rawPreview).toContain(marker);
 });

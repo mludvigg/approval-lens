@@ -1,9 +1,25 @@
 import { describe, expect, it } from 'vitest';
 import { analyzeRequest } from '../src/core/analyzer';
 import { buildSanitizedReport, renderHtmlReport } from '../src/core/report';
-import { canonicalJson, deepFreeze, hashRpcPayload, safeClone } from '../src/shared/protocol';
+import { canonicalJson, deepFreeze, hashRpcPayload, safeClone, snapshotRpc } from '../src/shared/protocol';
 
 describe('TOCTOU Payload Freezing & Canonical Hashing', () => {
+  it('reads method and parameters once and binds legacy correlation to the hash input', async()=>{
+    let methods=0, reads=0;
+    const tx={value:'0x1'};
+    const source={get method(){methods++;return 'eth_sendTransaction';},
+      get params(){reads++;return [tx];},id:7,jsonrpc:'2.0'};
+    const frozen=snapshotRpc(source);
+    source.id=8;
+    tx.value='0x2';
+    expect([methods,reads]).toEqual([1,1]);
+    expect(frozen).toEqual({method:'eth_sendTransaction',params:[{value:'0x1'}],id:7,jsonrpc:'2.0'});
+    expect(Object.isFrozen(frozen.params[0])).toBe(true);
+    expect(await hashRpcPayload(frozen.method,frozen.params)).toBe(
+      await hashRpcPayload('eth_sendTransaction',[{value:'0x1'}]));
+    expect(()=>snapshotRpc({method:'personal_sign',params:[new Map()]})).toThrow();
+  });
+
   it('produces identical SHA-256 regardless of object key order', async () => {
     const h1 = await hashRpcPayload('eth_sendTransaction', [{ to: '0xabc', value: '0x1' }]);
     const h2 = await hashRpcPayload('eth_sendTransaction', [{ value: '0x1', to: '0xabc' }]);
@@ -90,7 +106,7 @@ describe('Sanitized Report Generation & XSS Escaping', () => {
     expect(serialized).not.toContain(activeWallet);
     expect(serialized).not.toContain('998877');
     expect(serialized).not.toContain('SUPER_SECRET');
-    expect(siweReport.decoded.rawPreview).toContain('0x1111...1111 (redacted)');
+    expect(siweReport.decoded.rawPreview).toBeUndefined();
 
     // Third-party spender & token contract MUST remain intact for security triage
     const spender = '0xbad0000000000000000000000000000000000bad';

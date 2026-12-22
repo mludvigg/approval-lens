@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { hashRpcPayload } from '../src/shared/protocol';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_PATH = path.resolve(__dirname, '../dist');
@@ -88,6 +89,7 @@ function installMockSepoliaWallet() {
       cb: (err: unknown, response?: unknown) => void,
     ) {
       const items = Array.isArray(payload) ? payload : [payload];
+      (window as any).receivedCorrelation = [(payload as any).id,(payload as any).jsonrpc];
       for (const item of items) {
         if (item?.method) {
           if (!window.__walletForwardedRequests) window.__walletForwardedRequests = [];
@@ -700,5 +702,57 @@ test.describe('Approval Lens Chrome MV3 Extension — End-to-End Security Suite'
     } finally {
       await recoveryPage.close().catch(() => {});
     }
+  });
+
+  test('Frozen handoff • request, sendAsync and send deliver only the reviewed snapshot', async()=>{
+    const client=await context.newPage();
+    await client.goto(LAB_URL);
+    await client.click('#connectBtn');
+    for(const api of ['request','sendAsync','send','sendObject','sendName'] as const) {
+      // Separate these calls from the previous eight-per-origin rate window.
+      if(api==='sendObject') await new Promise(resolve=>setTimeout(resolve,5100));
+      for(const allow of [true,false]) {
+        const opened=context.waitForEvent('page');
+        const params=[{from:'0x'+'1'.repeat(40),to:'0x'+'2'.repeat(40),value:'0x1'}];
+        const result=client.evaluate(async ({api,params})=>{
+          window.__walletForwardedRequests=[];
+          const eth=(window as any).ethereum;
+          const payload={id:71,jsonrpc:'2.0',method:'eth_sendTransaction',params};
+          (window as any).fixturePayload=payload;
+          try {
+            if(api==='request') await eth.request(payload);
+            else if(api==='sendName') await eth.send(payload.method,params);
+            else if(api==='sendObject') {
+              const response=await eth.send(payload);
+              if(response.id!==71 || response.jsonrpc!=='2.0') return 'correlation changed';
+            }
+            else await new Promise((resolve,reject)=>eth[api](payload,(err:unknown,r:unknown)=>err?reject(err):resolve(r)));
+            return 'allowed';
+          } catch(e) {return String((e as {code:number}).code);}
+        },{api,params});
+        const review=await opened;
+        await expect(review.locator('.decision-card')).toBeVisible();
+        const reviewed=await review.evaluate(async()=>{
+          const key='pending:'+new URL(location.href).searchParams.get('id');
+          return (await chrome.storage.session.get(key))[key].result.request;
+        });
+        expect(reviewed).toMatchObject({method:'eth_sendTransaction',params,
+          payloadHash:await hashRpcPayload('eth_sendTransaction',params)});
+        await client.evaluate(()=>{
+          const payload=(window as any).fixturePayload;
+          payload.method='personal_sign';
+          payload.params[0].value='0x2';
+          payload.id=72;
+        });
+        if(allow) await clickDecisionAndWaitClose(review,'Proceed to wallet');
+        else await review.close();
+        expect(await result).toBe(allow?'allowed':'4001');
+        const forwarded=await client.evaluate(()=>window.__walletForwardedRequests);
+        expect.soft(forwarded,api).toEqual(allow?[{method:reviewed.method,params:reviewed.params}]:[]);
+        if(allow && (api==='sendAsync' || api==='send'))
+          expect.soft(await client.evaluate(()=>(window as any).receivedCorrelation)).toEqual([71,'2.0']);
+      }
+    }
+    await client.close();
   });
 });

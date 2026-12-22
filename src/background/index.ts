@@ -1,4 +1,5 @@
 import type { CachedAbiEntry } from '../core/abiLookup';
+import { buildSanitizedReport } from '../core/report';
 import { analyzeRequest } from '../core/analyzer';
 import { validateCustomRpcUrl } from '../core/rpc';
 import type {
@@ -18,6 +19,7 @@ import {
 import {
   isPrivilegedExtensionPageSender,
   PendingSessionStore,
+  INTERRUPTED_PREFIX,
   PopupStormLimiter,
   verifyBridgePayloadHash,
   type SessionStorageLike,
@@ -25,7 +27,7 @@ import {
 
 const SETTINGS_KEY = 'approvalLensSettings';
 const HISTORY_KEY = 'approvalLensHistory';
-const INTERRUPTED_PREFIX = 'interrupted:';
+
 const MAX_HISTORY = 30;
 const MAX_ABI_CACHE = 100;
 
@@ -56,7 +58,26 @@ const stormLimiter = new PopupStormLimiter({
 const sessionStore = new PendingSessionStore(chromeSessionAdapter, RESTRICTED_BETA,recordHistoryEntry);
 const activeReviewPorts = new Set<chrome.runtime.Port>();
 
+// Register MV3 listeners synchronously. Gate reads and writes on local storage isolation.
+const localReady = (async () => {
+  try {
+    await chrome.storage.local.setAccessLevel({accessLevel:'TRUSTED_CONTEXTS'});
+    return true;
+  } catch {
+    return false;
+  }
+})();
+void sessionStore.sweep().catch(() => console.warn('[Approval Lens] Session cleanup unavailable.'));
+
+function screenSettings(settings: ExtensionSettings, popup: boolean) {
+  const {locale, theme, betaAcknowledged, mainnetOnboardingCompleted, rpcEnrichmentEnabled,
+    abiLookupEnabled, enabled, customRpcUrl} = settings;
+  return {locale, theme, betaAcknowledged, mainnetOnboardingCompleted, rpcEnrichmentEnabled,
+    abiLookupEnabled, ...(popup ? {enabled, customRpcUrl} : {})};
+}
+
 async function getSettings(): Promise<ExtensionSettings> {
+  if (!await localReady) throw new Error('Cannot isolate settings');
   const stored = await chrome.storage.local.get(SETTINGS_KEY);
   return {
     ...DEFAULT_SETTINGS,
@@ -114,6 +135,10 @@ async function recordHistoryEntry(
   resolution: ReviewResolution,
 ): Promise<void> {
   stormLimiter.release(requestId);
+  if (result.decoded.kind === 'PERSONAL_SIGN' || result.decoded.kind === 'TYPED_DATA_GENERIC') {
+    const {headline, decoded, findings, assessment} = buildSanitizedReport(result);
+    result = {...result, headline, decoded, findings, assessment};
+  }
   await updateHistory({
     requestId,
     timestamp: new Date().toISOString(),
@@ -233,6 +258,7 @@ chrome.runtime.onMessage.addListener(
             return;
           }
 
+          await sessionStore.sweep();
           const settings = await getSettings();
           if (!settings.enabled) {
             sendResponse({
@@ -283,6 +309,7 @@ chrome.runtime.onMessage.addListener(
             payloadHash: hashCheck.verifiedHash,
             senderOrigin: verifiedOrigin,
             tabId: sender.tab?.id,
+            frameId: sender.frameId, documentId: sender.documentId,
             nowMs: createdAtMs,
           });
 
@@ -312,8 +339,12 @@ chrome.runtime.onMessage.addListener(
 
           const outcome = await decisionPromise;
           sendResponse({ status: 'DECIDED', ...outcome });
-        } catch (err) {
-          console.error('[Approval Lens] Inspection failed (fail-closed):', err);
+        } catch {
+          await sessionStore.cancelPending({
+            requestId:message.requestId, senderOrigin:verifiedOrigin, tabId:sender.tab?.id,
+            frameId:sender.frameId, documentId:sender.documentId, reason:'Inspection interrupted.',
+          }).catch(() => {});
+          console.error('[Approval Lens] Inspection failed (fail-closed).');
           sendResponse({
             status: 'DECIDED',
             decision: 'BLOCK',
@@ -337,6 +368,7 @@ chrome.runtime.onMessage.addListener(
             requestId: message.requestId,
             senderOrigin: verifiedOrigin,
             tabId: sender.tab?.id,
+            frameId: sender.frameId, documentId: sender.documentId,
             isWindowOpen: async (winId) => {
               const w = await chrome.windows.get(winId).catch(() => null);
               return Boolean(w);
@@ -366,13 +398,14 @@ chrome.runtime.onMessage.addListener(
           requestId: message.requestId,
           senderOrigin: verifiedOrigin,
           tabId: sender.tab?.id,
+          frameId: sender.frameId, documentId: sender.documentId,
           reason:
             'Review interrupted because wallet account, network, or connection changed.',
         });
         if (cancelled.cancelled) {
           stormLimiter.release(message.requestId);
           await chrome.storage.session
-            .set({ [`${INTERRUPTED_PREFIX}${message.requestId}`]: true })
+            .set({ [`${INTERRUPTED_PREFIX}${message.requestId}`]: Date.now() + INSPECTION_TTL_MS })
             .catch(() => {});
           for (const port of activeReviewPorts) {
             try {
@@ -409,12 +442,16 @@ chrome.runtime.onMessage.addListener(
       ]).then(([result, settings, interruptedStored]) => {
         sendResponse({
           result,
-          settings,
-          interrupted: Boolean(interruptedStored[interruptedKey]),
+          settings: screenSettings(settings, false),
+          interrupted: Number(interruptedStored[interruptedKey]) > Date.now(),
         });
-      });
+      }).catch(() => sendResponse({result:null}));
       return true;
     }
+
+    const popup = isPrivilegedExtensionPageSender(sender, chrome.runtime.id, {requiredPath:'/popup.html'});
+    const respondSettings = (res: Awaited<ReturnType<typeof saveSettings>>) =>
+      sendResponse(res.ok ? {ok:true,settings:screenSettings(res.settings,popup)} : res);
 
     if (message.type === 'ACKNOWLEDGE_BETA') {
       if (
@@ -429,9 +466,7 @@ chrome.runtime.onMessage.addListener(
         sendResponse({ ok: false, error: 'Unauthorized sender' });
         return false;
       }
-      void saveSettings({ betaAcknowledged: true }).then((res) => {
-        sendResponse(res);
-      });
+      void saveSettings({ betaAcknowledged: true }).then(respondSettings, () => sendResponse({ok:false}));
       return true;
     }
 
@@ -488,7 +523,7 @@ chrome.runtime.onMessage.addListener(
         sendResponse({
           ok: Boolean(resolved && resolved.decision === normalizedDecision),
         });
-      })();
+      })().catch(() => sendResponse({ok:false}));
       return true;
     }
 
@@ -510,14 +545,14 @@ chrome.runtime.onMessage.addListener(
     }
 
     if (message.type === 'GET_STATE') {
-      if (!isPrivilegedExtensionPageSender(sender, chrome.runtime.id)) {
+      if (!popup) {
         sendResponse({});
         return false;
       }
       void sessionStore.listPending().then(async pending=>{
         const [settings,history]=await Promise.all([getSettings(),getHistory()]);
-        sendResponse({ settings, history, pending });
-      });
+        sendResponse({ settings:screenSettings(settings,true), history, pending });
+      }).catch(() => sendResponse({}));
       return true;
     }
 
@@ -526,20 +561,27 @@ chrome.runtime.onMessage.addListener(
         sendResponse({ ok: false });
         return false;
       }
-      void saveSettings(message.settings).then((res) => {
-        sendResponse(res);
-      });
+      const allowed = ['theme', 'locale', 'mainnetOnboardingCompleted'];
+      if (popup) allowed.push('customRpcUrl','enabled','rpcEnrichmentEnabled','abiLookupEnabled');
+      const patch = message.settings;
+      if (!patch || typeof patch !== 'object' || Object.entries(patch).some(([key,value]) =>
+        !allowed.includes(key) || (key === 'theme' ? typeof value !== 'string' || !['light','dark','system'].includes(value) :
+          key === 'locale' ? typeof value !== 'string' || !['en','pt-BR','es'].includes(value) :
+          key === 'customRpcUrl' ? typeof value !== 'string' : typeof value !== 'boolean'))) {
+        sendResponse({ok:false});
+        return false;
+      }
+      void saveSettings(patch).then(respondSettings, () => sendResponse({ok:false}));
       return true;
     }
 
     if (message.type === 'CLEAR_HISTORY') {
-      if (!isPrivilegedExtensionPageSender(sender, chrome.runtime.id)) {
+      if (!popup) {
         sendResponse({ ok: false });
         return false;
       }
-      void updateHistory().then(() => {
-        sendResponse({ ok: true });
-      });
+      void sessionStore.sweep().then(() => updateHistory()).then(
+        () => sendResponse({ok:true}), () => sendResponse({ok:false}));
       return true;
     }
 

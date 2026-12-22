@@ -71,6 +71,8 @@ const ROUTINE_SECONDARY_FINDING_IDS = new Set([
   'REVOKING_FLAGGED_SPENDER',
 ]);
 
+type ReviewSettings = Omit<ExtensionSettings,'enabled'|'customRpcUrl'>;
+
 function SplitAddress({
   address,
   danger = false,
@@ -122,7 +124,7 @@ function ReviewApp() {
   const msg = getMessages(locale);
 
   const [result, setResult] = useState<InspectionResult | null>(null);
-  const [inspectionSettings, setInspectionSettings] = useState<ExtensionSettings | null>(null);
+  const [inspectionSettings, setInspectionSettings] = useState<ReviewSettings | null>(null);
   const [interrupted, setInterrupted] = useState(false);
   const [onboardingChecked, setOnboardingChecked] = useState(false);
   const [acknowledgingBeta, setAcknowledgingBeta] = useState(false);
@@ -213,7 +215,7 @@ function ReviewApp() {
           resp:
             | {
                 result?: InspectionResult | null;
-                settings?: ExtensionSettings;
+                settings?: ReviewSettings;
                 interrupted?: boolean;
               }
             | undefined,
@@ -274,7 +276,7 @@ function ReviewApp() {
         const resp = (await chrome.runtime.sendMessage({
           type: 'ACKNOWLEDGE_BETA',
           requestId: requestId || undefined,
-        })) as { ok?: boolean; settings?: ExtensionSettings } | undefined;
+        })) as { ok?: boolean; settings?: ReviewSettings } | undefined;
         if (resp?.ok && resp.settings) {
           setInspectionSettings(resp.settings);
         }
@@ -282,7 +284,7 @@ function ReviewApp() {
         const resp = (await chrome.runtime.sendMessage({
           type: 'UPDATE_SETTINGS',
           settings: { mainnetOnboardingCompleted: true },
-        })) as { ok?: boolean; settings?: ExtensionSettings } | undefined;
+        })) as { ok?: boolean; settings?: ReviewSettings } | undefined;
         if (resp?.ok && resp.settings) {
           setInspectionSettings(resp.settings);
         }

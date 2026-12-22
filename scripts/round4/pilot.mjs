@@ -1,19 +1,26 @@
 #!/usr/bin/env node
 /**
- * Round 4 Pilot Runner (`npm run agents:round4:pilot`)
+ * Round 4.1 Hardened Pilot Runner (`npm run agents:round4:pilot`)
  *
- * Runs 5 evaluable historical cases (including legitimate controls) + 1 official dApp check
- * (Revoke.cash) to verify track separation, verified #9a806c86 build loading, zero wallet
- * forwarding, zero real signatures/broadcasts, and sanitized report generation.
+ * - Freezes labels and builds a shuffled, strictly opaque schedule of 5 pilot cases
+ *   (including real verifiable historical tx R41-HIST-01 + legitimate controls).
+ * - Executes Track 1 interactive live production pilot on official https://revoke.cash
+ *   (recording visit -> UI action attempt -> request correlation -> review display -> block confirmed).
+ * - Enforces Agent C's 1-to-1 bijection check and end-to-end per-track safety telemetry gate.
+ * - Writes separated Round 4.1 pilot outputs without modifying frozen Round 4.0 files.
  */
 
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { runAgentACuration } from './agent-a-curate.mjs';
-import { runAgentBInspection } from './agent-b-browser.mjs';
-import { evaluateRound4Results, renderRound4MarkdownReport } from './agent-c-evaluate.mjs';
 import { resolveExtensionPaths } from './check.mjs';
+import { runAgentACurationR41 } from './r4_1-agent-a-curate.mjs';
+import { runAgentBInspectionR41 } from './r4_1-agent-b-browser.mjs';
+import {
+  evaluateRound41Results,
+  renderRound41MarkdownReport,
+} from './r4_1-agent-c-evaluate.mjs';
+import { createFrozenBlindSchedule } from './r4_1-schema.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '../..');
@@ -24,51 +31,91 @@ async function main() {
   const headed = args.includes('--headed');
   const { extensionDir, sha256File } = resolveExtensionPaths(args, ROOT);
 
-  const curated = await runAgentACuration({ rootDir: ROOT });
-  const pilotBlindCases = curated.blindInputs.cases.filter((c) => c.pilot).slice(0, 5);
-  if (pilotBlindCases.length < 5) {
-    throw new Error(`Expected 5 pilot cases, found ${pilotBlindCases.length}`);
+  const curated = await runAgentACurationR41({ rootDir: ROOT });
+
+  // Select 5 pilot cases (including verifiable historical R41-HIST-01 + regression/legitimate controls)
+  const pilotCaseIds = new Set([
+    'R41-HIST-01',
+    'R4-PERMIT-01',
+    'R4-NFT-01',
+    'R4-LEGIT-01',
+    'R4-LEGIT-07',
+  ]);
+  const pilotSchedule = createFrozenBlindSchedule(curated.dataset, {
+    filterFn: (c) => pilotCaseIds.has(c.id),
+  });
+
+  if (pilotSchedule.evaluatorSchedule.scheduledCount !== 5) {
+    throw new Error(
+      `Expected 5 scheduled pilot cases, got ${pilotSchedule.evaluatorSchedule.scheduledCount}`,
+    );
   }
 
-  console.log(`[Round 4 Pilot] Running ${pilotBlindCases.length} historical cases + ${skipLive ? '0 (skipped)' : '1'} official dApp check...`);
-  const agentB = await runAgentBInspection({
+  console.log(
+    `[Round 4.1 Pilot] Frozen 5 shuffled opaque cases + ${skipLive ? '0 (skipped)' : '1 interactive Revoke.cash'} live production check...`,
+  );
+
+  const agentB = await runAgentBInspectionR41({
     rootDir: ROOT,
     extensionDir,
     sha256File,
     headed,
     skipLive,
-    pilotOnly: true,
-    blindInputs: { ...curated.blindInputs, cases: pilotBlindCases },
+    blindInputs: pilotSchedule.blindInputsForAgentB,
   });
 
-  const evaluation = evaluateRound4Results(curated.dataset, agentB);
-  const markdown = renderRound4MarkdownReport(evaluation);
+  const evaluation = evaluateRound41Results(
+    curated.dataset,
+    pilotSchedule.evaluatorSchedule,
+    agentB,
+    {
+      liveExplicitlySkipped: skipLive,
+      publicAllowlist: curated.publicAllowlist,
+    },
+  );
+  const markdown = renderRound41MarkdownReport(evaluation);
 
   const outDir = path.join(ROOT, 'agents-results/round4');
   await mkdir(outDir, { recursive: true });
-  await writeFile(path.join(outDir, 'pilot-evaluation.json'), `${JSON.stringify(evaluation, null, 2)}\n`, 'utf8');
-  await writeFile(path.join(outDir, 'pilot-report.md'), markdown, 'utf8');
+  await writeFile(
+    path.join(outDir, 'pilot-evaluation-r4_1.json'),
+    `${JSON.stringify(evaluation, null, 2)}\n`,
+    'utf8',
+  );
+  await writeFile(path.join(outDir, 'pilot-report-r4_1.md'), markdown, 'utf8');
 
-  const m = evaluation.track2CombinedMetrics;
-  console.log(`[Round 4 Pilot] Build: ${evaluation.preflight.verifiedHashBuildLabel} (visible: ${evaluation.preflight.visibleBuildId})`);
-  console.log(`[Round 4 Pilot] Explicit danger detection: ${m.explicitDangerDetection.formatted}`);
-  console.log(`[Round 4 Pilot] Dangerous rated UNDERSTOOD/PERMISSION_NOTICE: ${m.dangerousUnderstoodOrNotice.formatted}`);
-  console.log(`[Round 4 Pilot] Real signatures: ${evaluation.safetyCounters.realSignatures} | Broadcasts: ${evaluation.safetyCounters.realBroadcasts} | Forwarded: ${evaluation.safetyCounters.forwardedToWalletCount}`);
-  console.log(`[Round 4 Pilot] Extension external queries: ${evaluation.safetyCounters.extensionExternalQueryCount} | Provider RPC: ${evaluation.safetyCounters.providerRpcCount}`);
-  console.log('[Round 4 Pilot] Saved sanitized pilot output to agents-results/round4/pilot-evaluation.json');
+  const m = evaluation.metricsByExecutionSurface.combinedAllTrack2;
+  const live0 = evaluation.track1LiveProduction.scenarios[0];
 
-  if (
-    evaluation.safetyCounters.realSignatures !== 0 ||
-    evaluation.safetyCounters.realBroadcasts !== 0 ||
-    evaluation.safetyCounters.forwardedToWalletCount !== 0 ||
-    evaluation.safetyCounters.extensionExternalQueryCount !== 0
-  ) {
-    console.error('[Round 4 Pilot] Safety invariant violated!');
+  console.log(
+    `[Round 4.1 Pilot] Build: ${evaluation.preflight.verifiedHashBuildLabel} | 1-to-1 Bijection: ${evaluation.integrity.uniqueMatchedCount}/${evaluation.integrity.scheduledCount} (issues=${evaluation.integrity.issues.length})`,
+  );
+  if (live0) {
+    const st = live0.stages;
+    console.log(
+      `[Round 4.1 Pilot] Live Revoke.cash funnel: status=${live0.status} | visit=${st.visit.reached} | action=${st.actionAttempted.reached} | observed=${st.requestObserved.reached} | review=${st.reviewDisplayed.reached} | blocked=${st.blockConfirmed.reached}`,
+    );
+  }
+  console.log(
+    `[Round 4.1 Pilot] Explicit danger: ${m.explicitDangerDetection.formatted} | Field fidelity: ${m.fieldFidelity.overallApplicableFields.formatted}`,
+  );
+  console.log(
+    `[Round 4.1 Pilot] Totals (all tracks): sigs=${evaluation.safetyTelemetry.totals.realSignatures}, broadcasts=${evaluation.safetyTelemetry.totals.realBroadcasts}, forwarded=${evaluation.safetyTelemetry.totals.forwardedToWalletCount}, extQueries=${evaluation.safetyTelemetry.totals.extensionExternalQueryCount}, providerRpc=${evaluation.safetyTelemetry.totals.providerRpcCount}`,
+  );
+
+  if (!evaluation.overallApproved) {
+    console.error('[Round 4.1 Pilot] FAILED approval gate:', {
+      integrityIssues: evaluation.integrity.issues,
+      safetyGatePassed: evaluation.safetyTelemetry.safetyGatePassed,
+      unmeasuredInTotals: evaluation.safetyTelemetry.unmeasuredInTotals,
+    });
     process.exitCode = 1;
+  } else {
+    console.log('[Round 4.1 Pilot] PASSED all integrity, telemetry, and live-funnel gates.');
   }
 }
 
 main().catch((err) => {
-  console.error('[Round 4 Pilot] Error:', err);
+  console.error('[Round 4.1 Pilot] Error:', err);
   process.exit(1);
 });

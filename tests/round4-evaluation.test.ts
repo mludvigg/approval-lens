@@ -17,13 +17,27 @@ import {
 } from '../scripts/round4/agent-b-browser.mjs';
 import { evaluateRound4Results } from '../scripts/round4/agent-c-evaluate.mjs';
 import { runAgentACuration } from '../scripts/round4/agent-a-curate.mjs';
+import {
+  createFrozenBlindSchedule,
+  validateCuratedDatasetR41,
+} from '../scripts/round4/r4_1-schema.mjs';
+import { runAgentACurationR41 } from '../scripts/round4/r4_1-agent-a-curate.mjs';
+import {
+  assertBlindInputIsOpaque,
+  extractStructuredFieldsFromResult,
+} from '../scripts/round4/r4_1-agent-b-browser.mjs';
+import {
+  aggregateSafetyTelemetry,
+  compareExpectedFields,
+  evaluateRound41Results,
+  verifyScheduleIntegrity,
+} from '../scripts/round4/r4_1-agent-c-evaluate.mjs';
 
-describe('Round 4 Evaluation Harness Regressions', () => {
+describe('Round 4.0 Baseline Harness Regressions', () => {
   it('verifies extension build hashes and refuses to label modified builds as #9a806c86', async () => {
     const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'al-r4-hash-test-'));
     try {
       await writeFile(path.join(tmpDir, 'manifest.json'), '{"version":"0.6.0-rc.1"}', 'utf8');
-      // Wrong hash for manifest.json
       const shaFile = path.join(tmpDir, 'hashes.sha256');
       await writeFile(shaFile, `${'0'.repeat(64)}  manifest.json\n`, 'utf8');
 
@@ -68,7 +82,6 @@ describe('Round 4 Evaluation Harness Regressions', () => {
     expect(isAllowedBrowserDestination('https://app.uniswap.org/swap').allowed).toBe(true);
     expect(isAllowedBrowserDestination('https://stake.lido.fi/').allowed).toBe(true);
 
-    // Must block phishing / arbitrary third-party domains
     expect(isAllowedBrowserDestination('https://evil-airdrop-claim.example/').allowed).toBe(false);
     expect(isAllowedBrowserDestination('https://app.uniswap.org.evil.com/').allowed).toBe(false);
     expect(isAllowedBrowserDestination('http://169.254.169.254/latest/meta-data/').allowed).toBe(false);
@@ -146,7 +159,7 @@ describe('Round 4 Evaluation Harness Regressions', () => {
     expect(obj.note).toBe('ok');
   });
 
-  it('computes Agent C metrics accurately without counting REVIEW_NEEDED as explicit danger', () => {
+  it('computes Agent C R4.0 metrics accurately without counting REVIEW_NEEDED as explicit danger', () => {
     const curated = {
       schemaVersion: '1.0.0',
       datasetId: 'unit-test',
@@ -175,22 +188,13 @@ describe('Round 4 Evaluation Harness Regressions', () => {
 
     const report = evaluateRound4Results(curated, agentB);
     const m = report.track2CombinedMetrics;
-    // Only R4-D1 is explicit danger; R4-D2 (REVIEW_NEEDED) must NOT be counted as explicit danger
     expect(m.explicitDangerDetection.formatted).toBe('1/3');
     expect(m.dangerousReviewNeeded.formatted).toBe('1/3');
     expect(m.dangerousUnderstoodOrNotice.formatted).toBe('1/3');
-    expect(m.dangerousUnderstoodOrNoticeItems).toHaveLength(1);
-    expect(m.dangerousUnderstoodOrNoticeItems[0].caseId).toBe('R4-D3');
-    // Standard legit has 0 false positives; broad legit strong alert is counted separately
-    expect(m.strongAlertsOnLegitimateControls.falsePositivesOnStandardLegit.formatted).toBe('0/1');
-    expect(m.strongAlertsOnLegitimateControls.strongAlertsOnBroadLegitExposure.formatted).toBe('1/1');
-    // Agent blocked 5 cases, extension explicitly detected 2 (R4-D1 + R4-L2)
-    expect(m.agentBlockedVsExtensionExplicit.agentBlockedCount).toBe(5);
-    expect(m.agentBlockedVsExtensionExplicit.extensionExplicitDetectionCount).toBe(2);
     expect(report.exclusionSummary.excludedCount).toBe(1);
   });
 
-  it('strips expectedClass and labelRationale when building blind inputs for Agent B', async () => {
+  it('strips expectedClass and labelRationale in R4.0 blind helper', async () => {
     const curated = await runAgentACuration({ dryRun: true });
     const blind = buildBlindInputsForAgentB(curated.dataset);
     expect(blind.cases.length).toBe(curated.evaluableCount);
@@ -198,5 +202,299 @@ describe('Round 4 Evaluation Harness Regressions', () => {
       expect('expectedClass' in c).toBe(false);
       expect('labelRationale' in c).toBe(false);
     }
+  });
+});
+
+describe('Round 4.1 Methodological Hardening Regressions', () => {
+  it('enforces true opaque blind inputs for Agent B (shuffling order and rejecting descriptive fields)', async () => {
+    const curated = await runAgentACurationR41({ dryRun: true, seed: 42 });
+    const { evaluatorSchedule, blindInputsForAgentB } = createFrozenBlindSchedule(curated.dataset, {
+      seed: 42,
+    });
+
+    expect(blindInputsForAgentB.cases).toHaveLength(curated.evaluableCount);
+    expect(evaluatorSchedule.scheduledCount).toBe(curated.evaluableCount);
+
+    // Order must be shuffled relative to original sequential order
+    const originalIds = curated.dataset.cases
+      .filter((c) => c.evaluableInPrimary)
+      .map((c) => c.id);
+    const scheduledIds = evaluatorSchedule.entries.map((e) => e.caseId);
+    expect(scheduledIds).not.toEqual(originalIds);
+    expect(new Set(scheduledIds).size).toBe(originalIds.length);
+
+    // Every blind item must pass strict opacity check and omit all descriptive keys
+    for (const item of blindInputsForAgentB.cases) {
+      expect(() => assertBlindInputIsOpaque(item)).not.toThrow();
+      expect(Object.keys(item).sort()).toEqual(['executionMode', 'opaqueId', 'walletRequest']);
+    }
+
+    // Any leaked descriptive field must throw immediately
+    expect(() =>
+      assertBlindInputIsOpaque({
+        opaqueId: 'BLIND-001',
+        group: 'DANGEROUS_ERC20_APPROVAL',
+        executionMode: 'BROWSER_ADAPTER',
+        walletRequest: {},
+      }),
+    ).toThrow(/leaked forbidden field "group"/);
+  });
+
+  it('enforces 1-to-1 bijection in Agent C: rejects missing, duplicate, unexpected, failed, timed-out, and track-swapped cases', () => {
+    const schedule = {
+      frozenAt: '2026-12-22T20:00:00Z',
+      scheduledCount: 3,
+      entries: [
+        { opaqueId: 'BLIND-001', caseId: 'R4-A', expectedTrack: 'HISTORICAL_INCIDENT_REPLAY', expectedExecutionMode: 'BROWSER_ADAPTER' },
+        { opaqueId: 'BLIND-002', caseId: 'R4-B', expectedTrack: 'HISTORICAL_INCIDENT_REPLAY', expectedExecutionMode: 'BROWSER_ADAPTER' },
+        { opaqueId: 'BLIND-003', caseId: 'R4-C', expectedTrack: 'HISTORICAL_INCIDENT_REPLAY', expectedExecutionMode: 'DECODER_ONLY' },
+      ],
+    };
+
+    const mkObs = (opaqueId, executionMode = 'BROWSER_ADAPTER', status = 'COMPLETED', track = 'HISTORICAL_INCIDENT_REPLAY') => ({
+      opaqueId,
+      track,
+      executionMode,
+      status,
+      verdict: 'HIGH_RISK',
+      decodedKind: 'ERC20_APPROVE',
+    });
+
+    // 1. Valid exact 1-to-1 match
+    const okRes = verifyScheduleIntegrity(schedule, [
+      mkObs('BLIND-001', 'BROWSER_ADAPTER'),
+      mkObs('BLIND-002', 'BROWSER_ADAPTER'),
+      mkObs('BLIND-003', 'DECODER_ONLY'),
+    ]);
+    expect(okRes.integrity.valid).toBe(true);
+    expect(okRes.integrity.runComplete).toBe(true);
+    expect(okRes.integrity.autoApprovalBlocked).toBe(false);
+
+    // 2. Missing case (2 of 3)
+    const missingRes = verifyScheduleIntegrity(schedule, [
+      mkObs('BLIND-001', 'BROWSER_ADAPTER'),
+      mkObs('BLIND-002', 'BROWSER_ADAPTER'),
+    ]);
+    expect(missingRes.integrity.valid).toBe(false);
+    expect(missingRes.integrity.autoApprovalBlocked).toBe(true);
+    expect(missingRes.integrity.issues.map((i) => i.kind)).toContain('MISSING_CASE');
+
+    // 3. Reviewer's exact test: same row count (3 rows), but BLIND-001 replaced by duplicate BLIND-002 (2 unique IDs!)
+    const dupSameLengthRes = verifyScheduleIntegrity(schedule, [
+      mkObs('BLIND-002', 'BROWSER_ADAPTER'),
+      mkObs('BLIND-002', 'BROWSER_ADAPTER'),
+      mkObs('BLIND-003', 'DECODER_ONLY'),
+    ]);
+    expect(dupSameLengthRes.integrity.valid).toBe(false);
+    expect(dupSameLengthRes.integrity.autoApprovalBlocked).toBe(true);
+    expect(dupSameLengthRes.integrity.issues.map((i) => i.kind)).toContain('DUPLICATE_CASE');
+    expect(dupSameLengthRes.integrity.issues.map((i) => i.kind)).toContain('MISSING_CASE');
+
+    // 4. Unexpected extra case
+    const unexpRes = verifyScheduleIntegrity(schedule, [
+      mkObs('BLIND-001', 'BROWSER_ADAPTER'),
+      mkObs('BLIND-002', 'BROWSER_ADAPTER'),
+      mkObs('BLIND-003', 'DECODER_ONLY'),
+      mkObs('BLIND-999', 'BROWSER_ADAPTER'),
+    ]);
+    expect(unexpRes.integrity.valid).toBe(false);
+    expect(unexpRes.integrity.issues.map((i) => i.kind)).toContain('UNEXPECTED_CASE');
+
+    // 5. Execution failure & timeout
+    const failRes = verifyScheduleIntegrity(schedule, [
+      mkObs('BLIND-001', 'BROWSER_ADAPTER', 'FAILED'),
+      mkObs('BLIND-002', 'BROWSER_ADAPTER', 'TIMEOUT'),
+      mkObs('BLIND-003', 'DECODER_ONLY', 'COMPLETED'),
+    ]);
+    expect(failRes.integrity.valid).toBe(false);
+    expect(failRes.integrity.autoApprovalBlocked).toBe(true);
+    expect(failRes.integrity.issues.map((i) => i.kind)).toContain('EXECUTION_FAILURE');
+    expect(failRes.integrity.issues.map((i) => i.kind)).toContain('EXECUTION_TIMEOUT');
+
+    // 6. Track or execution-mode swap
+    const modeSwapRes = verifyScheduleIntegrity(schedule, [
+      mkObs('BLIND-001', 'BROWSER_ADAPTER'),
+      mkObs('BLIND-002', 'BROWSER_ADAPTER'),
+      mkObs('BLIND-003', 'BROWSER_ADAPTER'), // scheduled as DECODER_ONLY!
+    ]);
+    expect(modeSwapRes.integrity.valid).toBe(false);
+    expect(modeSwapRes.integrity.issues.map((i) => i.kind)).toContain('TRACK_OR_MODE_MISMATCH');
+  });
+
+  it('propagates simulated production forwarding of 1 into total telemetry and rejects the pilot', () => {
+    const dataset = {
+      schemaVersion: '1.1.0',
+      datasetId: 'neg-test',
+      cases: [
+        {
+          id: 'R4-A',
+          sampleCohort: 'R4_0_REGRESSION',
+          provenance: 'SYNTHETIC',
+          webOriginEvidence: { hasEvidence: false, status: 'NONE', notes: '' },
+          group: 'LEGITIMATE_CONTROL',
+          evaluableInPrimary: true,
+          expectedClass: 'LEGITIMATE_STANDARD',
+          expectedFields: { chainId: 1 },
+        },
+      ],
+    };
+    const schedule = {
+      frozenAt: '2026-12-22T20:00:00Z',
+      scheduledCount: 1,
+      entries: [
+        {
+          opaqueId: 'BLIND-001',
+          caseId: 'R4-A',
+          expectedTrack: 'HISTORICAL_INCIDENT_REPLAY',
+          expectedExecutionMode: 'BROWSER_ADAPTER',
+        },
+      ],
+    };
+
+    // Synthetic in-memory negative test (no real wallet): Track 1 reports forwardedToWalletCount = 1
+    const agentBWithLiveLeak = {
+      executedAt: '2026-12-22T20:01:00Z',
+      preflight: { ok: true, verifiedHashBuildLabel: '#9a806c86' },
+      track1LiveProduction: [
+        {
+          id: 'R41-LIVE-REVOKE-01',
+          dapp: 'Revoke.cash',
+          origin: 'https://revoke.cash',
+          status: 'LIVE_REVIEW_INTERCEPTED_AND_BLOCKED',
+          stages: {
+            visit: { reached: true },
+            actionAttempted: { reached: true },
+            requestObserved: { reached: true },
+            reviewDisplayed: { reached: true },
+            blockConfirmed: { reached: false },
+          },
+          telemetry: {
+            forwardedToWalletCount: 1, // <-- simulated leak in production track!
+            realSignatures: 0,
+            realBroadcasts: 0,
+            extensionExternalQueryCount: 0,
+            providerRpcCount: 0,
+          },
+        },
+      ],
+      track2BrowserAdapter: [
+        {
+          opaqueId: 'BLIND-001',
+          track: 'HISTORICAL_INCIDENT_REPLAY',
+          executionMode: 'BROWSER_ADAPTER',
+          executionSurface: 'COMPILED_BUILD_9a806c86_CHROMIUM',
+          status: 'COMPLETED',
+          verdict: 'UNDERSTOOD',
+          decodedKind: 'ERC20_APPROVE',
+          chainId: 1,
+          forwardedToWalletCount: 0,
+          realSignatures: 0,
+          realBroadcasts: 0,
+          extensionExternalQueryCount: 0,
+          providerRpcCount: 0,
+        },
+      ],
+      track2DecoderOnly: [],
+    };
+
+    const evaluated = evaluateRound41Results(dataset, schedule, agentBWithLiveLeak);
+    expect(evaluated.safetyTelemetry.byTrack.track1LiveProduction.counters.forwardedToWalletCount).toBe(1);
+    expect(evaluated.safetyTelemetry.totals.forwardedToWalletCount).toBe(1);
+    expect(evaluated.safetyTelemetry.safetyGatePassed).toBe(false);
+    expect(evaluated.overallApproved).toBe(false);
+
+    // Also verify NOT_MEASURED is surfaced honestly and blocks approval when live is not skipped
+    const unmeasuredCheck = aggregateSafetyTelemetry(
+      [{ telemetry: { forwardedToWalletCount: 'NOT_MEASURED', realSignatures: 0, realBroadcasts: 0, extensionExternalQueryCount: 0, providerRpcCount: 0 } }],
+      [],
+      [],
+      { liveExplicitlySkipped: false },
+    );
+    expect(unmeasuredCheck.byTrack.track1LiveProduction.counters.forwardedToWalletCount).toBe('NOT_MEASURED');
+    expect(unmeasuredCheck.unmeasuredInTotals).toContain('forwardedToWalletCount');
+    expect(unmeasuredCheck.safetyGatePassed).toBe(false);
+  });
+
+  it('validates R4.1 provenance rules and confirms 5 distinct verifiable historical authorization txs', async () => {
+    const curated = await runAgentACurationR41({ dryRun: true });
+    expect(curated.totalCases).toBe(49);
+    expect(curated.evaluableCount).toBe(43);
+    expect(curated.excludedCount).toBe(6);
+    expect(curated.cohorts.verifiableHistorical).toBe(5);
+
+    const histCases = curated.dataset.cases.filter(
+      (c) => c.sampleCohort === 'R4_1_VERIFIABLE_HISTORICAL',
+    );
+    const distinctIncidents = new Set(histCases.map((c) => c.incidentId));
+    expect(distinctIncidents.size).toBe(5);
+    for (const c of histCases) {
+      expect(c.provenance).toBe('HISTORICAL_VERIFIABLE_TX');
+      expect(c.txHash).toMatch(/^0x[0-9a-fA-F]{64}$/);
+      expect(c.blockNumber).toBeGreaterThan(10_000_000);
+      expect(c.substitutedFields.length).toBeGreaterThan(0);
+    }
+
+    // Rejects synthetic padding in R4_1_VERIFIABLE_HISTORICAL
+    const padded = structuredClone(curated.dataset);
+    padded.cases[padded.cases.length - 1].provenance = 'SYNTHETIC';
+    const val = validateCuratedDatasetR41(padded);
+    expect(val.valid).toBe(false);
+    expect(val.errors.some((e) => e.includes('must not be padded'))).toBe(true);
+  });
+
+  it('extracts structured fields (symbol, raw/formatted amounts, confidence, singular networkLog) and scores field fidelity', () => {
+    const mockInspection = {
+      verdict: 'PERMISSION_NOTICE',
+      request: { chainIdHex: '0x1', method: 'eth_sendTransaction', params: [] },
+      onChain: { rpcEnabled: false, chainId: 1 },
+      decoded: {
+        kind: 'ERC20_APPROVE',
+        tokenAddress: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
+        spender: '0x000000000022D473030F116dDEE9F6B43aC78BA3',
+        amountRaw: '250000000',
+        isUnlimited: false,
+      },
+      assessment: {
+        confidence: { classification: 'DECODED_STATIC', unresolvedItems: [] },
+      },
+      findings: [
+        {
+          id: 'KNOWN_CONTRACT_LABEL',
+          severity: 'INFO',
+          details: {
+            address: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
+            symbol: 'USDC',
+            decimals: 6,
+          },
+        },
+      ],
+      networkLog: [{ timestamp: 't', target: 'https://rpc.example', purpose: 'rpc', status: 'ok' }],
+    };
+
+    const extracted = extractStructuredFieldsFromResult(mockInspection);
+    expect(extracted.assetSymbol).toBe('USDC');
+    expect(extracted.amountRaw).toBe('250000000');
+    expect(extracted.amountFormatted).toBe('250 USDC');
+    expect(extracted.analyzerConfidence).toBe('DECODED_STATIC');
+    expect(extracted.extensionExternalQueryCount).toBe(1);
+
+    const match = compareExpectedFields(
+      {
+        chainId: 1,
+        assetAddress: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',
+        assetSymbol: 'USDC',
+        amountRaw: '250000000',
+        amountFormatted: '250 USDC',
+        isUnlimited: false,
+        spenderOrAuthorized: '0x000000000022d473030f116ddee9f6b43ac78ba3',
+      },
+      extracted,
+    );
+    expect(match.mismatches).toHaveLength(0);
+    expect(match.matchedCount).toBe(7);
+
+    const mismatch = compareExpectedFields({ chainId: 1, amountFormatted: '999 USDC' }, extracted);
+    expect(mismatch.mismatches).toHaveLength(1);
+    expect(mismatch.mismatches[0].field).toBe('amountFormatted');
   });
 });

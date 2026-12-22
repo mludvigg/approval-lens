@@ -30,6 +30,7 @@
     "agents:round4:pilot": "node scripts/round4/pilot.mjs",
     "agents:round4:evaluate": "node scripts/round4/evaluate.mjs",
     "agents:round4:report": "node scripts/round4/report.mjs",
+    "agents:round4:prepare-vm": "node scripts/round4/prepare-vm-bundle.mjs",
     "agents:metamask": "node scripts/validate-real-metamask.mjs",
     "verify:sepolia-cancel": "node scripts/verify-sepolia-cancel.mjs"
   },

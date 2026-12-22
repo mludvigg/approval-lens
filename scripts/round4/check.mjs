@@ -1,15 +1,13 @@
 #!/usr/bin/env node
 /**
- * Round 4.1 Prerequisite & Integrity Checker (`npm run agents:round4:check`)
+ * Round 4.1.1 Prerequisite & Integrity Checker (`npm run agents:round4:check`)
  *
- * Verifies:
- * - Host platform and isolation context
- * - Zero .env loading and zero private-key env vars required
- * - Reference extension build (#9a806c86) 17-file SHA-256 integrity
- * - Both frozen Round 4.0 dataset (curated-cases.json) and Round 4.1 dataset (curated-cases-r4_1.json)
- * - Playwright Chromium availability
+ * Works cleanly both in the dev checkout and in a fresh GitHub commit ZIP
+ * (using tracked evaluation/round4/hashes/mainnet-9a806c86.sha256 and
+ * dist-mainnet/ or chrome-mainnet/ without depending on gitignored folders).
  */
 
+import { existsSync } from 'node:fs';
 import { access, readFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -27,14 +25,31 @@ const ROOT = path.resolve(__dirname, '../..');
 export function resolveExtensionPaths(args = [], rootDir = ROOT) {
   const extIdx = args.indexOf('--extension-dir');
   const hashIdx = args.indexOf('--sha256-file');
-  const extensionDir =
-    extIdx !== -1 && args[extIdx + 1]
-      ? path.resolve(args[extIdx + 1])
-      : path.join(rootDir, 'report-previews/round-4-9a806c86/chrome-mainnet');
-  const sha256File =
-    hashIdx !== -1 && args[hashIdx + 1]
-      ? path.resolve(args[hashIdx + 1])
-      : path.join(rootDir, 'report-previews/round-4-9a806c86/hashes/mainnet-9a806c86.sha256');
+
+  let extensionDir;
+  if (extIdx !== -1 && args[extIdx + 1]) {
+    extensionDir = path.resolve(args[extIdx + 1]);
+  } else {
+    const candidates = [
+      path.join(rootDir, 'chrome-mainnet'),
+      path.join(rootDir, 'report-previews/round-4-9a806c86/chrome-mainnet'),
+      path.join(rootDir, 'dist-mainnet'),
+    ];
+    extensionDir = candidates.find((p) => existsSync(p)) ?? candidates[2];
+  }
+
+  let sha256File;
+  if (hashIdx !== -1 && args[hashIdx + 1]) {
+    sha256File = path.resolve(args[hashIdx + 1]);
+  } else {
+    const hashCandidates = [
+      path.join(rootDir, 'evaluation/round4/hashes/mainnet-9a806c86.sha256'),
+      path.join(rootDir, 'hashes/mainnet-9a806c86.sha256'),
+      path.join(rootDir, 'report-previews/round-4-9a806c86/hashes/mainnet-9a806c86.sha256'),
+    ];
+    sha256File = hashCandidates.find((p) => existsSync(p)) ?? hashCandidates[0];
+  }
+
   return { extensionDir, sha256File };
 }
 
@@ -57,6 +72,10 @@ export async function runRound4Check(options = {}) {
       dotEnvLoaded: false,
       requiresPrivateKey: false,
       requiresLlmApiKey: false,
+    },
+    resolvedPaths: {
+      extensionDir: path.relative(rootDir, extensionDir) || '.',
+      sha256File: path.relative(rootDir, sha256File) || '.',
     },
     extensionBuild: null,
     datasetR40Frozen: null,
@@ -147,13 +166,13 @@ export async function runRound4Check(options = {}) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   runRound4Check({ args: process.argv.slice(2) })
     .then((report) => {
-      console.log('=== Approval Lens · Round 4.1 Prerequisite Check ===');
+      console.log('=== Approval Lens · Round 4.1.1 Prerequisite Check ===');
       console.log(`Host:                ${report.host.platform} (${report.host.arch})`);
       console.log(
         `Zero-secrets:        .env loaded = ${report.zeroSecretsMode.dotEnvLoaded}, wallet keys = none, LLM = none`,
       );
       console.log(
-        `Reference build:     ${report.extensionBuild.effectiveBuildLabel} (${report.extensionBuild.matchedFiles}/${report.extensionBuild.totalFiles} files verified)`,
+        `Reference build:     ${report.extensionBuild.effectiveBuildLabel} (${report.extensionBuild.matchedFiles}/${report.extensionBuild.totalFiles} files verified from ${report.resolvedPaths.extensionDir})`,
       );
       console.log(
         `Frozen R4.0 dataset: ${report.datasetR40Frozen.valid ? 'PRESERVED & VALID' : 'INVALID'} (${report.datasetR40Frozen.totalCases} cases)`,

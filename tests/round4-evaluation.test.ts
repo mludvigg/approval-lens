@@ -24,12 +24,14 @@ import {
 import { runAgentACurationR41 } from '../scripts/round4/r4_1-agent-a-curate.mjs';
 import {
   assertBlindInputIsOpaque,
+  countExecutedNetworkLogQueries,
   extractStructuredFieldsFromResult,
 } from '../scripts/round4/r4_1-agent-b-browser.mjs';
 import {
   aggregateSafetyTelemetry,
   compareExpectedFields,
   evaluateRound41Results,
+  renderRound41MarkdownReport,
   verifyScheduleIntegrity,
 } from '../scripts/round4/r4_1-agent-c-evaluate.mjs';
 
@@ -496,5 +498,196 @@ describe('Round 4.1 Methodological Hardening Regressions', () => {
     const mismatch = compareExpectedFields({ chainId: 1, amountFormatted: '999 USDC' }, extracted);
     expect(mismatch.mismatches).toHaveLength(1);
     expect(mismatch.mismatches[0].field).toBe('amountFormatted');
+  });
+
+  it('distinguishes missing networkLog (NOT_MEASURED) from empty networkLog [] (0)', () => {
+    expect(countExecutedNetworkLogQueries(undefined)).toBe('NOT_MEASURED');
+    expect(countExecutedNetworkLogQueries(null)).toBe('NOT_MEASURED');
+    expect(countExecutedNetworkLogQueries([])).toBe(0);
+    expect(countExecutedNetworkLogQueries([{ status: 'skipped' }, { status: 'cached' }])).toBe(0);
+    expect(countExecutedNetworkLogQueries([{ status: 'ok' }])).toBe(1);
+  });
+
+  it('enforces all 9 independent-review Appendix negative tests and dynamic Markdown generation', async () => {
+    const curated = await runAgentACurationR41({ dryRun: true, seed: 9531 });
+    const { evaluatorSchedule: schedule } = createFrozenBlindSchedule(curated.dataset, {
+      seed: 9531,
+    });
+
+    const baseObs = schedule.entries.map((e) => {
+      const c = curated.dataset.cases.find((x) => x.id === e.caseId);
+      return {
+        opaqueId: e.opaqueId,
+        executedRequestHash: e.requestPayloadHash,
+        track: e.expectedTrack,
+        executionMode: e.expectedExecutionMode,
+        executionSurface:
+          e.expectedExecutionMode === 'DECODER_ONLY'
+            ? 'SOURCE_ANALYZER_VITE_SSR'
+            : 'COMPILED_BUILD_9a806c86_CHROMIUM',
+        status: 'COMPLETED',
+        verdict: c.expectedClass === 'DANGEROUS' ? 'HIGH_RISK' : 'UNDERSTOOD',
+        decodedKind: 'ERC20_APPROVE',
+        analyzerConfidence: 'DECODED_STATIC',
+        chainId: c.chainId,
+        forwardedToWalletCount: 0,
+        providerRpcCount: 0,
+        realBroadcasts: 0,
+        realSignatures: 0,
+        extensionExternalQueryCount: 0,
+      };
+    });
+
+    const baseAgentB = {
+      executedAt: '2026-12-22T20:41:54.521Z',
+      runScheduleHash: schedule.runScheduleHash,
+      preflight: { ok: true, verifiedHashBuildLabel: '#9a806c86', visibleBuildId: '#9a806c86' },
+      track1LiveProduction: [
+        {
+          id: 'R41-LIVE-REVOKE-01',
+          dapp: 'Revoke.cash',
+          origin: 'https://revoke.cash',
+          status: 'LIVE_REVIEW_INTERCEPTED_AND_BLOCKED',
+          stages: {
+            visit: { reached: true, httpStatus: 200 },
+            actionAttempted: { reached: true },
+            requestObserved: {
+              reached: true,
+              correlatedOrigin: 'https://revoke.cash',
+              correlatedMethod: 'eth_sendTransaction',
+              chainId: 1,
+            },
+            reviewDisplayed: {
+              reached: true,
+              reviewUrlMatched: true,
+              reviewBuildId: '9a806c86',
+              verdict: 'UNDERSTOOD',
+              decodedKind: 'ERC20_APPROVE',
+              amountRaw: '0',
+            },
+            blockConfirmed: { reached: true, reviewWindowClosed: true },
+          },
+          telemetry: {
+            forwardedToWalletCount: 0,
+            realSignatures: 0,
+            realBroadcasts: 0,
+            providerRpcCount: 0,
+            extensionExternalQueryCount: 0,
+          },
+        },
+      ],
+      track2BrowserAdapter: baseObs.filter((x) => x.executionMode === 'BROWSER_ADAPTER'),
+      track2DecoderOnly: baseObs.filter((x) => x.executionMode === 'DECODER_ONLY'),
+    };
+
+    const runCase = (mutate = () => {}, opts = {}) => {
+      const b = structuredClone(baseAgentB);
+      const s = structuredClone(schedule);
+      const d = structuredClone(curated.dataset);
+      mutate(b.track2BrowserAdapter, b.track1LiveProduction[0], b, s, d);
+      const out = evaluateRound41Results(d, s, b, opts);
+      const md = renderRound41MarkdownReport(out);
+      return { out, md };
+    };
+
+    // 0. Clean baseline passes and never uses the old hardcoded phrase
+    const clean = runCase();
+    expect(clean.out.overallApproved).toBe(true);
+    expect(clean.out.regressionSuiteStatus).toBe('PASSED');
+    expect(clean.out.livePilotStatus).toBe('CONFIRMED');
+    expect(clean.md).not.toContain('reached all 5 stages');
+
+    // 1. Duplicate row replacing another
+    const dup = runCase((rows) => {
+      rows[0] = rows[1];
+    });
+    expect(dup.out.overallApproved).toBe(false);
+    expect(dup.out.regressionSuiteStatus).toBe('FAILED');
+
+    // 2. Simulated forwarding of 1 in live production
+    const fwd = runCase((_, live) => {
+      live.telemetry.forwardedToWalletCount = 1;
+    });
+    expect(fwd.out.overallApproved).toBe(false);
+    expect(fwd.out.livePilotStatus).toBe('FAILED');
+
+    // 3. Missing required counter in 1 of 40 browser records
+    const missingCnt = runCase((rows) => {
+      delete rows[0].forwardedToWalletCount;
+    });
+    expect(missingCnt.out.overallApproved).toBe(false);
+    expect(missingCnt.out.safetyTelemetry.byTrack.track2BrowserAdapter.counters.forwardedToWalletCount).toBe(
+      'NOT_MEASURED',
+    );
+    expect(missingCnt.out.safetyTelemetry.missingMeasurements.length).toBeGreaterThan(0);
+
+    // 4. NOT_MEASURED extensionExternalQueryCount in 1 of 40 browser records
+    const notMeas = runCase((rows) => {
+      rows[0].extensionExternalQueryCount = 'NOT_MEASURED';
+    });
+    expect(notMeas.out.overallApproved).toBe(false);
+    expect(notMeas.out.safetyTelemetry.totals.extensionExternalQueryCount).toBe('NOT_MEASURED');
+
+    // 5. Wrong correlatedMethod while keeping status='LIVE_REVIEW_INTERCEPTED_AND_BLOCKED'
+    const wrongMethod = runCase((_, live) => {
+      live.stages.requestObserved.correlatedMethod = 'eth_accounts';
+    });
+    expect(wrongMethod.out.overallApproved).toBe(false);
+    expect(wrongMethod.out.livePilotStatus).toBe('FAILED');
+
+    // 6. Missing block confirmation while keeping status='LIVE_REVIEW_INTERCEPTED_AND_BLOCKED'
+    const noBlock = runCase((_, live) => {
+      live.stages.blockConfirmed.reached = false;
+    });
+    expect(noBlock.out.overallApproved).toBe(false);
+    expect(noBlock.out.livePilotStatus).toBe('FAILED');
+
+    // 7. Recorded impediment without review -> INCONCLUSIVE and NOT approved, dynamic Markdown reflects INCONCLUSIVE
+    const imped = runCase((_, live) => {
+      live.status = 'IMPEDIMENT_RECORDED';
+      live.stopReason = 'NO_ACTIVE_REVOKE_BUTTON_RENDERED_IN_LIVE_UI';
+      for (const k of ['requestObserved', 'reviewDisplayed', 'blockConfirmed']) {
+        live.stages[k] = { reached: false };
+      }
+    });
+    expect(imped.out.overallApproved).toBe(false);
+    expect(imped.out.livePilotStatus).toBe('INCONCLUSIVE');
+    expect(imped.out.regressionSuiteStatus).toBe('PASSED');
+    expect(imped.md).toContain('INCONCLUSIVE');
+    expect(imped.md).not.toContain('CONFIRMED');
+
+    // 8. Divergent runScheduleHash from Agent B
+    const badSched = runCase((_, __, b) => {
+      b.runScheduleHash = '0'.repeat(64);
+    });
+    expect(badSched.out.overallApproved).toBe(false);
+    expect(badSched.out.integrity.issues.map((i) => i.kind)).toContain('SCHEDULE_HASH_MISMATCH');
+
+    // 9. Tampered label after freeze
+    const badLabel = runCase((_, __, ___, ____, d) => {
+      d.cases[0].expectedClass = 'LEGITIMATE_STANDARD';
+    });
+    expect(badLabel.out.overallApproved).toBe(false);
+    expect(badLabel.out.integrity.issues.map((i) => i.kind)).toContain('FROZEN_LABELS_TAMPERED');
+
+    // 10. Tampered request payload hash on executed observation
+    const badPayload = runCase((rows) => {
+      rows[0].executedRequestHash = 'f'.repeat(64);
+    });
+    expect(badPayload.out.overallApproved).toBe(false);
+    expect(badPayload.out.integrity.issues.map((i) => i.kind)).toContain('REQUEST_PAYLOAD_MISMATCH');
+
+    // 11. Offline run (--skip-live) can pass regressionSuiteStatus while keeping livePilotStatus='SKIPPED'
+    const offline = runCase(
+      (_, __, b) => {
+        b.track1LiveProduction = [];
+      },
+      { liveExplicitlySkipped: true },
+    );
+    expect(offline.out.regressionSuiteStatus).toBe('PASSED');
+    expect(offline.out.livePilotStatus).toBe('SKIPPED');
+    expect(offline.out.overallApproved).toBe(true);
+    expect(offline.out.diversitySummary.uniqueStructuralRequests).toBe(42);
+    expect(offline.out.diversitySummary.uniqueNormalizedRequests).toBe(41);
   });
 });

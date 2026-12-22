@@ -55,6 +55,47 @@ export const WEB_ORIGIN_STATUSES = Object.freeze([
 ]);
 
 /**
+ * Deterministic SHA-256 hash of the indispensable wallet request payload.
+ */
+export function computeRequestPayloadHash(walletRequest) {
+  const canonical = {
+    method: walletRequest?.method ?? null,
+    chainIdHex: walletRequest?.chainIdHex ?? null,
+    params: walletRequest?.params ?? [],
+  };
+  return createHash('sha256').update(JSON.stringify(canonical)).digest('hex');
+}
+
+/**
+ * Computes the frozen labels digest over the scheduled cases in canonical dataset order.
+ * Recomputed by Agent C to detect any post-freeze label tampering.
+ */
+export function computeFrozenLabelsDigest(dataset, scheduledCaseIds = null) {
+  const allowedSet = scheduledCaseIds ? new Set(scheduledCaseIds) : null;
+  const relevant = (dataset?.cases ?? []).filter((c) =>
+    allowedSet
+      ? allowedSet.has(c.id)
+      : c.evaluableInPrimary === true && c.executionMode !== 'EXCLUDED_NO_EXECUTION',
+  );
+  return createHash('sha256')
+    .update(
+      JSON.stringify(
+        relevant.map((c) => ({
+          id: c.id,
+          expectedClass: c.expectedClass,
+          provenance: c.provenance,
+          expectedFields: c.expectedFields ?? null,
+        })),
+      ),
+    )
+    .digest('hex');
+}
+
+export function computeScheduleHash(entries) {
+  return createHash('sha256').update(JSON.stringify(entries ?? [])).digest('hex');
+}
+
+/**
  * Validates a Round 4.1 curated dataset, enforcing honest provenance,
  * web-origin evidence rules, verifiable historical tx constraints, and exclusion invariants.
  */
@@ -106,7 +147,6 @@ export function validateCuratedDatasetR41(dataset) {
       errors.push(`${item.id}: invalid executionMode ${item.executionMode}`);
     }
 
-    // Web-origin evidence check
     if (
       !item.webOriginEvidence ||
       typeof item.webOriginEvidence.hasEvidence !== 'boolean' ||
@@ -115,8 +155,6 @@ export function validateCuratedDatasetR41(dataset) {
       errors.push(`${item.id}: invalid webOriginEvidence block`);
     }
 
-    // Provenance honesty invariants:
-    // 1. SYNTHETIC or RECONSTRUCTED cases without captured web origin MUST NOT claim ORIGINAL_REQUEST
     if (
       (item.provenance === 'SYNTHETIC' || item.provenance === 'RECONSTRUCTED') &&
       item.evidenceLevel === 'ORIGINAL_REQUEST'
@@ -125,7 +163,6 @@ export function validateCuratedDatasetR41(dataset) {
         `${item.id}: provenance ${item.provenance} cannot claim evidenceLevel=ORIGINAL_REQUEST`,
       );
     }
-    // 2. CAPTURED_ORIGINAL_REQUEST requires hasEvidence === true
     if (
       item.provenance === 'CAPTURED_ORIGINAL_REQUEST' &&
       item.webOriginEvidence?.hasEvidence !== true
@@ -134,7 +171,6 @@ export function validateCuratedDatasetR41(dataset) {
         `${item.id}: CAPTURED_ORIGINAL_REQUEST requires webOriginEvidence.hasEvidence=true`,
       );
     }
-    // 3. HISTORICAL_VERIFIABLE_TX requires blockNumber + 32-byte txHash + substitutedFields array
     if (item.provenance === 'HISTORICAL_VERIFIABLE_TX') {
       if (!Number.isInteger(item.blockNumber) || item.blockNumber <= 0) {
         errors.push(`${item.id}: HISTORICAL_VERIFIABLE_TX requires positive integer blockNumber`);
@@ -146,7 +182,6 @@ export function validateCuratedDatasetR41(dataset) {
         errors.push(`${item.id}: HISTORICAL_VERIFIABLE_TX must explicitly list substitutedFields`);
       }
     }
-    // 4. R4_1_VERIFIABLE_HISTORICAL cohort must ONLY contain HISTORICAL_VERIFIABLE_TX from distinct incidents (no synthetic padding!)
     if (item.sampleCohort === 'R4_1_VERIFIABLE_HISTORICAL') {
       if (item.provenance !== 'HISTORICAL_VERIFIABLE_TX') {
         errors.push(
@@ -161,7 +196,6 @@ export function validateCuratedDatasetR41(dataset) {
       seenHistoricalIncidentsInNewCohort.add(item.incidentId);
     }
 
-    // 5. Exclusion invariants
     if (
       (item.evidenceLevel === 'INSUFFICIENT' || item.evidenceLevel === 'OBSERVABLE_CONSEQUENCE') &&
       item.evaluableInPrimary === true
@@ -184,10 +218,6 @@ export function validateCuratedDatasetR41(dataset) {
   return { valid: errors.length === 0, errors };
 }
 
-/**
- * Deterministic PRNG (Mulberry32) used only when an explicit seed is supplied in tests;
- * default runs use Node's CSPRNG (`crypto.randomInt`) and record the exact mapping.
- */
 function seededInt(seedState, maxExclusive) {
   let t = (seedState.value += 0x6d2b79f5);
   t = Math.imul(t ^ (t >>> 15), t | 1);
@@ -198,12 +228,7 @@ function seededInt(seedState, maxExclusive) {
 
 /**
  * Freezes ground-truth labels BEFORE execution, shuffles the scheduled cases,
- * and emits strictly opaque blind inputs for Agent B containing ONLY:
- *   - opaqueId (e.g. "BLIND-001")
- *   - executionMode ("BROWSER_ADAPTER" | "DECODER_ONLY")
- *   - walletRequest ({ method, chainIdHex, params })
- *
- * Strips id, title, group, incidentId, expectedClass, labelRationale, provenance, and expectedFields!
+ * binds each opaqueId to its requestPayloadHash, and emits strictly opaque blind inputs for Agent B.
  */
 export function createFrozenBlindSchedule(dataset, options = {}) {
   const filterFn =
@@ -212,20 +237,11 @@ export function createFrozenBlindSchedule(dataset, options = {}) {
   const eligible = dataset.cases.filter(filterFn);
 
   const frozenAt = new Date().toISOString();
-  const frozenLabelsDigest = createHash('sha256')
-    .update(
-      JSON.stringify(
-        eligible.map((c) => ({
-          id: c.id,
-          expectedClass: c.expectedClass,
-          provenance: c.provenance,
-          expectedFields: c.expectedFields,
-        })),
-      ),
-    )
-    .digest('hex');
+  const frozenLabelsDigest = computeFrozenLabelsDigest(
+    dataset,
+    eligible.map((c) => c.id),
+  );
 
-  // Shuffle order so Agent B cannot infer category from position
   const shuffled = [...eligible];
   const seedState =
     typeof options.seed === 'number' ? { value: options.seed >>> 0 } : null;
@@ -238,17 +254,25 @@ export function createFrozenBlindSchedule(dataset, options = {}) {
 
   const scheduleEntries = shuffled.map((c, idx) => {
     const opaqueId = `BLIND-${String(idx + 1).padStart(3, '0')}`;
+    const minimalReq = {
+      method: c.walletRequest.method,
+      chainIdHex: c.walletRequest.chainIdHex,
+      params: c.walletRequest.params,
+    };
     return {
       opaqueId,
       caseId: c.id,
       expectedTrack: c.track,
       expectedExecutionMode: c.executionMode,
+      requestPayloadHash: computeRequestPayloadHash(minimalReq),
     };
   });
 
+  const runScheduleHash = computeScheduleHash(scheduleEntries);
+
   const blindInputsForAgentB = {
     schemaVersion: '1.1.0',
-    runScheduleHash: createHash('sha256').update(JSON.stringify(scheduleEntries)).digest('hex'),
+    runScheduleHash,
     cases: shuffled.map((c, idx) => ({
       opaqueId: scheduleEntries[idx].opaqueId,
       executionMode: c.executionMode,
@@ -264,7 +288,7 @@ export function createFrozenBlindSchedule(dataset, options = {}) {
     frozenAt,
     datasetId: dataset.datasetId,
     frozenLabelsDigest,
-    runScheduleHash: blindInputsForAgentB.runScheduleHash,
+    runScheduleHash,
     scheduledCount: scheduleEntries.length,
     entries: scheduleEntries,
   };

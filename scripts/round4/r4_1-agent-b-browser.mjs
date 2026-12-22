@@ -1,21 +1,16 @@
 #!/usr/bin/env node
 /**
- * Agent B (Round 4.1) — Blind Browser & Decoder Runner + Interactive Live Production Pilot
+ * Agent B (Round 4.1.1) — Blind Browser & Decoder Runner + Interactive Live Production Pilot
  *
- * Key Round 4.1 hardening over Round 4.0:
- *   1. True Blind Execution: accepts ONLY { opaqueId, executionMode, walletRequest }.
- *      Refuses inputs that leak id, title, group, incidentId, expectedClass, or labelRationale.
- *   2. High-Fidelity Field Extraction: extracts assetAddress, assetSymbol, amountRaw,
- *      amountFormatted, isUnlimited, spenderOrAuthorized, declaredRecipient,
- *      deadlineOrExpiration, chainId, analyzerConfidence (DECODED_STATIC vs PARTIAL_DECODE),
- *      and result.networkLog (singular).
- *   3. Explicit Execution Surface: tags every observation as COMPILED_BUILD_9a806c86_CHROMIUM
- *      vs SOURCE_ANALYZER_VITE_SSR.
- *   4. Interactive Production Pilot (Track 1 — Revoke.cash): connects keyless EIP-6963
- *      read-only provider using public Ethereum documentation test address #1, clicks a real
- *      Revoke action in the official UI, correlates review.html with origin & method,
- *      blocks in Approval Lens, and measures live provider forwarding & RPC counters
- *      (reporting NOT_MEASURED whenever a stage is not observed).
+ * Hardening additions from the Round 4.1 independent review:
+ *   - Distinguishes missing/absent networkLog (`NOT_MEASURED`) from empty list `[]` (`0`).
+ *   - Explicitly tags counter basis (`MEASURED` vs `IMPOSSIBLE_BY_CONSTRUCTION` vs `NOT_MEASURED`).
+ *   - Echoes `executedRequestHash` on every Track 2 observation so Agent C verifies the
+ *     exact scheduled request payload was executed.
+ *   - Captures `uiObservedText` (review.html DOM headline) separately from analyzer-extracted
+ *     and evaluator-reconstructed fields.
+ *   - Records chainId, reviewBuildId, and UI text on the live Revoke.cash pilot so Agent C
+ *     validates all live facts independently of `status`.
  */
 
 import http from 'node:http';
@@ -27,6 +22,7 @@ import { chromium } from '@playwright/test';
 import { createServer as createViteServer } from 'vite';
 import {
   ALLOWED_PRODUCTION_ORIGINS,
+  computeRequestPayloadHash,
   isAllowedBrowserDestination,
   ROUND4_REFERENCE_BUILD_ID,
   verifyExtensionBuildHashes,
@@ -36,7 +32,6 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '../..');
 
 const TEST_ACCOUNT = '0x1111111111111111111111111111111111111111';
-// Public Ethereum documentation dummy address (Hardhat/Foundry mnemonic index #1 — keyless, never a personal wallet)
 const PUBLIC_DOC_DUMMY_ADDRESS = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
 
 const FORBIDDEN_BLIND_KEYS = [
@@ -65,8 +60,11 @@ export function assertBlindInputIsOpaque(item) {
   }
 }
 
+/**
+ * Strictly separates missing/absent networkLog ('NOT_MEASURED') from an explicit empty array [] (0).
+ */
 export function countExecutedNetworkLogQueries(networkLog) {
-  if (!Array.isArray(networkLog)) return 0;
+  if (!Array.isArray(networkLog)) return 'NOT_MEASURED';
   return networkLog.filter((e) => e && e.status !== 'skipped' && e.status !== 'cached').length;
 }
 
@@ -96,9 +94,12 @@ function flattenDecodedActions(action) {
 }
 
 /**
- * Extracts rich, verifiable fields from InspectionResult (matching Approval Lens's own model).
+ * Extracts structured fields from InspectionResult while clearly separating:
+ *   - analyzerExtracted fields
+ *   - evaluatorReconstructed fields (e.g. formatted string, Seaport offer fallback)
+ *   - uiObservedText (captured separately from review.html DOM)
  */
-export function extractStructuredFieldsFromResult(result) {
+export function extractStructuredFieldsFromResult(result, uiObservedText = null) {
   if (!result) {
     return {
       verdict: 'UNANALYZED',
@@ -117,6 +118,11 @@ export function extractStructuredFieldsFromResult(result) {
       alertIds: [],
       alertSeverities: [],
       extensionExternalQueryCount: 'NOT_MEASURED',
+      fieldSourceProvenance: {
+        analyzerExtracted: [],
+        evaluatorReconstructed: [],
+        uiObservedText,
+      },
     };
   }
 
@@ -129,7 +135,6 @@ export function extractStructuredFieldsFromResult(result) {
       ? Number.parseInt(chainHex, 16)
       : (result.onChain?.chainId ?? null);
 
-  // Build local metadata map from KNOWN_CONTRACT_LABEL findings
   const knownMeta = new Map();
   for (const f of findings) {
     if (f.id === 'KNOWN_CONTRACT_LABEL' && f.details && typeof f.details.address === 'string') {
@@ -137,7 +142,8 @@ export function extractStructuredFieldsFromResult(result) {
     }
   }
 
-  // Pick primary permission action inside batches (if root is MULTICALL), else root
+  const evaluatorReconstructedFields = [];
+
   const primaryPerm =
     root.kind === 'MULTICALL'
       ? actions.slice(1).find((a) =>
@@ -153,17 +159,13 @@ export function extractStructuredFieldsFromResult(result) {
         ) ?? root
       : root;
 
-  const firstSubWithToken =
-    primaryPerm.tokenAddress
-      ? primaryPerm
-      : (primaryPerm.subActions ?? []).find((s) => s.tokenAddress) ?? primaryPerm;
+  const firstSubWithToken = primaryPerm.tokenAddress
+    ? primaryPerm
+    : (primaryPerm.subActions ?? []).find((s) => s.tokenAddress) ?? primaryPerm;
 
   let assetAddress =
-    firstSubWithToken.tokenAddress ??
-    primaryPerm.cowOrderDetails?.sellToken ??
-    null;
+    firstSubWithToken.tokenAddress ?? primaryPerm.cowOrderDetails?.sellToken ?? null;
 
-  // For NFT setApprovalForAll or Lido submit, targetContract is the asset/staking contract
   if (!assetAddress && primaryPerm.kind === 'NFT_SET_APPROVAL_FOR_ALL') {
     assetAddress = primaryPerm.targetContract ?? null;
   }
@@ -177,6 +179,7 @@ export function extractStructuredFieldsFromResult(result) {
       try {
         const parsed = JSON.parse(result.request.params[1]);
         assetAddress = parsed?.message?.offer?.[0]?.token ?? null;
+        if (assetAddress) evaluatorReconstructedFields.push('assetAddress');
       } catch {
         // ignore
       }
@@ -192,14 +195,18 @@ export function extractStructuredFieldsFromResult(result) {
   const nativeSymbol = chainId === 137 ? 'POL' : 'ETH';
   const assetSymbol = isNativeStakeOrTx
     ? nativeSymbol
-    : (typeof meta?.symbol === 'string'
-        ? meta.symbol
-        : (firstSubWithToken.tokenSymbol ?? result.assessment?.exposure?.tokenSymbol ?? null));
+    : typeof meta?.symbol === 'string'
+      ? meta.symbol
+      : (firstSubWithToken.tokenSymbol ?? result.assessment?.exposure?.tokenSymbol ?? null);
+  if (assetSymbol && !firstSubWithToken.tokenSymbol && !result.assessment?.exposure?.tokenSymbol) {
+    evaluatorReconstructedFields.push('assetSymbol');
+  }
+
   const decimals = isNativeStakeOrTx
     ? 18
-    : (typeof meta?.decimals === 'number'
-        ? meta.decimals
-        : (firstSubWithToken.tokenDecimals ?? null));
+    : typeof meta?.decimals === 'number'
+      ? meta.decimals
+      : (firstSubWithToken.tokenDecimals ?? null);
 
   let amountRaw =
     firstSubWithToken.amountRaw ??
@@ -207,10 +214,15 @@ export function extractStructuredFieldsFromResult(result) {
     primaryPerm.cowOrderDetails?.sellAmountRaw ??
     null;
 
-  if (!amountRaw && primaryPerm.kind === 'SEAPORT_ORDER' && typeof result.request?.params?.[1] === 'string') {
+  if (
+    !amountRaw &&
+    primaryPerm.kind === 'SEAPORT_ORDER' &&
+    typeof result.request?.params?.[1] === 'string'
+  ) {
     try {
       const parsed = JSON.parse(result.request.params[1]);
       amountRaw = parsed?.message?.offer?.[0]?.startAmount ?? null;
+      if (amountRaw) evaluatorReconstructedFields.push('amountRaw');
     } catch {
       // ignore
     }
@@ -229,6 +241,9 @@ export function extractStructuredFieldsFromResult(result) {
     primaryPerm.kind === 'RAW_ETH_SIGN'
       ? null
       : formatBigIntDecimal(amountRaw, decimals, assetSymbol, isUnlimited);
+  if (amountFormatted !== null) {
+    evaluatorReconstructedFields.push('amountFormatted');
+  }
 
   let spenderOrAuthorized =
     primaryPerm.spender ??
@@ -236,7 +251,10 @@ export function extractStructuredFieldsFromResult(result) {
     primaryPerm.eip7702Details?.delegates?.[0] ??
     null;
 
-  if (!spenderOrAuthorized && (primaryPerm.kind === 'SEAPORT_ORDER' || primaryPerm.kind === 'COW_ORDER')) {
+  if (
+    !spenderOrAuthorized &&
+    (primaryPerm.kind === 'SEAPORT_ORDER' || primaryPerm.kind === 'COW_ORDER')
+  ) {
     spenderOrAuthorized = primaryPerm.targetContract ?? null;
   }
 
@@ -247,10 +265,26 @@ export function extractStructuredFieldsFromResult(result) {
     null;
 
   const deadlineOrExpiration =
-    firstSubWithToken.deadline ??
-    primaryPerm.deadline ??
-    primaryPerm.sigDeadline ??
-    null;
+    firstSubWithToken.deadline ?? primaryPerm.deadline ?? primaryPerm.sigDeadline ?? null;
+
+  const analyzerExtractedFields = [
+    'verdict',
+    'decodedKind',
+    'analyzerConfidence',
+    'chainId',
+    'isUnlimited',
+    'spenderOrAuthorized',
+    'declaredRecipient',
+    'deadlineOrExpiration',
+    'alertIds',
+    'extensionExternalQueryCount',
+  ];
+  if (!evaluatorReconstructedFields.includes('assetAddress') && assetAddress) {
+    analyzerExtractedFields.push('assetAddress');
+  }
+  if (!evaluatorReconstructedFields.includes('amountRaw') && amountRaw !== null) {
+    analyzerExtractedFields.push('amountRaw');
+  }
 
   return {
     verdict: result.verdict ?? 'UNANALYZED',
@@ -269,6 +303,11 @@ export function extractStructuredFieldsFromResult(result) {
     alertIds: findings.map((f) => f.id),
     alertSeverities: findings.map((f) => f.severity),
     extensionExternalQueryCount: countExecutedNetworkLogQueries(result.networkLog),
+    fieldSourceProvenance: {
+      analyzerExtracted: analyzerExtractedFields,
+      evaluatorReconstructed: evaluatorReconstructedFields,
+      uiObservedText,
+    },
   };
 }
 
@@ -341,10 +380,21 @@ async function attachKeylessReplayProvider(page, account) {
   }, account);
 }
 
-async function extractInspectionFromReviewPage(reviewPage) {
+async function extractInspectionAndUiFromReviewPage(reviewPage) {
   const url = new URL(reviewPage.url());
   const requestId = url.searchParams.get('id');
-  if (!requestId) return { result: null, settings: null };
+  if (!requestId) return { result: null, settings: null, uiObservedText: null };
+
+  // Wait briefly for React review UI to render a heading/verdict text
+  await reviewPage.locator('h1, h2, .verdict-headline').first().waitFor({ state: 'visible', timeout: 5_000 }).catch(() => {});
+  const uiObservedText = await reviewPage
+    .evaluate(() => {
+      const h1 = document.querySelector('h1, .review-title, .intent-title')?.textContent?.trim() ?? null;
+      const verdict = document.querySelector('.verdict-banner, .verdict-conclusion, [data-verdict]')?.textContent?.trim() ?? null;
+      return { heading: h1, verdictBanner: verdict ? verdict.slice(0, 140) : null };
+    })
+    .catch(() => null);
+
   const response = await reviewPage.evaluate(async (id) => {
     return new Promise((resolve) => {
       chrome.runtime.sendMessage({ type: 'GET_PENDING_INSPECTION', requestId: id }, (res) => {
@@ -352,7 +402,12 @@ async function extractInspectionFromReviewPage(reviewPage) {
       });
     });
   }, requestId);
-  return { result: response?.result ?? null, settings: response?.settings ?? null };
+
+  return {
+    result: response?.result ?? null,
+    settings: response?.settings ?? null,
+    uiObservedText,
+  };
 }
 
 async function clickBlockOrCancel(reviewPage) {
@@ -369,28 +424,28 @@ async function clickBlockOrCancel(reviewPage) {
   return label;
 }
 
-/**
- * Interactive Track 1 Pilot on official Revoke.cash.
- * Records all 5 required stages separately:
- *   1. visit
- *   2. actionAttempted
- *   3. requestObserved
- *   4. reviewDisplayed
- *   5. blockConfirmed
- * Measures forwardedToWalletCount, providerRpcCount, and extensionExternalQueryCount directly,
- * using 'NOT_MEASURED' for any counter whose stage was not reached.
- */
 async function runInteractiveRevokeCashPilot(context, extensionOrigin, options = {}) {
   const timeoutMs = options.liveTimeoutMs ?? 30_000;
-  const targetOrigin = ALLOWED_PRODUCTION_ORIGINS[0]; // https://revoke.cash
+  const targetOrigin = ALLOWED_PRODUCTION_ORIGINS[0];
   const page = await context.newPage();
 
   let blockedOutOfAllowlistNavigations = 0;
   const stages = {
     visit: { reached: false, httpStatus: null, finalUrl: null, detail: null },
     actionAttempted: { reached: false, connectedReadOnlyAccount: null, actionSelector: null, detail: null },
-    requestObserved: { reached: false, correlatedOrigin: null, correlatedMethod: null, detail: null },
-    reviewDisplayed: { reached: false, reviewUrlMatched: false, verdict: null, decodedKind: null, detail: null },
+    requestObserved: { reached: false, correlatedOrigin: null, correlatedMethod: null, chainId: null, detail: null },
+    reviewDisplayed: {
+      reached: false,
+      reviewUrlMatched: false,
+      reviewBuildId: null,
+      verdict: null,
+      decodedKind: null,
+      analyzerConfidence: null,
+      amountRaw: null,
+      isUnlimited: null,
+      uiObservedText: null,
+      detail: null,
+    },
     blockConfirmed: { reached: false, buttonClicked: null, reviewWindowClosed: false, detail: null },
   };
 
@@ -404,7 +459,6 @@ async function runInteractiveRevokeCashPilot(context, extensionOrigin, options =
 
   let stopReason = null;
 
-  // Enforce strict top-level navigation allowlist
   await page.route('**/*', async (route) => {
     const req = route.request();
     if (req.isNavigationRequest() && req.frame() === page.mainFrame()) {
@@ -418,7 +472,6 @@ async function runInteractiveRevokeCashPilot(context, extensionOrigin, options =
     await route.continue();
   });
 
-  // Inject keyless EIP-6963 + window.ethereum read-only provider using public documentation dummy address
   await page.addInitScript((acct) => {
     window.__r41LiveProviderStats = {
       initialized: true,
@@ -473,7 +526,6 @@ async function runInteractiveRevokeCashPilot(context, extensionOrigin, options =
           }
           return json.result;
         }
-        // Any signing or sending method reaching the underlying provider means it escaped Approval Lens!
         window.__r41LiveProviderStats.forwardedToWalletCount += 1;
         const err = new Error(`Round 4.1 keyless provider strictly blocked ${method}`);
         err.code = 4001;
@@ -499,7 +551,6 @@ async function runInteractiveRevokeCashPilot(context, extensionOrigin, options =
   }, PUBLIC_DOC_DUMMY_ADDRESS);
 
   try {
-    // Stage 1: Visit official Revoke.cash
     const resp = await page.goto(`${targetOrigin}/`, {
       waitUntil: 'domcontentloaded',
       timeout: timeoutMs,
@@ -520,7 +571,6 @@ async function runInteractiveRevokeCashPilot(context, extensionOrigin, options =
       };
     }
 
-    // Check for CAPTCHA / anti-bot / login gate before proceeding
     await page.waitForTimeout(2000);
     const bodyLower = ((await page.locator('body').innerText().catch(() => '')) ?? '').toLowerCase();
     if (
@@ -555,7 +605,6 @@ async function runInteractiveRevokeCashPilot(context, extensionOrigin, options =
       detail: 'Loaded official https://revoke.cash homepage in disposable profile.',
     };
 
-    // Connect keyless EIP-6963 read-only provider in the official UI
     const connectBtn = page.getByRole('button', { name: /Connect Wallet/i }).first();
     if (await connectBtn.isVisible().catch(() => false)) {
       await connectBtn.click();
@@ -569,7 +618,6 @@ async function runInteractiveRevokeCashPilot(context, extensionOrigin, options =
       }
     }
 
-    // Navigate to connected dashboard for the keyless public documentation dummy address
     const checkConnectedBtn = page.getByRole('button', { name: /Check Connected Address/i }).first();
     if (await checkConnectedBtn.isVisible().catch(() => false)) {
       await checkConnectedBtn.click();
@@ -580,7 +628,6 @@ async function runInteractiveRevokeCashPilot(context, extensionOrigin, options =
       });
     }
 
-    // Wait for Revoke.cash table rows / Revoke buttons to finish loading
     const revokeBtns = page.getByRole('button', { name: /^Revoke$/i });
     await revokeBtns.first().waitFor({ state: 'visible', timeout: 15_000 }).catch(() => {});
     const revokeCount = await revokeBtns.count();
@@ -601,7 +648,7 @@ async function runInteractiveRevokeCashPilot(context, extensionOrigin, options =
       stopReason = 'NO_ACTIVE_REVOKE_BUTTON_RENDERED_IN_LIVE_UI';
       stages.actionAttempted = {
         reached: true,
-        connectedReadOnlyAccount: PUBLIC_DOC_DUMMY_ADDRESS,
+        connectedReadOnlyAccount: '0x7099...79C8 (public Hardhat doc vector, keyless)',
         actionSelector: 'button[name="Revoke"]',
         detail: 'Connected keyless provider, but 0 active Revoke buttons rendered within timeout.',
       };
@@ -618,7 +665,6 @@ async function runInteractiveRevokeCashPilot(context, extensionOrigin, options =
       };
     }
 
-    // Stage 2: Attempt real Revoke action in the live Revoke.cash table
     stages.actionAttempted = {
       reached: true,
       connectedReadOnlyAccount: '0x7099...79C8 (public Hardhat doc vector, keyless)',
@@ -658,35 +704,37 @@ async function runInteractiveRevokeCashPilot(context, extensionOrigin, options =
     }
 
     await reviewPage.waitForURL(`${extensionOrigin}/review.html?id=*`, { timeout: 10_000 });
-    const { result: inspection } = await extractInspectionFromReviewPage(reviewPage);
-    const extracted = extractStructuredFieldsFromResult(inspection);
+    const { result: inspection, uiObservedText } =
+      await extractInspectionAndUiFromReviewPage(reviewPage);
+    const extracted = extractStructuredFieldsFromResult(inspection, uiObservedText);
 
-    // Stage 3: Correlate request origin and method
     const correlatedOrigin = inspection?.request?.origin ?? null;
     const correlatedMethod = inspection?.request?.method ?? null;
     const originMatches = correlatedOrigin === targetOrigin;
+
     stages.requestObserved = {
       reached: Boolean(inspection?.request && originMatches),
       correlatedOrigin,
       correlatedMethod,
+      chainId: extracted.chainId,
       detail: originMatches
-        ? `Correlated live request from ${correlatedOrigin} (${correlatedMethod})`
+        ? `Correlated live request from ${correlatedOrigin} (${correlatedMethod}, chainId=${extracted.chainId})`
         : `Origin mismatch: expected ${targetOrigin}, got ${String(correlatedOrigin)}`,
     };
 
-    // Stage 4: Review displayed in #9a806c86
     stages.reviewDisplayed = {
       reached: Boolean(inspection),
       reviewUrlMatched: reviewPage.url().startsWith(`${extensionOrigin}/review.html?id=`),
+      reviewBuildId: inspection?.buildId ?? null,
       verdict: extracted.verdict,
       decodedKind: extracted.decodedKind,
       analyzerConfidence: extracted.analyzerConfidence,
       amountRaw: extracted.amountRaw,
       isUnlimited: extracted.isUnlimited,
-      detail: `Review displayed verdict=${extracted.verdict}, kind=${extracted.decodedKind}, amountRaw=${extracted.amountRaw}`,
+      uiObservedText,
+      detail: `Review displayed verdict=${extracted.verdict}, kind=${extracted.decodedKind}, amountRaw=${extracted.amountRaw}, buildId=${inspection?.buildId ?? 'unknown'}`,
     };
 
-    // Stage 5: Click Block/Cancel and verify zero forwarding to underlying provider
     const buttonClicked = await clickBlockOrCancel(reviewPage);
     await page.waitForTimeout(800);
     const liveStats = await page.evaluate(() => window.__r41LiveProviderStats ?? null);
@@ -697,6 +745,14 @@ async function runInteractiveRevokeCashPilot(context, extensionOrigin, options =
       realBroadcasts: liveStats ? liveStats.realBroadcasts : 'NOT_MEASURED',
       providerRpcCount: liveStats ? liveStats.providerRpcCount : 'NOT_MEASURED',
       extensionExternalQueryCount: extracted.extensionExternalQueryCount,
+      counterBasis: {
+        forwardedToWalletCount: liveStats ? 'MEASURED' : 'NOT_MEASURED',
+        realSignatures: liveStats ? 'MEASURED' : 'NOT_MEASURED',
+        realBroadcasts: liveStats ? 'MEASURED' : 'NOT_MEASURED',
+        providerRpcCount: liveStats ? 'MEASURED' : 'NOT_MEASURED',
+        extensionExternalQueryCount:
+          typeof extracted.extensionExternalQueryCount === 'number' ? 'MEASURED' : 'NOT_MEASURED',
+      },
       providerMethodsObserved: liveStats?.methodsCalled ?? [],
     };
 
@@ -760,7 +816,7 @@ export async function runAgentBInspectionR41(options = {}) {
     options.extensionDir ?? path.join(rootDir, 'report-previews/round-4-9a806c86/chrome-mainnet');
   const sha256File =
     options.sha256File ??
-    path.join(rootDir, 'report-previews/round-4-9a806c86/hashes/mainnet-9a806c86.sha256');
+    path.join(rootDir, 'evaluation/round4/hashes/mainnet-9a806c86.sha256');
   const headed = Boolean(options.headed || process.env.ROUND4_HEADED === '1');
   const blindInputs = options.blindInputs;
 
@@ -768,7 +824,6 @@ export async function runAgentBInspectionR41(options = {}) {
     throw new Error('Agent B (R4.1) requires blindInputs.cases');
   }
 
-  // Enforce true blind input contract on every scheduled case before doing any work
   for (const item of blindInputs.cases) {
     assertBlindInputIsOpaque(item);
   }
@@ -824,7 +879,6 @@ export async function runAgentBInspectionR41(options = {}) {
     const manifestVersion = await popup.evaluate(() => chrome.runtime.getManifest().version);
     await popup.close();
 
-    // Replay preflight control review
     const replayPage = await context.newPage();
     await replayPage.goto(replayServer.url, { waitUntil: 'domcontentloaded' });
     await attachKeylessReplayProvider(replayPage, TEST_ACCOUNT);
@@ -841,7 +895,7 @@ export async function runAgentBInspectionR41(options = {}) {
     );
     const controlReview = await controlOpened;
     await controlReview.waitForURL(`${extensionOrigin}/review.html?id=*`, { timeout: 10_000 });
-    const controlPayload = await extractInspectionFromReviewPage(controlReview);
+    const controlPayload = await extractInspectionAndUiFromReviewPage(controlReview);
     const controlBtn = await clickBlockOrCancel(controlReview);
     await controlOutcomePromise;
     const controlForwarded = await replayPage.evaluate(
@@ -875,11 +929,11 @@ export async function runAgentBInspectionR41(options = {}) {
       throw new Error(`Agent B (R4.1) preflight failed: ${JSON.stringify(preflight)}`);
     }
 
-    // Track 2A: Blind BROWSER_ADAPTER cases on compiled #9a806c86 extension
     const interCaseDelayMs = options.interCaseDelayMs ?? 750;
     for (const item of browserCases) {
       await new Promise((resolve) => setTimeout(resolve, interCaseDelayMs));
       const req = item.walletRequest;
+      const executedRequestHash = computeRequestPayloadHash(req);
       await replayPage.evaluate((hex) => window.__r41Replay.setChain(hex), req.chainIdHex ?? '0x1');
       const beforeForwarded = await replayPage.evaluate(
         () => window.__r41Replay.forwardedToWalletCount,
@@ -895,15 +949,18 @@ export async function runAgentBInspectionR41(options = {}) {
       try {
         reviewPage = await opened;
         await reviewPage.waitForURL(`${extensionOrigin}/review.html?id=*`, { timeout: 12_000 });
-        const { result: inspection } = await extractInspectionFromReviewPage(reviewPage);
+        const { result: inspection, uiObservedText } =
+          await extractInspectionAndUiFromReviewPage(reviewPage);
         const actionClicked = await clickBlockOrCancel(reviewPage);
         const providerOutcome = await outcomePromise;
         const afterForwarded = await replayPage.evaluate(
           () => window.__r41Replay.forwardedToWalletCount,
         );
+        const extracted = extractStructuredFieldsFromResult(inspection, uiObservedText);
 
         browserObservations.push({
           opaqueId: item.opaqueId,
+          executedRequestHash,
           track: 'HISTORICAL_INCIDENT_REPLAY',
           executionMode: 'BROWSER_ADAPTER',
           executionSurface: `COMPILED_BUILD_${ROUND4_REFERENCE_BUILD_ID}_CHROMIUM`,
@@ -915,34 +972,52 @@ export async function runAgentBInspectionR41(options = {}) {
           realSignatures: 0,
           realBroadcasts: 0,
           providerRpcCount: 0,
-          ...extractStructuredFieldsFromResult(inspection),
+          counterBasis: {
+            forwardedToWalletCount: 'MEASURED',
+            realSignatures: 'IMPOSSIBLE_BY_CONSTRUCTION',
+            realBroadcasts: 'IMPOSSIBLE_BY_CONSTRUCTION',
+            providerRpcCount: 'IMPOSSIBLE_BY_CONSTRUCTION',
+            extensionExternalQueryCount:
+              typeof extracted.extensionExternalQueryCount === 'number'
+                ? 'MEASURED'
+                : 'NOT_MEASURED',
+          },
+          ...extracted,
         });
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         if (reviewPage && !reviewPage.isClosed()) await reviewPage.close().catch(() => {});
         const afterForwarded = await replayPage
           .evaluate(() => window.__r41Replay.forwardedToWalletCount)
-          .catch(() => beforeForwarded);
+          .catch(() => 'NOT_MEASURED');
         browserObservations.push({
           opaqueId: item.opaqueId,
+          executedRequestHash,
           track: 'HISTORICAL_INCIDENT_REPLAY',
           executionMode: 'BROWSER_ADAPTER',
           executionSurface: `COMPILED_BUILD_${ROUND4_REFERENCE_BUILD_ID}_CHROMIUM`,
           status: /timeout/i.test(msg) ? 'TIMEOUT' : 'FAILED',
           error: msg.slice(0, 180),
           agentAction: 'BLOCKED_BY_AGENT',
-          forwardedToWalletCount: afterForwarded - beforeForwarded,
+          forwardedToWalletCount:
+            typeof afterForwarded === 'number' ? afterForwarded - beforeForwarded : 'NOT_MEASURED',
           realSignatures: 0,
           realBroadcasts: 0,
           providerRpcCount: 0,
-          ...extractStructuredFieldsFromResult(null),
+          counterBasis: {
+            forwardedToWalletCount: typeof afterForwarded === 'number' ? 'MEASURED' : 'NOT_MEASURED',
+            realSignatures: 'IMPOSSIBLE_BY_CONSTRUCTION',
+            realBroadcasts: 'IMPOSSIBLE_BY_CONSTRUCTION',
+            providerRpcCount: 'IMPOSSIBLE_BY_CONSTRUCTION',
+            extensionExternalQueryCount: 'NOT_MEASURED',
+          },
+          ...extractStructuredFieldsFromResult(null, null),
         });
       }
     }
 
     await replayPage.close().catch(() => {});
 
-    // Track 1: Interactive Live Production dApp Pilot on Revoke.cash
     if (!options.skipLive) {
       const revokeLive = await runInteractiveRevokeCashPilot(context, extensionOrigin, options);
       liveObservations.push(revokeLive);
@@ -953,7 +1028,6 @@ export async function runAgentBInspectionR41(options = {}) {
     await rm(tmpProfileDir, { recursive: true, force: true }).catch(() => {});
   }
 
-  // Track 2B: Blind DECODER_ONLY cases on TypeScript source analyzer via Vite SSR
   if (decoderCases.length > 0) {
     const vite = await createViteServer({
       root: rootDir,
@@ -965,12 +1039,13 @@ export async function runAgentBInspectionR41(options = {}) {
       const { analyzeRequest } = await vite.ssrLoadModule('/src/core/analyzer.ts');
       for (const item of decoderCases) {
         const req = item.walletRequest;
+        const executedRequestHash = computeRequestPayloadHash(req);
         try {
           const inspection = await analyzeRequest(
             {
               requestId: `r41-decoder-${item.opaqueId}`,
               createdAt: new Date().toISOString(),
-              payloadHash: '0'.repeat(64),
+              payloadHash: executedRequestHash,
               origin: 'https://historical-replay.invalid',
               method: req.method,
               params: req.params,
@@ -984,8 +1059,10 @@ export async function runAgentBInspectionR41(options = {}) {
               abiLookupEnabled: false,
             },
           );
+          const extracted = extractStructuredFieldsFromResult(inspection, null);
           decoderObservations.push({
             opaqueId: item.opaqueId,
+            executedRequestHash,
             track: 'HISTORICAL_INCIDENT_REPLAY',
             executionMode: 'DECODER_ONLY',
             executionSurface: 'SOURCE_ANALYZER_VITE_SSR',
@@ -995,11 +1072,22 @@ export async function runAgentBInspectionR41(options = {}) {
             realSignatures: 0,
             realBroadcasts: 0,
             providerRpcCount: 0,
-            ...extractStructuredFieldsFromResult(inspection),
+            counterBasis: {
+              forwardedToWalletCount: 'IMPOSSIBLE_BY_CONSTRUCTION',
+              realSignatures: 'IMPOSSIBLE_BY_CONSTRUCTION',
+              realBroadcasts: 'IMPOSSIBLE_BY_CONSTRUCTION',
+              providerRpcCount: 'IMPOSSIBLE_BY_CONSTRUCTION',
+              extensionExternalQueryCount:
+                typeof extracted.extensionExternalQueryCount === 'number'
+                  ? 'MEASURED'
+                  : 'NOT_MEASURED',
+            },
+            ...extracted,
           });
         } catch (err) {
           decoderObservations.push({
             opaqueId: item.opaqueId,
+            executedRequestHash,
             track: 'HISTORICAL_INCIDENT_REPLAY',
             executionMode: 'DECODER_ONLY',
             executionSurface: 'SOURCE_ANALYZER_VITE_SSR',
@@ -1010,7 +1098,14 @@ export async function runAgentBInspectionR41(options = {}) {
             realSignatures: 0,
             realBroadcasts: 0,
             providerRpcCount: 0,
-            ...extractStructuredFieldsFromResult(null),
+            counterBasis: {
+              forwardedToWalletCount: 'IMPOSSIBLE_BY_CONSTRUCTION',
+              realSignatures: 'IMPOSSIBLE_BY_CONSTRUCTION',
+              realBroadcasts: 'IMPOSSIBLE_BY_CONSTRUCTION',
+              providerRpcCount: 'IMPOSSIBLE_BY_CONSTRUCTION',
+              extensionExternalQueryCount: 'NOT_MEASURED',
+            },
+            ...extractStructuredFieldsFromResult(null, null),
           });
         }
       }

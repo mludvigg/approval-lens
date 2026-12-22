@@ -16,6 +16,7 @@ declare global {
     mainnetFixture: {
       send(method: string, params: unknown[]): Promise<string>;
       setChain(chainHex: string): void;
+      setAccount(address: string): void;
       emit(event: string): void;
       forwarded: number;
     };
@@ -61,6 +62,7 @@ test.beforeEach(async () => {
       (window as Window & { ethereum: typeof provider }).ethereum = provider;
       window.mainnetFixture = {
         forwarded: 0,
+        setAccount(address: string) { account = address; },
         setChain(next: string) {
           chain = next;
         },
@@ -830,3 +832,65 @@ test('Round 2 • per-step minimums at 372px with external lookups disabled',asy
   }
   expect(await page.evaluate(()=>window.mainnetFixture.forwarded)).toBe(0);
 });
+
+import { formats, opaqueRequest, signers, signRequest } from '../tests/messageFixtures';
+import { hashRpcPayload } from '../src/shared/protocol';
+
+for (const locale of ['pt-BR', 'en', 'es']) {
+  test('Message privacy • local review and history downloads ' + locale, async () => {
+    await context.serviceWorkers()[0].evaluate(async locale => {
+      await chrome.storage.local.set({approvalLensSettings:{locale,enabled:true,mainnetOnboardingCompleted:true,
+        rpcEnrichmentEnabled:false,abiLookupEnabled:false}});
+    }, locale);
+    const popup = await context.newPage();
+    await popup.goto(base + '/popup.html');
+    const requests = formats.map((format,i) => signRequest(format, signers[i%2]));
+    requests.push(opaqueRequest(signers[1],true));
+    for (const [index,req] of requests.entries()) {
+      await page.evaluate(address => window.mainnetFixture.setAccount(address), req.account!);
+      const hash = await hashRpcPayload(req.method,req.params);
+      const {review,outcome} = await startRequest(req.method,req.params);
+      await review.setViewportSize({width:1080,height:820});
+      const preview = review.locator('.expanded-only .raw-preview-box');
+      const raw = req.account!.slice(2).toUpperCase();
+      const checkDownloads = async (view:Page, history:boolean) => {
+        const scope = history ? view.locator('.history-item').first() : view.locator('body');
+        const download = async (format:string) => {
+          const event = view.waitForEvent('download');
+          await scope.getByRole('button',{name:new RegExp(format)}).click();
+          const chunks:Buffer[]=[];
+          for await (const chunk of await (await event).createReadStream()) chunks.push(chunk);
+          const file = Buffer.concat(chunks).toString();
+          expect(file.toUpperCase().includes(raw)).toBe(false);
+          expect(file).toContain(hash);
+          return file;
+        };
+        const json = JSON.parse(await download('JSON'));
+        const html = await download('HTML');
+        expect(json.buildId).toMatch(/^[a-f0-9]{8}$/);
+        expect(html).toContain(json.buildId);
+        expect(html).toContain('lang="'+locale+'"');
+        expect(html).toContain(json.verdict);
+        expect(json.decision).toBe(history ? 'BLOCK' : undefined);
+        expect(json.networkLog.every((entry:{status:string}) => entry.status==='skipped')).toBe(true);
+        if (req.method==='wallet_sendCalls') {
+          expect(json.verdict).toBe('HIGH_RISK');
+          expect(html).toContain('0x49290c1c');
+          expect(JSON.stringify(json)).not.toContain('rawPreview');
+        } else expect(json.decoded.rawPreview).toContain('Confirm account');
+        return json;
+      };
+      await expect(review.locator('.decision-card')).toBeVisible();
+      if (req.method!=='wallet_sendCalls') await expect(preview).toContainText(raw);
+      const pending = await checkDownloads(review,false);
+      if (req.method!=='wallet_sendCalls') await expect(preview).toContainText(raw);
+      await review.locator('button[class*="btn-block"]').click();
+      expect(await outcome).toBe('4001');
+      await expect(popup.locator('.history-item')).toHaveCount(index+1);
+      const blocked = await checkDownloads(popup,true);
+      expect(blocked.decoded).toEqual(pending.decoded);
+      expect(blocked.verdict).toEqual(pending.verdict);
+      expect(await page.evaluate(()=>window.mainnetFixture.forwarded)).toBe(0);
+    }
+  });
+}

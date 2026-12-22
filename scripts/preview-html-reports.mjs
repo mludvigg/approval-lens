@@ -16,6 +16,7 @@ try {
   const {sampleReports} = await vite.ssrLoadModule('/tests/htmlReportFixtures.ts');
   const {renderHtmlReport} = await vite.ssrLoadModule('/src/core/report.ts');
   const samples = await sampleReports(postQA,round2);
+  const {signers} = await vite.ssrLoadModule('/tests/messageFixtures.ts');
   if (check) browser = await chromium.launch({headless:true});
   await Promise.all(['pt-BR','en','es'].map(async locale => {
     const folder = join(out,locale);
@@ -33,6 +34,12 @@ try {
         };
         verifyAction(report.decoded);
         assert.ok(!html.includes('0x'+'1'.repeat(40)));
+        if (['04b','cow-capped','cow-unlimited'].includes(name)) assert.equal(report.origin,'https://swap.cow.fi');
+        if (name.startsWith('sign-') || name.startsWith('07')) {
+          assert.ok(report.networkLog.every(entry=>entry.status==='skipped'));
+          for (const signer of signers) for (const file of [JSON.stringify(report),html])
+            assert.ok(!file.toLowerCase().includes(signer.slice(2).toLowerCase()),name+' leaked signer');
+        }
         assert.ok(!/<script|<iframe|<img/i.test(html));
       }
       await writeFile(path,html);
@@ -67,7 +74,7 @@ try {
       assert.ok(await page.getByText(report.payloadHash,{exact:true}).isVisible(),'closed print content');
       const pdf = await page.pdf({format:'A4',printBackground:true,preferCSSPageSize:true});
       assert.ok(pdf.length>10000);
-      if (locale==='pt-BR') await writeFile(join(folder,name+'.pdf'),pdf);
+      if (locale==='pt-BR' || round2) await writeFile(join(folder,name+'.pdf'),pdf);
       assert.deepEqual(requests,[]); assert.deepEqual(errors,[]);
       await page.close();
       console.log(locale, name, report.verdict, 'OK');
@@ -84,6 +91,9 @@ try {
     '05a':'V4 · ETH → USDC','05b':'V4 · USDC → ETH e duas permissões',
     '05c':'Arbitrum · V3 e UNWRAP_WETH','06a':'Arbitrum · V3, UNWRAP_WETH e SWEEP',
     '07':'Chamada desconhecida com ETH e conta mascarada',
+    '07-batch':'Lote com chamada desconhecida e ETH',
+    'sign-text':'personal_sign · Texto','sign-hex':'personal_sign · Texto em hexadecimal',
+    'sign-typed':'EIP-712 · Mensagem genérica',
   });
   if (postQA) Object.assign(labels,{
     revoke:'Revoke · 66 → 0 USDC (pedido bloqueado)', 'eth-batch':'Ethereum · 3 chamadas',

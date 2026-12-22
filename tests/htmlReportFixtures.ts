@@ -56,9 +56,10 @@ export async function sampleReports(postQA=false,round2=false) {
   if (postQA) {
     const qa=await import('./postHtmlFixtures');
     allowanceRpc=qa.rpc(66000000n);
+    const cowPermit = () => ({...fixture('CAL-COW-PERMIT'), origin:'https://swap.cow.fi'});
     if (round2) {
       const {roundSwap,roundOrder}=await import('./round2Fixtures');
-      const limited=fixture('CAL-COW-PERMIT');
+      const limited=cowPermit();
       (limited.params[1] as {message:{value:string}}).message.value='202821';
       Object.assign(staking.params[0] as object,{value:'0x'+(150000000000000n).toString(16)});
       cases.push(['04a',roundOrder(),'BLOCK'],['04b',limited,'BLOCK']);
@@ -66,14 +67,17 @@ export async function sampleReports(postQA=false,round2=false) {
         cases.push([id,roundSwap(id,true),'BLOCK']);
       const unknown=qa.request(qa.other,`0x49290c1c${'0'.repeat(24)}${qa.owner.slice(2)}`,682499586204124n);
       Object.assign(unknown.params[0] as object,{gas:'0x62ac'});
-      cases.push(['07',unknown,'BLOCK']);
+      const { signRequest, opaqueRequest, signers } = await import('./messageFixtures');
+      cases.push(['07',unknown,'BLOCK'], ['07-batch',opaqueRequest(signers[1],true),'BLOCK'],
+        ['sign-text',signRequest('text'),'BLOCK'], ['sign-hex',signRequest('hex',signers[1]),'BLOCK'],
+        ['sign-typed',signRequest('typed'),'BLOCK']);
     }
-    const capped=fixture('CAL-COW-PERMIT');
+    const capped=cowPermit();
     (capped.params[1] as {message:{value:string}}).message.value='1200000';
     cases.push(['revoke',qa.revoke(),'BLOCK'],['eth-batch',qa.batch(false,true),'BLOCK'],
       ['arb-batch',qa.batch(true,false),'BLOCK'],['signature-transfer',qa.transfers(),'BLOCK'],
       ['cow-eth',qa.request(qa.flow,qa.createOrder(),136000000000000n),'BLOCK'],
-      ['cow-capped',capped],['cow-unlimited',fixture('CAL-COW-PERMIT'),'BLOCK'],
+      ['cow-capped',capped],['cow-unlimited',cowPermit(),'BLOCK'],
       ['v4-partial',qa.request(qa.router,qa.execute('0x10',[qa.unresolved]),682499586204124n)],
       ['v4-unwrap',qa.request(qa.router,qa.execute('0x100c',[qa.route(),qa.unwrap]))]);
   }

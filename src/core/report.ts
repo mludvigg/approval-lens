@@ -34,12 +34,26 @@ export interface SanitizedReport {
   redactionNotice: string;
 }
 
-const EVM_ADDRESS_GLOBAL_RE = /0x[0-9a-fA-F]{40}/g;
 const URL_IN_TEXT_RE = /https?:\/\/[^\s"'<>]+/gi;
 
-function redactAddress(addr?: string): string | undefined {
-  if (!addr || !/^0x[0-9a-fA-F]{40}$/.test(addr)) return addr;
-  return `${addr.slice(0, 6)}...${addr.slice(-4)} (redacted)`;
+// Compile once per export. Only validated 20-byte hex strings enter the expression.
+// A message can contain an address without 0x, even next to other hex characters.
+function sensitiveAddressPattern(result: InspectionResult): RegExp | undefined {
+  const addresses = new Set<string>();
+  const add = (value?: string) => {
+    if (typeof value !== 'string') return;
+    const hex = value.match(/^(?:0x)?([a-f0-9]{40})$/i)?.[1];
+    if (hex) addresses.add(hex.toLowerCase());
+  };
+  const visit = (action: DecodedAction) => {
+    add(action.owner);
+    action.subActions?.forEach(visit);
+  };
+  add(result.request.account);
+  add(result.onChain.allowanceOwner);
+  add(extractDisplayAccount(result.request, result.decoded));
+  visit(result.decoded);
+  return addresses.size ? new RegExp('(?:0x)?(' + [...addresses].join('|') + ')', 'gi') : undefined;
 }
 
 function sanitizeOrigin(urlOrOrigin: string): string {
@@ -52,7 +66,7 @@ function sanitizeOrigin(urlOrOrigin: string): string {
 
 function scrubUrlsAndSensitiveAddresses(
   text: string,
-  sensitiveLowerAddrs: ReadonlySet<string>,
+  sensitive: RegExp | undefined,
 ): string {
   const withoutUrlSecrets = text.replace(URL_IN_TEXT_RE, (rawUrl) => {
     try {
@@ -62,48 +76,36 @@ function scrubUrlsAndSensitiveAddresses(
     }
   });
 
-  if (sensitiveLowerAddrs.size === 0) return withoutUrlSecrets;
-  // A bytes32 tuple member can also contain an ABI-padded beneficiary.
-  const scrubbed = withoutUrlSecrets.replace(/0x0{24}([a-f0-9]{40})(?![a-f0-9])/gi,
-    (full,hex:string)=>sensitiveLowerAddrs.has('0x'+hex.toLowerCase())? '(redacted)' : full);
-  return scrubbed.replace(EVM_ADDRESS_GLOBAL_RE, (matched) =>
-    sensitiveLowerAddrs.has(matched.toLowerCase())
-      ? `${matched.slice(0, 6)}...${matched.slice(-4)} (redacted)`
-      : matched,
+  if (!sensitive) return withoutUrlSecrets;
+  return withoutUrlSecrets.replace(sensitive, (_, hex: string) =>
+    `0x${hex.slice(0, 4)}...${hex.slice(-4)} (redacted)`,
   );
 }
 
-function redactIfSensitiveAddress(
-  addr: string | undefined,
-  sensitiveLowerAddrs: ReadonlySet<string>,
-): string | undefined {
-  if (!addr) return addr;
-  if (/^0x[0-9a-fA-F]{40}$/.test(addr) && sensitiveLowerAddrs.has(addr.toLowerCase())) {
-    return redactAddress(addr);
-  }
-  return scrubUrlsAndSensitiveAddresses(addr, sensitiveLowerAddrs);
+function redactIfSensitiveAddress(addr: string | undefined, sensitive: RegExp | undefined) {
+  return addr && scrubUrlsAndSensitiveAddresses(addr, sensitive);
 }
 
 function sanitizeDecodedAction(
   decoded: DecodedAction,
-  sensitiveLowerAddrs: ReadonlySet<string>,
+  sensitive: RegExp | undefined,
   account?: string,
 ): DecodedAction {
+  const freeText = decoded.kind === 'PERSONAL_SIGN' || decoded.kind === 'TYPED_DATA_GENERIC';
+  const omitPreview = decoded.kind === 'UNKNOWN_CALLDATA' || (freeText && !sensitive);
   return {
     ...decoded,
-    spender: redactIfSensitiveAddress(decoded.spender, sensitiveLowerAddrs),
-    summary: scrubUrlsAndSensitiveAddresses(decoded.summary, sensitiveLowerAddrs),
-    owner: decoded.owner
-      ? redactAddress(decoded.owner)
-      : undefined,
+    spender: redactIfSensitiveAddress(decoded.spender, sensitive),
+    summary: scrubUrlsAndSensitiveAddresses(decoded.summary, sensitive),
+    owner: redactIfSensitiveAddress(decoded.owner, sensitive),
     recipientIsAccount: account && decoded.recipient?.toLowerCase()===account.toLowerCase() ? true : undefined,
-    recipient: redactIfSensitiveAddress(decoded.recipient, sensitiveLowerAddrs),
-    rawPreview: decoded.kind !== 'UNKNOWN_CALLDATA' && decoded.rawPreview
-      ? scrubUrlsAndSensitiveAddresses(decoded.rawPreview, sensitiveLowerAddrs)
+    recipient: redactIfSensitiveAddress(decoded.recipient, sensitive),
+    rawPreview: !omitPreview && decoded.rawPreview
+      ? scrubUrlsAndSensitiveAddresses(decoded.rawPreview, sensitive)
       : undefined,
     decodedArgs: decoded.decodedArgs?.map((arg) => ({
       ...arg,
-      value: scrubUrlsAndSensitiveAddresses(arg.value, sensitiveLowerAddrs),
+      value: scrubUrlsAndSensitiveAddresses(arg.value, sensitive),
     })),
     siweDetails: decoded.siweDetails
       ? {
@@ -114,13 +116,13 @@ function sanitizeDecodedAction(
         }
       : undefined,
     subActions: decoded.subActions?.map((sub) =>
-      sanitizeDecodedAction(sub, sensitiveLowerAddrs, account),
+      sanitizeDecodedAction(sub, sensitive, account),
     ),
     seaportDetails: decoded.seaportDetails
       ? {
           ...decoded.seaportDetails,
           recipients: decoded.seaportDetails.recipients.map(
-            (r) => redactIfSensitiveAddress(r, sensitiveLowerAddrs) ?? r,
+            (r) => redactIfSensitiveAddress(r, sensitive) ?? r,
           ),
         }
       : undefined,
@@ -129,7 +131,7 @@ function sanitizeDecodedAction(
           ...decoded.cowOrderDetails,
           receiver: redactIfSensitiveAddress(
             decoded.cowOrderDetails.receiver,
-            sensitiveLowerAddrs,
+            sensitive,
           ),
         }
       : undefined,
@@ -138,18 +140,18 @@ function sanitizeDecodedAction(
 
 function sanitizeFindings(
   findings: readonly RiskFinding[],
-  sensitiveLowerAddrs: ReadonlySet<string>,
+  sensitive: RegExp | undefined,
 ): RiskFinding[] {
   return findings.map((f) => ({
     ...f,
-    title: scrubUrlsAndSensitiveAddresses(f.title, sensitiveLowerAddrs),
-    explanation: scrubUrlsAndSensitiveAddresses(f.explanation, sensitiveLowerAddrs),
+    title: scrubUrlsAndSensitiveAddresses(f.title, sensitive),
+    explanation: scrubUrlsAndSensitiveAddresses(f.explanation, sensitive),
     details: f.details
       ? Object.fromEntries(
           Object.entries(f.details).map(([k, v]) => [
             k,
             typeof v === 'string'
-              ? scrubUrlsAndSensitiveAddresses(v, sensitiveLowerAddrs)
+              ? scrubUrlsAndSensitiveAddresses(v, sensitive)
               : v,
           ]),
         )
@@ -159,14 +161,14 @@ function sanitizeFindings(
 
 function sanitizeNetworkLog(
   entries: readonly NetworkLogEntry[],
-  sensitiveLowerAddrs: ReadonlySet<string>,
+  sensitive: RegExp | undefined,
 ): NetworkLogEntry[] {
   return entries.map((entry) => ({
     ...entry,
-    target: scrubUrlsAndSensitiveAddresses(entry.target, sensitiveLowerAddrs),
-    purpose: scrubUrlsAndSensitiveAddresses(entry.purpose, sensitiveLowerAddrs),
+    target: scrubUrlsAndSensitiveAddresses(entry.target, sensitive),
+    purpose: scrubUrlsAndSensitiveAddresses(entry.purpose, sensitive),
     detail: entry.detail
-      ? scrubUrlsAndSensitiveAddresses(entry.detail, sensitiveLowerAddrs)
+      ? scrubUrlsAndSensitiveAddresses(entry.detail, sensitive)
       : undefined,
   }));
 }
@@ -176,18 +178,7 @@ export function buildSanitizedReport(
   decision?: UserDecision,
   resolution?: ReviewResolution,
 ): SanitizedReport {
-  const sensitiveLowerAddrs = new Set<string>();
-  const candidates = [
-    result.request.account,
-    result.decoded.owner,
-    result.onChain.allowanceOwner,
-    extractDisplayAccount(result.request, result.decoded),
-  ];
-  for (const addr of candidates) {
-    if (addr && /^0x[0-9a-fA-F]{40}$/.test(addr)) {
-      sensitiveLowerAddrs.add(addr.toLowerCase());
-    }
-  }
+  const sensitive = sensitiveAddressPattern(result);
 
   // Bind before shortening addresses. Equal prefixes and suffixes do not prove identity.
   const verifiedRead = !result.request.account ||
@@ -202,7 +193,7 @@ export function buildSanitizedReport(
     decision,
     resolution,
     verdict: result.verdict,
-    headline: scrubUrlsAndSensitiveAddresses(result.headline, sensitiveLowerAddrs),
+    headline: scrubUrlsAndSensitiveAddresses(result.headline, sensitive),
     origin: sanitizeOrigin(result.request.origin),
     topLevelOrigin: result.request.topLevelOrigin
       ? sanitizeOrigin(result.request.topLevelOrigin)
@@ -211,29 +202,27 @@ export function buildSanitizedReport(
     method: result.request.method,
     chainIdHex: result.request.chainIdHex,
     payloadHash: result.request.payloadHash,
-    decoded: sanitizeDecodedAction(result.decoded, sensitiveLowerAddrs, result.request.account),
+    decoded: sanitizeDecodedAction(result.decoded, sensitive, result.request.account),
     assessment: result.assessment && {
       ...result.assessment,
       counterparty: { ...result.assessment.counterparty,
-        address: redactIfSensitiveAddress(result.assessment.counterparty.address, sensitiveLowerAddrs) },
+        address: redactIfSensitiveAddress(result.assessment.counterparty.address, sensitive) },
     },
-    findings: sanitizeFindings(result.findings, sensitiveLowerAddrs),
+    findings: sanitizeFindings(result.findings, sensitive),
     limitations: result.limitations,
     onChain: {
       ...result.onChain,
       currentAllowanceRaw: verifiedRead ? viewModel(result,'en').currentRaw : undefined,
-      allowanceOwner: result.onChain.allowanceOwner
-        ? redactAddress(result.onChain.allowanceOwner)
-        : undefined,
+      allowanceOwner: redactIfSensitiveAddress(result.onChain.allowanceOwner, sensitive),
     },
-    networkLog: sanitizeNetworkLog(result.networkLog, sensitiveLowerAddrs),
+    networkLog: sanitizeNetworkLog(result.networkLog, sensitive),
     redactionNotice:
       'Active wallet/owner address occurrences redacted across decoded fields and URL paths/queries/fragments stripped. Target contracts, spenders, amounts, and payload SHA-256 are retained for security triage — verify personal message previews before sharing externally.',
   };
   // Apply the same redaction to nested optional metadata and future string fields.
   // Keep the payload digest unchanged even if it happens to contain an address.
   const scrub = (value:unknown):unknown => {
-    if (typeof value === 'string') return scrubUrlsAndSensitiveAddresses(value,sensitiveLowerAddrs);
+    if (typeof value === 'string') return scrubUrlsAndSensitiveAddresses(value,sensitive);
     if (Array.isArray(value)) return value.map(scrub);
     if (value && typeof value==='object') return Object.fromEntries(
       Object.entries(value).map(([key,item])=>[key,scrub(item)]));

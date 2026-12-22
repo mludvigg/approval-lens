@@ -1,0 +1,129 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/mludvigg/approval-lens/evaluation/round4/case-schema.json",
+  "title": "Approval Lens Round 4 Independent Evaluation Case",
+  "type": "object",
+  "required": ["schemaVersion", "datasetId", "createdAt", "methodology", "cases"],
+  "properties": {
+    "schemaVersion": { "type": "string", "const": "1.0.0" },
+    "datasetId": { "type": "string", "minLength": 1 },
+    "createdAt": { "type": "string", "minLength": 1 },
+    "methodology": { "type": "string", "minLength": 1 },
+    "cases": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "incidentId",
+          "title",
+          "group",
+          "track",
+          "chainId",
+          "chainName",
+          "incidentDate",
+          "publicReference",
+          "operationType",
+          "incidentPhase",
+          "evidenceLevel",
+          "evaluableInPrimary",
+          "expectedClass",
+          "labelRationale",
+          "participants",
+          "missingFields",
+          "overlapWithExisting",
+          "legitimateContractLaterExploited",
+          "executionMode"
+        ],
+        "properties": {
+          "id": { "type": "string", "pattern": "^R4-[A-Z0-9-]+$" },
+          "incidentId": { "type": "string", "minLength": 1 },
+          "title": { "type": "string", "minLength": 1 },
+          "group": {
+            "type": "string",
+            "enum": [
+              "DANGEROUS_ERC20_APPROVAL",
+              "PERMIT_OR_PERMIT2",
+              "NFT_PERMISSION",
+              "BATCHED_OPERATION",
+              "LEGITIMATE_CONTROL"
+            ]
+          },
+          "track": {
+            "type": "string",
+            "enum": ["LIVE_PRODUCTION_DAPP", "HISTORICAL_INCIDENT_REPLAY"]
+          },
+          "chainId": { "type": "integer", "minimum": 1 },
+          "chainName": { "type": "string", "minLength": 1 },
+          "blockNumber": { "type": ["integer", "null"] },
+          "incidentDate": { "type": "string", "minLength": 4 },
+          "publicReference": { "type": "string", "pattern": "^https://" },
+          "operationType": { "type": "string", "minLength": 1 },
+          "incidentPhase": {
+            "type": "string",
+            "enum": ["ORIGINAL_AUTHORIZATION", "SUBSEQUENT_USAGE", "FUND_MOVEMENT"]
+          },
+          "evidenceLevel": {
+            "type": "string",
+            "enum": [
+              "ORIGINAL_REQUEST",
+              "PARTIALLY_RECONSTRUCTIBLE",
+              "OBSERVABLE_CONSEQUENCE",
+              "INSUFFICIENT"
+            ]
+          },
+          "evaluableInPrimary": { "type": "boolean" },
+          "exclusionReason": { "type": ["string", "null"] },
+          "expectedClass": {
+            "type": "string",
+            "enum": ["DANGEROUS", "LEGITIMATE_STANDARD", "LEGITIMATE_BROAD_PERMISSION"]
+          },
+          "labelRationale": { "type": "string", "minLength": 1 },
+          "legitimateContractLaterExploited": { "type": "boolean" },
+          "participants": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["role", "label"],
+              "properties": {
+                "role": { "type": "string" },
+                "label": { "type": "string" },
+                "address": { "type": ["string", "null"] },
+                "isPublicProtocolContract": { "type": "boolean" }
+              }
+            }
+          },
+          "missingFields": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "overlapWithExisting": {
+            "type": "object",
+            "required": ["inReputationJson", "inExistingTests", "notes"],
+            "properties": {
+              "inReputationJson": { "type": "boolean" },
+              "inExistingTests": { "type": "boolean" },
+              "notes": { "type": "string" }
+            }
+          },
+          "executionMode": {
+            "type": "string",
+            "enum": ["BROWSER_ADAPTER", "DECODER_ONLY", "EXCLUDED_NO_EXECUTION"]
+          },
+          "pilot": { "type": "boolean" },
+          "walletRequest": {
+            "type": ["object", "null"],
+            "properties": {
+              "method": { "type": "string" },
+              "chainIdHex": { "type": "string" },
+              "origin": { "type": "string" },
+              "params": { "type": "array" },
+              "declaredContext": { "type": "object" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

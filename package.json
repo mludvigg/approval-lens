@@ -26,6 +26,10 @@
     "agents:dry-run": "node scripts/run-sepolia-agents.mjs --dry-run",
     "agents:live-web": "node scripts/run-live-web-agent.mjs",
     "agents:mainnet": "node scripts/run-mainnet-agents.mjs",
+    "agents:round4:check": "node scripts/round4/check.mjs",
+    "agents:round4:pilot": "node scripts/round4/pilot.mjs",
+    "agents:round4:evaluate": "node scripts/round4/evaluate.mjs",
+    "agents:round4:report": "node scripts/round4/report.mjs",
     "agents:metamask": "node scripts/validate-real-metamask.mjs",
     "verify:sepolia-cancel": "node scripts/verify-sepolia-cancel.mjs"
   },

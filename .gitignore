@@ -19,3 +19,7 @@ agents-results/
 
 # Offline HTML review fixtures and browser captures
 /report-previews/
+/qa-local/
+/.worktrees/
+/evaluation/round4/private/
+/agents-results/round4/

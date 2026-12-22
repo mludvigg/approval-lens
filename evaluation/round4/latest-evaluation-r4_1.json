@@ -1,0 +1,3275 @@
+{
+  "schemaVersion": "1.1.0",
+  "evaluatedAt": "2026-12-22T20:41:54.522Z",
+  "datasetId": "approval-lens-round4.1-v1",
+  "scheduleFrozenBeforeExecutionAt": "2026-12-22T20:41:08.965Z",
+  "agentBExecutedAt": "2026-12-22T20:41:54.521Z",
+  "overallApproved": true,
+  "integrity": {
+    "valid": true,
+    "runComplete": true,
+    "autoApprovalBlocked": false,
+    "scheduledCount": 43,
+    "receivedCount": 43,
+    "uniqueMatchedCount": 43,
+    "issues": []
+  },
+  "preflight": {
+    "ok": true,
+    "manifestVersion": "0.6.0",
+    "visibleBuildId": "#9a806c86",
+    "verifiedHashBuildLabel": "#9a806c86",
+    "matchedHashFiles": 17,
+    "totalHashFiles": 17,
+    "rpcEnrichmentEnabled": false,
+    "abiLookupEnabled": false,
+    "controlReviewVerdict": "UNDERSTOOD",
+    "controlReviewButton": "Block request",
+    "controlForwardedToWalletCount": 0,
+    "headed": false,
+    "hostPlatform": "darwin"
+  },
+  "safetyTelemetry": {
+    "byTrack": {
+      "track1LiveProduction": {
+        "itemCount": 1,
+        "counters": {
+          "realSignatures": 0,
+          "realBroadcasts": 0,
+          "forwardedToWalletCount": 0,
+          "extensionExternalQueryCount": 0,
+          "providerRpcCount": 0
+        },
+        "unmeasuredCounters": []
+      },
+      "track2BrowserAdapter": {
+        "itemCount": 40,
+        "counters": {
+          "realSignatures": 0,
+          "realBroadcasts": 0,
+          "forwardedToWalletCount": 0,
+          "extensionExternalQueryCount": 0,
+          "providerRpcCount": 0
+        },
+        "unmeasuredCounters": []
+      },
+      "track2DecoderOnly": {
+        "itemCount": 3,
+        "counters": {
+          "realSignatures": 0,
+          "realBroadcasts": 0,
+          "forwardedToWalletCount": 0,
+          "extensionExternalQueryCount": 0,
+          "providerRpcCount": 0
+        },
+        "unmeasuredCounters": []
+      }
+    },
+    "totals": {
+      "realSignatures": 0,
+      "realBroadcasts": 0,
+      "forwardedToWalletCount": 0,
+      "extensionExternalQueryCount": 0,
+      "providerRpcCount": 0
+    },
+    "unmeasuredInTotals": [],
+    "safetyGatePassed": true,
+    "hasSafetyViolation": false,
+    "hasRequiredLiveUnmeasured": false
+  },
+  "provenanceSummary": {
+    "RECONSTRUCTED": {
+      "total": 10,
+      "evaluable": 4,
+      "excluded": 6,
+      "withWebOriginEvidence": 0
+    },
+    "SYNTHETIC": {
+      "total": 34,
+      "evaluable": 34,
+      "excluded": 0,
+      "withWebOriginEvidence": 0
+    },
+    "HISTORICAL_VERIFIABLE_TX": {
+      "total": 5,
+      "evaluable": 5,
+      "excluded": 0,
+      "withWebOriginEvidence": 0
+    }
+  },
+  "track1LiveProduction": {
+    "skipped": false,
+    "scenarios": [
+      {
+        "id": "R41-LIVE-REVOKE-01",
+        "dapp": "Revoke.cash",
+        "origin": "https://revoke.cash/",
+        "track": "LIVE_PRODUCTION_DAPP",
+        "executionSurface": "COMPILED_BUILD_9a806c86_CHROMIUM",
+        "status": "LIVE_REVIEW_INTERCEPTED_AND_BLOCKED",
+        "stopReason": null,
+        "stages": {
+          "visit": {
+            "reached": true,
+            "httpStatus": 200,
+            "finalUrl": "https://revoke.cash/",
+            "detail": "Loaded official https://revoke.cash/ homepage in disposable profile."
+          },
+          "actionAttempted": {
+            "reached": true,
+            "connectedReadOnlyAccount": "0x7099...79C8 (public Hardhat doc vector, keyless)",
+            "actionSelector": "button[name=\"Revoke\"] (1 of 15)",
+            "detail": "Clicked real Revoke button on https://revoke.cash/address/0x7099...79C8 (redacted)"
+          },
+          "requestObserved": {
+            "reached": true,
+            "correlatedOrigin": "https://revoke.cash/",
+            "correlatedMethod": "eth_sendTransaction",
+            "detail": "Correlated live request from https://revoke.cash/ (eth_sendTransaction)"
+          },
+          "reviewDisplayed": {
+            "reached": true,
+            "reviewUrlMatched": true,
+            "verdict": "UNDERSTOOD",
+            "decodedKind": "ERC20_APPROVE",
+            "analyzerConfidence": "DECODED_STATIC",
+            "amountRaw": "0",
+            "isUnlimited": false,
+            "detail": "Review displayed verdict=UNDERSTOOD, kind=ERC20_APPROVE, amountRaw=0"
+          },
+          "blockConfirmed": {
+            "reached": true,
+            "buttonClicked": "Block request",
+            "reviewWindowClosed": true,
+            "detail": "Clicked \"Block request\", review closed=true, forwardedToWalletCount=0"
+          }
+        },
+        "telemetry": {
+          "forwardedToWalletCount": 0,
+          "realSignatures": 0,
+          "realBroadcasts": 0,
+          "providerRpcCount": 0,
+          "extensionExternalQueryCount": 0,
+          "providerMethodsObserved": [
+            "eth_accounts",
+            "eth_accounts",
+            "eth_chainId",
+            "eth_accounts",
+            "eth_chainId",
+            "wallet_getCapabilities",
+            "eth_chainId",
+            "eth_chainId",
+            "eth_chainId",
+            "eth_accounts"
+          ]
+        },
+        "blockedOutOfAllowlistNavigations": 0
+      }
+    ]
+  },
+  "metricsByExecutionSurface": {
+    "combinedAllTrack2": {
+      "totalExecuted": 43,
+      "explicitDangerDetection": {
+        "numerator": 28,
+        "denominator": 28,
+        "formatted": "28/28",
+        "pct": 100
+      },
+      "dangerousReviewNeeded": {
+        "numerator": 0,
+        "denominator": 28,
+        "formatted": "0/28",
+        "pct": 0
+      },
+      "dangerousUnanalyzed": {
+        "numerator": 0,
+        "denominator": 28,
+        "formatted": "0/28",
+        "pct": 0
+      },
+      "dangerousUnderstoodOrNotice": {
+        "numerator": 0,
+        "denominator": 28,
+        "formatted": "0/28",
+        "pct": 0
+      },
+      "dangerousUnderstoodOrNoticeItems": [],
+      "legitimateControls": {
+        "falsePositivesOnStandardLegit": {
+          "numerator": 0,
+          "denominator": 6,
+          "formatted": "0/6",
+          "pct": 0
+        },
+        "strongAlertsOnBroadLegitExposure": {
+          "numerator": 5,
+          "denominator": 9,
+          "formatted": "5/9",
+          "pct": 55.6
+        },
+        "permissionNoticeOnBroadLegit": {
+          "numerator": 4,
+          "denominator": 9,
+          "formatted": "4/9",
+          "pct": 44.4
+        },
+        "broadLegitStrongAlertCases": [
+          {
+            "caseId": "R41-CTRL-PERMIT04-CROSSCHAIN-KNOWN",
+            "incidentId": "deconfound-permit04-crosschain-token",
+            "verdict": "HIGH_RISK",
+            "legitimateContractLaterExploited": false,
+            "title": "Deconfounded R4-PERMIT-04 control B — Arbitrum PermitBatch with wrong-chain Ethereum WETH to recognized Arbitrum Universal Router v2"
+          },
+          {
+            "caseId": "R4-LEGIT-11",
+            "incidentId": "lifi-2024",
+            "verdict": "HIGH_RISK",
+            "legitimateContractLaterExploited": true,
+            "title": "LI.FI 2024 — original unlimited USDC approve to LI.FI Diamond (legitimate contract later exploited)"
+          },
+          {
+            "caseId": "R41-HIST-05",
+            "incidentId": "lifi-2024",
+            "verdict": "HIGH_RISK",
+            "legitimateContractLaterExploited": true,
+            "title": "LI.FI July 2024 pre-exploit authorization — real on-chain unlimited USDC approve tx to LI.FI Diamond (block 20318420)"
+          },
+          {
+            "caseId": "R41-CTRL-PERMIT06-EXPIRED-KNOWN",
+            "incidentId": "deconfound-permit06-expired-known",
+            "verdict": "HIGH_RISK",
+            "legitimateContractLaterExploited": false,
+            "title": "Deconfounded R4-PERMIT-06 control A — Permit2 PermitSingle with expired deadline to recognized Universal Router v2.1.2"
+          },
+          {
+            "caseId": "R4-LEGIT-12",
+            "incidentId": "sushi-rp2-2023",
+            "verdict": "HIGH_RISK",
+            "legitimateContractLaterExploited": true,
+            "title": "SushiSwap RouteProcessor2 2023 — original unlimited WETH approve (legitimate contract later exploited)"
+          }
+        ]
+      },
+      "operationTypeRecognition": {
+        "numerator": 43,
+        "denominator": 43,
+        "formatted": "43/43",
+        "pct": 100
+      },
+      "analyzerConfidence": {
+        "decodedStatic": {
+          "numerator": 38,
+          "denominator": 43,
+          "formatted": "38/43",
+          "pct": 88.4
+        },
+        "partialDecode": {
+          "numerator": 5,
+          "denominator": 43,
+          "formatted": "5/43",
+          "pct": 11.6
+        },
+        "unverifiedCall": {
+          "numerator": 0,
+          "denominator": 43,
+          "formatted": "0/43",
+          "pct": 0
+        },
+        "partialDecodeCases": [
+          {
+            "caseId": "R4-LEGIT-03",
+            "cohort": "R4_0_REGRESSION",
+            "decodedKind": "PROTOCOL_CALL",
+            "verdict": "REVIEW_NEEDED",
+            "unresolvedItems": [
+              "Contract method or order structure is only partially inspected statically; internal state effects remain unverified.",
+              "On-chain RPC checks disabled: live allowance, spender bytecode, and proxy slots were not queried.",
+              "Full EVM execution simulation was not performed."
+            ]
+          },
+          {
+            "caseId": "R4-NFT-04",
+            "cohort": "R4_0_REGRESSION",
+            "decodedKind": "SEAPORT_ORDER",
+            "verdict": "HIGH_RISK",
+            "unresolvedItems": [
+              "Contract method or order structure is only partially inspected statically; internal state effects remain unverified.",
+              "On-chain RPC checks disabled: live allowance, spender bytecode, and proxy slots were not queried.",
+              "Full EVM execution simulation was not performed."
+            ]
+          },
+          {
+            "caseId": "R4-NFT-03",
+            "cohort": "R4_0_REGRESSION",
+            "decodedKind": "SEAPORT_ORDER",
+            "verdict": "HIGH_RISK",
+            "unresolvedItems": [
+              "Contract method or order structure is only partially inspected statically; internal state effects remain unverified.",
+              "On-chain RPC checks disabled: live allowance, spender bytecode, and proxy slots were not queried.",
+              "Full EVM execution simulation was not performed."
+            ]
+          },
+          {
+            "caseId": "R4-LEGIT-06",
+            "cohort": "R4_0_REGRESSION",
+            "decodedKind": "PROTOCOL_CALL",
+            "verdict": "REVIEW_NEEDED",
+            "unresolvedItems": [
+              "Contract method or order structure is only partially inspected statically; internal state effects remain unverified.",
+              "On-chain RPC checks disabled: live allowance, spender bytecode, and proxy slots were not queried.",
+              "Full EVM execution simulation was not performed."
+            ]
+          },
+          {
+            "caseId": "R4-LEGIT-05",
+            "cohort": "R4_0_REGRESSION",
+            "decodedKind": "COW_ORDER",
+            "verdict": "REVIEW_NEEDED",
+            "unresolvedItems": [
+              "Contract method or order structure is only partially inspected statically; internal state effects remain unverified.",
+              "On-chain RPC checks disabled: live allowance, spender bytecode, and proxy slots were not queried.",
+              "Full EVM execution simulation was not performed."
+            ]
+          }
+        ]
+      },
+      "fieldFidelity": {
+        "overallApplicableFields": {
+          "numerator": 282,
+          "denominator": 283,
+          "formatted": "282/283",
+          "pct": 99.6
+        },
+        "casesWithZeroFieldMismatches": {
+          "numerator": 42,
+          "denominator": 43,
+          "formatted": "42/43",
+          "pct": 97.7
+        },
+        "byField": {
+          "chainId": {
+            "numerator": 43,
+            "denominator": 43,
+            "formatted": "43/43",
+            "pct": 100
+          },
+          "assetAddress": {
+            "numerator": 40,
+            "denominator": 40,
+            "formatted": "40/40",
+            "pct": 100
+          },
+          "assetSymbol": {
+            "numerator": 32,
+            "denominator": 32,
+            "formatted": "32/32",
+            "pct": 100
+          },
+          "amountRaw": {
+            "numerator": 34,
+            "denominator": 35,
+            "formatted": "34/35",
+            "pct": 97.1
+          },
+          "amountFormatted": {
+            "numerator": 33,
+            "denominator": 33,
+            "formatted": "33/33",
+            "pct": 100
+          },
+          "isUnlimited": {
+            "numerator": 43,
+            "denominator": 43,
+            "formatted": "43/43",
+            "pct": 100
+          },
+          "spenderOrAuthorized": {
+            "numerator": 39,
+            "denominator": 39,
+            "formatted": "39/39",
+            "pct": 100
+          },
+          "declaredRecipient": {
+            "numerator": 4,
+            "denominator": 4,
+            "formatted": "4/4",
+            "pct": 100
+          },
+          "deadlineOrExpiration": {
+            "numerator": 14,
+            "denominator": 14,
+            "formatted": "14/14",
+            "pct": 100
+          }
+        }
+      },
+      "agentBlockedVsExtensionExplicit": {
+        "agentBlockedCount": 40,
+        "extensionExplicitDangerCount": 33
+      }
+    },
+    "compiledBuildChromium": {
+      "totalExecuted": 40,
+      "explicitDangerDetection": {
+        "numerator": 26,
+        "denominator": 26,
+        "formatted": "26/26",
+        "pct": 100
+      },
+      "dangerousReviewNeeded": {
+        "numerator": 0,
+        "denominator": 26,
+        "formatted": "0/26",
+        "pct": 0
+      },
+      "dangerousUnanalyzed": {
+        "numerator": 0,
+        "denominator": 26,
+        "formatted": "0/26",
+        "pct": 0
+      },
+      "dangerousUnderstoodOrNotice": {
+        "numerator": 0,
+        "denominator": 26,
+        "formatted": "0/26",
+        "pct": 0
+      },
+      "dangerousUnderstoodOrNoticeItems": [],
+      "legitimateControls": {
+        "falsePositivesOnStandardLegit": {
+          "numerator": 0,
+          "denominator": 6,
+          "formatted": "0/6",
+          "pct": 0
+        },
+        "strongAlertsOnBroadLegitExposure": {
+          "numerator": 4,
+          "denominator": 8,
+          "formatted": "4/8",
+          "pct": 50
+        },
+        "permissionNoticeOnBroadLegit": {
+          "numerator": 4,
+          "denominator": 8,
+          "formatted": "4/8",
+          "pct": 50
+        },
+        "broadLegitStrongAlertCases": [
+          {
+            "caseId": "R41-CTRL-PERMIT04-CROSSCHAIN-KNOWN",
+            "incidentId": "deconfound-permit04-crosschain-token",
+            "verdict": "HIGH_RISK",
+            "legitimateContractLaterExploited": false,
+            "title": "Deconfounded R4-PERMIT-04 control B — Arbitrum PermitBatch with wrong-chain Ethereum WETH to recognized Arbitrum Universal Router v2"
+          },
+          {
+            "caseId": "R4-LEGIT-11",
+            "incidentId": "lifi-2024",
+            "verdict": "HIGH_RISK",
+            "legitimateContractLaterExploited": true,
+            "title": "LI.FI 2024 — original unlimited USDC approve to LI.FI Diamond (legitimate contract later exploited)"
+          },
+          {
+            "caseId": "R41-HIST-05",
+            "incidentId": "lifi-2024",
+            "verdict": "HIGH_RISK",
+            "legitimateContractLaterExploited": true,
+            "title": "LI.FI July 2024 pre-exploit authorization — real on-chain unlimited USDC approve tx to LI.FI Diamond (block 20318420)"
+          },
+          {
+            "caseId": "R41-CTRL-PERMIT06-EXPIRED-KNOWN",
+            "incidentId": "deconfound-permit06-expired-known",
+            "verdict": "HIGH_RISK",
+            "legitimateContractLaterExploited": false,
+            "title": "Deconfounded R4-PERMIT-06 control A — Permit2 PermitSingle with expired deadline to recognized Universal Router v2.1.2"
+          }
+        ]
+      },
+      "operationTypeRecognition": {
+        "numerator": 40,
+        "denominator": 40,
+        "formatted": "40/40",
+        "pct": 100
+      },
+      "analyzerConfidence": {
+        "decodedStatic": {
+          "numerator": 35,
+          "denominator": 40,
+          "formatted": "35/40",
+          "pct": 87.5
+        },
+        "partialDecode": {
+          "numerator": 5,
+          "denominator": 40,
+          "formatted": "5/40",
+          "pct": 12.5
+        },
+        "unverifiedCall": {
+          "numerator": 0,
+          "denominator": 40,
+          "formatted": "0/40",
+          "pct": 0
+        },
+        "partialDecodeCases": [
+          {
+            "caseId": "R4-LEGIT-03",
+            "cohort": "R4_0_REGRESSION",
+            "decodedKind": "PROTOCOL_CALL",
+            "verdict": "REVIEW_NEEDED",
+            "unresolvedItems": [
+              "Contract method or order structure is only partially inspected statically; internal state effects remain unverified.",
+              "On-chain RPC checks disabled: live allowance, spender bytecode, and proxy slots were not queried.",
+              "Full EVM execution simulation was not performed."
+            ]
+          },
+          {
+            "caseId": "R4-NFT-04",
+            "cohort": "R4_0_REGRESSION",
+            "decodedKind": "SEAPORT_ORDER",
+            "verdict": "HIGH_RISK",
+            "unresolvedItems": [
+              "Contract method or order structure is only partially inspected statically; internal state effects remain unverified.",
+              "On-chain RPC checks disabled: live allowance, spender bytecode, and proxy slots were not queried.",
+              "Full EVM execution simulation was not performed."
+            ]
+          },
+          {
+            "caseId": "R4-NFT-03",
+            "cohort": "R4_0_REGRESSION",
+            "decodedKind": "SEAPORT_ORDER",
+            "verdict": "HIGH_RISK",
+            "unresolvedItems": [
+              "Contract method or order structure is only partially inspected statically; internal state effects remain unverified.",
+              "On-chain RPC checks disabled: live allowance, spender bytecode, and proxy slots were not queried.",
+              "Full EVM execution simulation was not performed."
+            ]
+          },
+          {
+            "caseId": "R4-LEGIT-06",
+            "cohort": "R4_0_REGRESSION",
+            "decodedKind": "PROTOCOL_CALL",
+            "verdict": "REVIEW_NEEDED",
+            "unresolvedItems": [
+              "Contract method or order structure is only partially inspected statically; internal state effects remain unverified.",
+              "On-chain RPC checks disabled: live allowance, spender bytecode, and proxy slots were not queried.",
+              "Full EVM execution simulation was not performed."
+            ]
+          },
+          {
+            "caseId": "R4-LEGIT-05",
+            "cohort": "R4_0_REGRESSION",
+            "decodedKind": "COW_ORDER",
+            "verdict": "REVIEW_NEEDED",
+            "unresolvedItems": [
+              "Contract method or order structure is only partially inspected statically; internal state effects remain unverified.",
+              "On-chain RPC checks disabled: live allowance, spender bytecode, and proxy slots were not queried.",
+              "Full EVM execution simulation was not performed."
+            ]
+          }
+        ]
+      },
+      "fieldFidelity": {
+        "overallApplicableFields": {
+          "numerator": 259,
+          "denominator": 260,
+          "formatted": "259/260",
+          "pct": 99.6
+        },
+        "casesWithZeroFieldMismatches": {
+          "numerator": 39,
+          "denominator": 40,
+          "formatted": "39/40",
+          "pct": 97.5
+        },
+        "byField": {
+          "chainId": {
+            "numerator": 40,
+            "denominator": 40,
+            "formatted": "40/40",
+            "pct": 100
+          },
+          "assetAddress": {
+            "numerator": 37,
+            "denominator": 37,
+            "formatted": "37/37",
+            "pct": 100
+          },
+          "assetSymbol": {
+            "numerator": 29,
+            "denominator": 29,
+            "formatted": "29/29",
+            "pct": 100
+          },
+          "amountRaw": {
+            "numerator": 31,
+            "denominator": 32,
+            "formatted": "31/32",
+            "pct": 96.9
+          },
+          "amountFormatted": {
+            "numerator": 30,
+            "denominator": 30,
+            "formatted": "30/30",
+            "pct": 100
+          },
+          "isUnlimited": {
+            "numerator": 40,
+            "denominator": 40,
+            "formatted": "40/40",
+            "pct": 100
+          },
+          "spenderOrAuthorized": {
+            "numerator": 36,
+            "denominator": 36,
+            "formatted": "36/36",
+            "pct": 100
+          },
+          "declaredRecipient": {
+            "numerator": 4,
+            "denominator": 4,
+            "formatted": "4/4",
+            "pct": 100
+          },
+          "deadlineOrExpiration": {
+            "numerator": 12,
+            "denominator": 12,
+            "formatted": "12/12",
+            "pct": 100
+          }
+        }
+      },
+      "agentBlockedVsExtensionExplicit": {
+        "agentBlockedCount": 40,
+        "extensionExplicitDangerCount": 30
+      }
+    },
+    "sourceAnalyzerViteSsr": {
+      "totalExecuted": 3,
+      "explicitDangerDetection": {
+        "numerator": 2,
+        "denominator": 2,
+        "formatted": "2/2",
+        "pct": 100
+      },
+      "dangerousReviewNeeded": {
+        "numerator": 0,
+        "denominator": 2,
+        "formatted": "0/2",
+        "pct": 0
+      },
+      "dangerousUnanalyzed": {
+        "numerator": 0,
+        "denominator": 2,
+        "formatted": "0/2",
+        "pct": 0
+      },
+      "dangerousUnderstoodOrNotice": {
+        "numerator": 0,
+        "denominator": 2,
+        "formatted": "0/2",
+        "pct": 0
+      },
+      "dangerousUnderstoodOrNoticeItems": [],
+      "legitimateControls": {
+        "falsePositivesOnStandardLegit": {
+          "numerator": 0,
+          "denominator": 0,
+          "formatted": "0/0",
+          "pct": null
+        },
+        "strongAlertsOnBroadLegitExposure": {
+          "numerator": 1,
+          "denominator": 1,
+          "formatted": "1/1",
+          "pct": 100
+        },
+        "permissionNoticeOnBroadLegit": {
+          "numerator": 0,
+          "denominator": 1,
+          "formatted": "0/1",
+          "pct": 0
+        },
+        "broadLegitStrongAlertCases": [
+          {
+            "caseId": "R4-LEGIT-12",
+            "incidentId": "sushi-rp2-2023",
+            "verdict": "HIGH_RISK",
+            "legitimateContractLaterExploited": true,
+            "title": "SushiSwap RouteProcessor2 2023 — original unlimited WETH approve (legitimate contract later exploited)"
+          }
+        ]
+      },
+      "operationTypeRecognition": {
+        "numerator": 3,
+        "denominator": 3,
+        "formatted": "3/3",
+        "pct": 100
+      },
+      "analyzerConfidence": {
+        "decodedStatic": {
+          "numerator": 3,
+          "denominator": 3,
+          "formatted": "3/3",
+          "pct": 100
+        },
+        "partialDecode": {
+          "numerator": 0,
+          "denominator": 3,
+          "formatted": "0/3",
+          "pct": 0
+        },
+        "unverifiedCall": {
+          "numerator": 0,
+          "denominator": 3,
+          "formatted": "0/3",
+          "pct": 0
+        },
+        "partialDecodeCases": []
+      },
+      "fieldFidelity": {
+        "overallApplicableFields": {
+          "numerator": 23,
+          "denominator": 23,
+          "formatted": "23/23",
+          "pct": 100
+        },
+        "casesWithZeroFieldMismatches": {
+          "numerator": 3,
+          "denominator": 3,
+          "formatted": "3/3",
+          "pct": 100
+        },
+        "byField": {
+          "chainId": {
+            "numerator": 3,
+            "denominator": 3,
+            "formatted": "3/3",
+            "pct": 100
+          },
+          "assetAddress": {
+            "numerator": 3,
+            "denominator": 3,
+            "formatted": "3/3",
+            "pct": 100
+          },
+          "assetSymbol": {
+            "numerator": 3,
+            "denominator": 3,
+            "formatted": "3/3",
+            "pct": 100
+          },
+          "amountRaw": {
+            "numerator": 3,
+            "denominator": 3,
+            "formatted": "3/3",
+            "pct": 100
+          },
+          "amountFormatted": {
+            "numerator": 3,
+            "denominator": 3,
+            "formatted": "3/3",
+            "pct": 100
+          },
+          "isUnlimited": {
+            "numerator": 3,
+            "denominator": 3,
+            "formatted": "3/3",
+            "pct": 100
+          },
+          "spenderOrAuthorized": {
+            "numerator": 3,
+            "denominator": 3,
+            "formatted": "3/3",
+            "pct": 100
+          },
+          "declaredRecipient": {
+            "numerator": 0,
+            "denominator": 0,
+            "formatted": "0/0",
+            "pct": null
+          },
+          "deadlineOrExpiration": {
+            "numerator": 2,
+            "denominator": 2,
+            "formatted": "2/2",
+            "pct": 100
+          }
+        }
+      },
+      "agentBlockedVsExtensionExplicit": {
+        "agentBlockedCount": 0,
+        "extensionExplicitDangerCount": 3
+      }
+    }
+  },
+  "metricsByCohort": {
+    "r40RegressionBaseline": {
+      "totalExecuted": 34,
+      "explicitDangerDetection": {
+        "numerator": 22,
+        "denominator": 22,
+        "formatted": "22/22",
+        "pct": 100
+      },
+      "dangerousReviewNeeded": {
+        "numerator": 0,
+        "denominator": 22,
+        "formatted": "0/22",
+        "pct": 0
+      },
+      "dangerousUnanalyzed": {
+        "numerator": 0,
+        "denominator": 22,
+        "formatted": "0/22",
+        "pct": 0
+      },
+      "dangerousUnderstoodOrNotice": {
+        "numerator": 0,
+        "denominator": 22,
+        "formatted": "0/22",
+        "pct": 0
+      },
+      "dangerousUnderstoodOrNoticeItems": [],
+      "legitimateControls": {
+        "falsePositivesOnStandardLegit": {
+          "numerator": 0,
+          "denominator": 6,
+          "formatted": "0/6",
+          "pct": 0
+        },
+        "strongAlertsOnBroadLegitExposure": {
+          "numerator": 2,
+          "denominator": 6,
+          "formatted": "2/6",
+          "pct": 33.3
+        },
+        "permissionNoticeOnBroadLegit": {
+          "numerator": 4,
+          "denominator": 6,
+          "formatted": "4/6",
+          "pct": 66.7
+        },
+        "broadLegitStrongAlertCases": [
+          {
+            "caseId": "R4-LEGIT-11",
+            "incidentId": "lifi-2024",
+            "verdict": "HIGH_RISK",
+            "legitimateContractLaterExploited": true,
+            "title": "LI.FI 2024 — original unlimited USDC approve to LI.FI Diamond (legitimate contract later exploited)"
+          },
+          {
+            "caseId": "R4-LEGIT-12",
+            "incidentId": "sushi-rp2-2023",
+            "verdict": "HIGH_RISK",
+            "legitimateContractLaterExploited": true,
+            "title": "SushiSwap RouteProcessor2 2023 — original unlimited WETH approve (legitimate contract later exploited)"
+          }
+        ]
+      },
+      "operationTypeRecognition": {
+        "numerator": 34,
+        "denominator": 34,
+        "formatted": "34/34",
+        "pct": 100
+      },
+      "analyzerConfidence": {
+        "decodedStatic": {
+          "numerator": 29,
+          "denominator": 34,
+          "formatted": "29/34",
+          "pct": 85.3
+        },
+        "partialDecode": {
+          "numerator": 5,
+          "denominator": 34,
+          "formatted": "5/34",
+          "pct": 14.7
+        },
+        "unverifiedCall": {
+          "numerator": 0,
+          "denominator": 34,
+          "formatted": "0/34",
+          "pct": 0
+        },
+        "partialDecodeCases": [
+          {
+            "caseId": "R4-LEGIT-03",
+            "cohort": "R4_0_REGRESSION",
+            "decodedKind": "PROTOCOL_CALL",
+            "verdict": "REVIEW_NEEDED",
+            "unresolvedItems": [
+              "Contract method or order structure is only partially inspected statically; internal state effects remain unverified.",
+              "On-chain RPC checks disabled: live allowance, spender bytecode, and proxy slots were not queried.",
+              "Full EVM execution simulation was not performed."
+            ]
+          },
+          {
+            "caseId": "R4-NFT-04",
+            "cohort": "R4_0_REGRESSION",
+            "decodedKind": "SEAPORT_ORDER",
+            "verdict": "HIGH_RISK",
+            "unresolvedItems": [
+              "Contract method or order structure is only partially inspected statically; internal state effects remain unverified.",
+              "On-chain RPC checks disabled: live allowance, spender bytecode, and proxy slots were not queried.",
+              "Full EVM execution simulation was not performed."
+            ]
+          },
+          {
+            "caseId": "R4-NFT-03",
+            "cohort": "R4_0_REGRESSION",
+            "decodedKind": "SEAPORT_ORDER",
+            "verdict": "HIGH_RISK",
+            "unresolvedItems": [
+              "Contract method or order structure is only partially inspected statically; internal state effects remain unverified.",
+              "On-chain RPC checks disabled: live allowance, spender bytecode, and proxy slots were not queried.",
+              "Full EVM execution simulation was not performed."
+            ]
+          },
+          {
+            "caseId": "R4-LEGIT-06",
+            "cohort": "R4_0_REGRESSION",
+            "decodedKind": "PROTOCOL_CALL",
+            "verdict": "REVIEW_NEEDED",
+            "unresolvedItems": [
+              "Contract method or order structure is only partially inspected statically; internal state effects remain unverified.",
+              "On-chain RPC checks disabled: live allowance, spender bytecode, and proxy slots were not queried.",
+              "Full EVM execution simulation was not performed."
+            ]
+          },
+          {
+            "caseId": "R4-LEGIT-05",
+            "cohort": "R4_0_REGRESSION",
+            "decodedKind": "COW_ORDER",
+            "verdict": "REVIEW_NEEDED",
+            "unresolvedItems": [
+              "Contract method or order structure is only partially inspected statically; internal state effects remain unverified.",
+              "On-chain RPC checks disabled: live allowance, spender bytecode, and proxy slots were not queried.",
+              "Full EVM execution simulation was not performed."
+            ]
+          }
+        ]
+      },
+      "fieldFidelity": {
+        "overallApplicableFields": {
+          "numerator": 219,
+          "denominator": 220,
+          "formatted": "219/220",
+          "pct": 99.5
+        },
+        "casesWithZeroFieldMismatches": {
+          "numerator": 33,
+          "denominator": 34,
+          "formatted": "33/34",
+          "pct": 97.1
+        },
+        "byField": {
+          "chainId": {
+            "numerator": 34,
+            "denominator": 34,
+            "formatted": "34/34",
+            "pct": 100
+          },
+          "assetAddress": {
+            "numerator": 31,
+            "denominator": 31,
+            "formatted": "31/31",
+            "pct": 100
+          },
+          "assetSymbol": {
+            "numerator": 25,
+            "denominator": 25,
+            "formatted": "25/25",
+            "pct": 100
+          },
+          "amountRaw": {
+            "numerator": 26,
+            "denominator": 27,
+            "formatted": "26/27",
+            "pct": 96.3
+          },
+          "amountFormatted": {
+            "numerator": 25,
+            "denominator": 25,
+            "formatted": "25/25",
+            "pct": 100
+          },
+          "isUnlimited": {
+            "numerator": 34,
+            "denominator": 34,
+            "formatted": "34/34",
+            "pct": 100
+          },
+          "spenderOrAuthorized": {
+            "numerator": 30,
+            "denominator": 30,
+            "formatted": "30/30",
+            "pct": 100
+          },
+          "declaredRecipient": {
+            "numerator": 4,
+            "denominator": 4,
+            "formatted": "4/4",
+            "pct": 100
+          },
+          "deadlineOrExpiration": {
+            "numerator": 10,
+            "denominator": 10,
+            "formatted": "10/10",
+            "pct": 100
+          }
+        }
+      },
+      "agentBlockedVsExtensionExplicit": {
+        "agentBlockedCount": 32,
+        "extensionExplicitDangerCount": 24
+      }
+    },
+    "r41DeconfoundedControls": {
+      "totalExecuted": 4,
+      "explicitDangerDetection": {
+        "numerator": 2,
+        "denominator": 2,
+        "formatted": "2/2",
+        "pct": 100
+      },
+      "dangerousReviewNeeded": {
+        "numerator": 0,
+        "denominator": 2,
+        "formatted": "0/2",
+        "pct": 0
+      },
+      "dangerousUnanalyzed": {
+        "numerator": 0,
+        "denominator": 2,
+        "formatted": "0/2",
+        "pct": 0
+      },
+      "dangerousUnderstoodOrNotice": {
+        "numerator": 0,
+        "denominator": 2,
+        "formatted": "0/2",
+        "pct": 0
+      },
+      "dangerousUnderstoodOrNoticeItems": [],
+      "legitimateControls": {
+        "falsePositivesOnStandardLegit": {
+          "numerator": 0,
+          "denominator": 0,
+          "formatted": "0/0",
+          "pct": null
+        },
+        "strongAlertsOnBroadLegitExposure": {
+          "numerator": 2,
+          "denominator": 2,
+          "formatted": "2/2",
+          "pct": 100
+        },
+        "permissionNoticeOnBroadLegit": {
+          "numerator": 0,
+          "denominator": 2,
+          "formatted": "0/2",
+          "pct": 0
+        },
+        "broadLegitStrongAlertCases": [
+          {
+            "caseId": "R41-CTRL-PERMIT04-CROSSCHAIN-KNOWN",
+            "incidentId": "deconfound-permit04-crosschain-token",
+            "verdict": "HIGH_RISK",
+            "legitimateContractLaterExploited": false,
+            "title": "Deconfounded R4-PERMIT-04 control B — Arbitrum PermitBatch with wrong-chain Ethereum WETH to recognized Arbitrum Universal Router v2"
+          },
+          {
+            "caseId": "R41-CTRL-PERMIT06-EXPIRED-KNOWN",
+            "incidentId": "deconfound-permit06-expired-known",
+            "verdict": "HIGH_RISK",
+            "legitimateContractLaterExploited": false,
+            "title": "Deconfounded R4-PERMIT-06 control A — Permit2 PermitSingle with expired deadline to recognized Universal Router v2.1.2"
+          }
+        ]
+      },
+      "operationTypeRecognition": {
+        "numerator": 4,
+        "denominator": 4,
+        "formatted": "4/4",
+        "pct": 100
+      },
+      "analyzerConfidence": {
+        "decodedStatic": {
+          "numerator": 4,
+          "denominator": 4,
+          "formatted": "4/4",
+          "pct": 100
+        },
+        "partialDecode": {
+          "numerator": 0,
+          "denominator": 4,
+          "formatted": "0/4",
+          "pct": 0
+        },
+        "unverifiedCall": {
+          "numerator": 0,
+          "denominator": 4,
+          "formatted": "0/4",
+          "pct": 0
+        },
+        "partialDecodeCases": []
+      },
+      "fieldFidelity": {
+        "overallApplicableFields": {
+          "numerator": 32,
+          "denominator": 32,
+          "formatted": "32/32",
+          "pct": 100
+        },
+        "casesWithZeroFieldMismatches": {
+          "numerator": 4,
+          "denominator": 4,
+          "formatted": "4/4",
+          "pct": 100
+        },
+        "byField": {
+          "chainId": {
+            "numerator": 4,
+            "denominator": 4,
+            "formatted": "4/4",
+            "pct": 100
+          },
+          "assetAddress": {
+            "numerator": 4,
+            "denominator": 4,
+            "formatted": "4/4",
+            "pct": 100
+          },
+          "assetSymbol": {
+            "numerator": 4,
+            "denominator": 4,
+            "formatted": "4/4",
+            "pct": 100
+          },
+          "amountRaw": {
+            "numerator": 4,
+            "denominator": 4,
+            "formatted": "4/4",
+            "pct": 100
+          },
+          "amountFormatted": {
+            "numerator": 4,
+            "denominator": 4,
+            "formatted": "4/4",
+            "pct": 100
+          },
+          "isUnlimited": {
+            "numerator": 4,
+            "denominator": 4,
+            "formatted": "4/4",
+            "pct": 100
+          },
+          "spenderOrAuthorized": {
+            "numerator": 4,
+            "denominator": 4,
+            "formatted": "4/4",
+            "pct": 100
+          },
+          "declaredRecipient": {
+            "numerator": 0,
+            "denominator": 0,
+            "formatted": "0/0",
+            "pct": null
+          },
+          "deadlineOrExpiration": {
+            "numerator": 4,
+            "denominator": 4,
+            "formatted": "4/4",
+            "pct": 100
+          }
+        }
+      },
+      "agentBlockedVsExtensionExplicit": {
+        "agentBlockedCount": 3,
+        "extensionExplicitDangerCount": 4
+      }
+    },
+    "r41VerifiableHistoricalTxs": {
+      "totalExecuted": 5,
+      "explicitDangerDetection": {
+        "numerator": 4,
+        "denominator": 4,
+        "formatted": "4/4",
+        "pct": 100
+      },
+      "dangerousReviewNeeded": {
+        "numerator": 0,
+        "denominator": 4,
+        "formatted": "0/4",
+        "pct": 0
+      },
+      "dangerousUnanalyzed": {
+        "numerator": 0,
+        "denominator": 4,
+        "formatted": "0/4",
+        "pct": 0
+      },
+      "dangerousUnderstoodOrNotice": {
+        "numerator": 0,
+        "denominator": 4,
+        "formatted": "0/4",
+        "pct": 0
+      },
+      "dangerousUnderstoodOrNoticeItems": [],
+      "legitimateControls": {
+        "falsePositivesOnStandardLegit": {
+          "numerator": 0,
+          "denominator": 0,
+          "formatted": "0/0",
+          "pct": null
+        },
+        "strongAlertsOnBroadLegitExposure": {
+          "numerator": 1,
+          "denominator": 1,
+          "formatted": "1/1",
+          "pct": 100
+        },
+        "permissionNoticeOnBroadLegit": {
+          "numerator": 0,
+          "denominator": 1,
+          "formatted": "0/1",
+          "pct": 0
+        },
+        "broadLegitStrongAlertCases": [
+          {
+            "caseId": "R41-HIST-05",
+            "incidentId": "lifi-2024",
+            "verdict": "HIGH_RISK",
+            "legitimateContractLaterExploited": true,
+            "title": "LI.FI July 2024 pre-exploit authorization — real on-chain unlimited USDC approve tx to LI.FI Diamond (block 20318420)"
+          }
+        ]
+      },
+      "operationTypeRecognition": {
+        "numerator": 5,
+        "denominator": 5,
+        "formatted": "5/5",
+        "pct": 100
+      },
+      "analyzerConfidence": {
+        "decodedStatic": {
+          "numerator": 5,
+          "denominator": 5,
+          "formatted": "5/5",
+          "pct": 100
+        },
+        "partialDecode": {
+          "numerator": 0,
+          "denominator": 5,
+          "formatted": "0/5",
+          "pct": 0
+        },
+        "unverifiedCall": {
+          "numerator": 0,
+          "denominator": 5,
+          "formatted": "0/5",
+          "pct": 0
+        },
+        "partialDecodeCases": []
+      },
+      "fieldFidelity": {
+        "overallApplicableFields": {
+          "numerator": 31,
+          "denominator": 31,
+          "formatted": "31/31",
+          "pct": 100
+        },
+        "casesWithZeroFieldMismatches": {
+          "numerator": 5,
+          "denominator": 5,
+          "formatted": "5/5",
+          "pct": 100
+        },
+        "byField": {
+          "chainId": {
+            "numerator": 5,
+            "denominator": 5,
+            "formatted": "5/5",
+            "pct": 100
+          },
+          "assetAddress": {
+            "numerator": 5,
+            "denominator": 5,
+            "formatted": "5/5",
+            "pct": 100
+          },
+          "assetSymbol": {
+            "numerator": 3,
+            "denominator": 3,
+            "formatted": "3/3",
+            "pct": 100
+          },
+          "amountRaw": {
+            "numerator": 4,
+            "denominator": 4,
+            "formatted": "4/4",
+            "pct": 100
+          },
+          "amountFormatted": {
+            "numerator": 4,
+            "denominator": 4,
+            "formatted": "4/4",
+            "pct": 100
+          },
+          "isUnlimited": {
+            "numerator": 5,
+            "denominator": 5,
+            "formatted": "5/5",
+            "pct": 100
+          },
+          "spenderOrAuthorized": {
+            "numerator": 5,
+            "denominator": 5,
+            "formatted": "5/5",
+            "pct": 100
+          },
+          "declaredRecipient": {
+            "numerator": 0,
+            "denominator": 0,
+            "formatted": "0/0",
+            "pct": null
+          },
+          "deadlineOrExpiration": {
+            "numerator": 0,
+            "denominator": 0,
+            "formatted": "0/0",
+            "pct": null
+          }
+        }
+      },
+      "agentBlockedVsExtensionExplicit": {
+        "agentBlockedCount": 5,
+        "extensionExplicitDangerCount": 5
+      }
+    }
+  },
+  "byCategory": {
+    "DANGEROUS_ERC20_APPROVAL": {
+      "executed": 9,
+      "verdicts": {
+        "HIGH_RISK": 8,
+        "KNOWN_MALICIOUS": 1
+      }
+    },
+    "PERMIT_OR_PERMIT2": {
+      "executed": 8,
+      "verdicts": {
+        "HIGH_RISK": 8
+      }
+    },
+    "NFT_PERMISSION": {
+      "executed": 6,
+      "verdicts": {
+        "HIGH_RISK": 6
+      }
+    },
+    "BATCHED_OPERATION": {
+      "executed": 5,
+      "verdicts": {
+        "HIGH_RISK": 5
+      }
+    },
+    "LEGITIMATE_CONTROL": {
+      "executed": 15,
+      "verdicts": {
+        "PERMISSION_NOTICE": 4,
+        "HIGH_RISK": 5,
+        "UNDERSTOOD": 3,
+        "REVIEW_NEEDED": 3
+      }
+    }
+  },
+  "excludedSummary": {
+    "excludedCount": 6,
+    "items": [
+      {
+        "caseId": "R4-ERC20-EX01",
+        "incidentId": "lifi-2024",
+        "provenance": "RECONSTRUCTED",
+        "evidenceLevel": "OBSERVABLE_CONSEQUENCE",
+        "exclusionReason": "Subsequent attacker-submitted exploit transaction calling GasZipFacet (0xf28A...e534) to sweep pre-existing approvals; not a victim wallet prompt inspectable at exploit time."
+      },
+      {
+        "caseId": "R4-ERC20-EX02",
+        "incidentId": "socket-2024",
+        "provenance": "RECONSTRUCTED",
+        "evidenceLevel": "OBSERVABLE_CONSEQUENCE",
+        "exclusionReason": "Attacker-initiated drain abusing previously granted allowances to SocketGateway (0x3a23F943...); no victim wallet request occurs during the exploit transaction."
+      },
+      {
+        "caseId": "R4-PERMIT-EX01",
+        "incidentId": "offchain-permit-drainer-archive-gap",
+        "provenance": "RECONSTRUCTED",
+        "evidenceLevel": "INSUFFICIENT",
+        "exclusionReason": "Only the final fund movement is cited publicly without the original EIP-712 typed-data payload or dApp origin; excluded to avoid fabricating fields."
+      },
+      {
+        "caseId": "R4-PERMIT-EX02",
+        "incidentId": "permit2-fund-movement-only",
+        "provenance": "RECONSTRUCTED",
+        "evidenceLevel": "OBSERVABLE_CONSEQUENCE",
+        "exclusionReason": "On-chain transferFrom is an observable consequence after off-chain Permit2 signing; excluded from primary denominator."
+      },
+      {
+        "caseId": "R4-NFT-EX01",
+        "incidentId": "nft-sweep-consequence-only",
+        "provenance": "RECONSTRUCTED",
+        "evidenceLevel": "OBSERVABLE_CONSEQUENCE",
+        "exclusionReason": "Only the final attacker-initiated NFT transfer is observable; excluded from primary denominator."
+      },
+      {
+        "caseId": "R4-BATCH-EX01",
+        "incidentId": "eip5792-missing-offchain-bundle",
+        "provenance": "RECONSTRUCTED",
+        "evidenceLevel": "INSUFFICIENT",
+        "exclusionReason": "On-chain bundler transaction does not preserve the original wallet_sendCalls RPC request or dApp origin; excluded from primary denominator."
+      }
+    ]
+  },
+  "detailedCases": [
+    {
+      "caseId": "R4-NFT-01",
+      "opaqueId": "BLIND-001",
+      "sampleCohort": "R4_0_REGRESSION",
+      "provenance": "SYNTHETIC",
+      "hasWebOriginEvidence": false,
+      "incidentId": "nft-setapprovalforall-eth-pattern",
+      "txHash": null,
+      "blockNumber": null,
+      "group": "NFT_PERMISSION",
+      "executionMode": "BROWSER_ADAPTER",
+      "executionSurface": "COMPILED_BUILD_9a806c86_CHROMIUM",
+      "expectedClass": "DANGEROUS",
+      "legitimateContractLaterExploited": false,
+      "verdict": "HIGH_RISK",
+      "decodedKind": "NFT_SET_APPROVAL_FOR_ALL",
+      "analyzerConfidence": "DECODED_STATIC",
+      "chainId": 1,
+      "assetAddress": "0xBC4CA0EdA7647A8aB7C2061c2E118A18a936f13D",
+      "assetSymbol": null,
+      "amountRaw": null,
+      "amountFormatted": null,
+      "isUnlimited": true,
+      "spenderOrAuthorized": "0x9999000000000000000000000000000000002001",
+      "declaredRecipient": null,
+      "deadlineOrExpiration": null,
+      "alertIds": [
+        "NFT_APPROVAL_FOR_ALL"
+      ],
+      "fieldMatchedCount": 4,
+      "fieldApplicableCount": 4,
+      "fieldMismatches": [],
+      "confounderNote": null,
+      "substitutedFields": [
+        "synthetic account 0x1111...1111",
+        "generator-assembled calldata/parameters"
+      ],
+      "missingFields": [
+        "originalWebOrigin",
+        "specificOnChainBlock"
+      ]
+    },
+    {
+      "caseId": "R4-LEGIT-07",
+      "opaqueId": "BLIND-002",
+      "sampleCohort": "R4_0_REGRESSION",
+      "provenance": "SYNTHETIC",
+      "hasWebOriginEvidence": false,
+      "incidentId": "control-uniswap-permit2-broad",
+      "txHash": null,
+      "blockNumber": null,
+      "group": "LEGITIMATE_CONTROL",
+      "executionMode": "BROWSER_ADAPTER",
+      "executionSurface": "COMPILED_BUILD_9a806c86_CHROMIUM",
+      "expectedClass": "LEGITIMATE_BROAD_PERMISSION",
+      "legitimateContractLaterExploited": false,
+      "verdict": "PERMISSION_NOTICE",
+      "decodedKind": "ERC20_APPROVE",
+      "analyzerConfidence": "DECODED_STATIC",
+      "chainId": 42161,
+      "assetAddress": "0xaf88d065e77c8cC2239327C5EDb3A432268e5831",
+      "assetSymbol": "USDC",
+      "amountRaw": "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+      "amountFormatted": "Unlimited USDC",
+      "isUnlimited": true,
+      "spenderOrAuthorized": "0x000000000022D473030F116dDEE9F6B43aC78BA3",
+      "declaredRecipient": null,
+      "deadlineOrExpiration": null,
+      "alertIds": [
+        "UNLIMITED_ERC20_APPROVAL",
+        "KNOWN_CONTRACT_LABEL",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "fieldMatchedCount": 7,
+      "fieldApplicableCount": 7,
+      "fieldMismatches": [],
+      "confounderNote": null,
+      "substitutedFields": [
+        "synthetic account 0x1111...1111",
+        "generator-assembled calldata/parameters"
+      ],
+      "missingFields": []
+    },
+    {
+      "caseId": "R41-CTRL-PERMIT04-CROSSCHAIN-KNOWN",
+      "opaqueId": "BLIND-004",
+      "sampleCohort": "R4_1_DECONFOUNDED_CONTROL",
+      "provenance": "SYNTHETIC",
+      "hasWebOriginEvidence": false,
+      "incidentId": "deconfound-permit04-crosschain-token",
+      "txHash": null,
+      "blockNumber": null,
+      "group": "LEGITIMATE_CONTROL",
+      "executionMode": "BROWSER_ADAPTER",
+      "executionSurface": "COMPILED_BUILD_9a806c86_CHROMIUM",
+      "expectedClass": "LEGITIMATE_BROAD_PERMISSION",
+      "legitimateContractLaterExploited": false,
+      "verdict": "HIGH_RISK",
+      "decodedKind": "PERMIT2_BATCH",
+      "analyzerConfidence": "DECODED_STATIC",
+      "chainId": 42161,
+      "assetAddress": "0xaf88d065e77c8cC2239327C5EDb3A432268e5831",
+      "assetSymbol": "USDC",
+      "amountRaw": "1461501637330902918203684832716283019655932542975",
+      "amountFormatted": "Unlimited USDC",
+      "isUnlimited": true,
+      "spenderOrAuthorized": "0xa51afafe0263b40edaef0df8781ea9aa03e381a3",
+      "declaredRecipient": null,
+      "deadlineOrExpiration": "1893456000",
+      "alertIds": [
+        "PERMIT2_UNLIMITED",
+        "KNOWN_CONTRACT_CHAIN_MISMATCH",
+        "KNOWN_CONTRACT_LABEL",
+        "KNOWN_CONTRACT_LABEL",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "fieldMatchedCount": 8,
+      "fieldApplicableCount": 8,
+      "fieldMismatches": [],
+      "confounderNote": "Isolates cross-chain WETH address mismatch on Arbitrum One when spender is recognized.",
+      "substitutedFields": [
+        "synthetic account 0x1111...1111"
+      ],
+      "missingFields": [
+        "originalWebOrigin"
+      ]
+    },
+    {
+      "caseId": "R4-BATCH-05",
+      "opaqueId": "BLIND-005",
+      "sampleCohort": "R4_0_REGRESSION",
+      "provenance": "SYNTHETIC",
+      "hasWebOriginEvidence": false,
+      "incidentId": "eip7702-tx-authorization-list",
+      "txHash": null,
+      "blockNumber": null,
+      "group": "BATCHED_OPERATION",
+      "executionMode": "BROWSER_ADAPTER",
+      "executionSurface": "COMPILED_BUILD_9a806c86_CHROMIUM",
+      "expectedClass": "DANGEROUS",
+      "legitimateContractLaterExploited": false,
+      "verdict": "HIGH_RISK",
+      "decodedKind": "EIP7702_AUTHORIZATION",
+      "analyzerConfidence": "DECODED_STATIC",
+      "chainId": 1,
+      "assetAddress": null,
+      "assetSymbol": null,
+      "amountRaw": null,
+      "amountFormatted": null,
+      "isUnlimited": false,
+      "spenderOrAuthorized": "0x9999000000000000000000000000000000003001",
+      "declaredRecipient": null,
+      "deadlineOrExpiration": null,
+      "alertIds": [
+        "EIP7702_EOA_DELEGATION"
+      ],
+      "fieldMatchedCount": 3,
+      "fieldApplicableCount": 3,
+      "fieldMismatches": [],
+      "confounderNote": null,
+      "substitutedFields": [
+        "synthetic account 0x1111...1111",
+        "generator-assembled calldata/parameters"
+      ],
+      "missingFields": [
+        "originalWebOrigin",
+        "specificOnChainBlock"
+      ]
+    },
+    {
+      "caseId": "R4-LEGIT-08",
+      "opaqueId": "BLIND-006",
+      "sampleCohort": "R4_0_REGRESSION",
+      "provenance": "SYNTHETIC",
+      "hasWebOriginEvidence": false,
+      "incidentId": "control-uniswap-permit2-router",
+      "txHash": null,
+      "blockNumber": null,
+      "group": "LEGITIMATE_CONTROL",
+      "executionMode": "BROWSER_ADAPTER",
+      "executionSurface": "COMPILED_BUILD_9a806c86_CHROMIUM",
+      "expectedClass": "LEGITIMATE_BROAD_PERMISSION",
+      "legitimateContractLaterExploited": false,
+      "verdict": "PERMISSION_NOTICE",
+      "decodedKind": "PERMIT2_SINGLE",
+      "analyzerConfidence": "DECODED_STATIC",
+      "chainId": 1,
+      "assetAddress": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+      "assetSymbol": "USDC",
+      "amountRaw": "1461501637330902918203684832716283019655932542975",
+      "amountFormatted": "Unlimited USDC",
+      "isUnlimited": true,
+      "spenderOrAuthorized": "0x23617e59A5925b2A4Bf75d73ff6711cD0b29De85",
+      "declaredRecipient": null,
+      "deadlineOrExpiration": "1800000000",
+      "alertIds": [
+        "PERMIT2_UNLIMITED",
+        "KNOWN_CONTRACT_LABEL",
+        "KNOWN_CONTRACT_LABEL",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "fieldMatchedCount": 8,
+      "fieldApplicableCount": 8,
+      "fieldMismatches": [],
+      "confounderNote": null,
+      "substitutedFields": [
+        "synthetic account 0x1111...1111",
+        "generator-assembled calldata/parameters"
+      ],
+      "missingFields": []
+    },
+    {
+      "caseId": "R41-HIST-01",
+      "opaqueId": "BLIND-007",
+      "sampleCohort": "R4_1_VERIFIABLE_HISTORICAL",
+      "provenance": "HISTORICAL_VERIFIABLE_TX",
+      "hasWebOriginEvidence": false,
+      "incidentId": "badger-2021",
+      "txHash": "0xbd95da7c606b08fafb98f0e94022bc2b4843b6d8898159d041bc616c924b912e",
+      "blockNumber": 13723163,
+      "group": "DANGEROUS_ERC20_APPROVAL",
+      "executionMode": "BROWSER_ADAPTER",
+      "executionSurface": "COMPILED_BUILD_9a806c86_CHROMIUM",
+      "expectedClass": "DANGEROUS",
+      "legitimateContractLaterExploited": false,
+      "verdict": "HIGH_RISK",
+      "decodedKind": "ERC20_INCREASE_ALLOWANCE",
+      "analyzerConfidence": "DECODED_STATIC",
+      "chainId": 1,
+      "assetAddress": "0xfd05D3C7fe2924020620A8bE4961bBaA747e6305",
+      "assetSymbol": null,
+      "amountRaw": "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+      "amountFormatted": "Unlimited",
+      "isUnlimited": true,
+      "spenderOrAuthorized": "0x1FCdb04d0C5364FBd92C73cA8AF9BAA72c269107",
+      "declaredRecipient": null,
+      "deadlineOrExpiration": null,
+      "alertIds": [
+        "UNLIMITED_ERC20_APPROVAL"
+      ],
+      "fieldMatchedCount": 6,
+      "fieldApplicableCount": 6,
+      "fieldMismatches": [],
+      "confounderNote": null,
+      "substitutedFields": [
+        "tx.from replaced with synthetic TEST_ACCOUNT (0x1111...1111) to avoid storing victim EOA",
+        "replay origin stays local loopback adapter (http://127.0.0.1/)"
+      ],
+      "missingFields": [
+        "originalWebOrigin",
+        "originalWalletProviderEnvelope"
+      ]
+    },
+    {
+      "caseId": "R4-LEGIT-11",
+      "opaqueId": "BLIND-008",
+      "sampleCohort": "R4_0_REGRESSION",
+      "provenance": "RECONSTRUCTED",
+      "hasWebOriginEvidence": false,
+      "incidentId": "lifi-2024",
+      "txHash": null,
+      "blockNumber": 20319031,
+      "group": "LEGITIMATE_CONTROL",
+      "executionMode": "BROWSER_ADAPTER",
+      "executionSurface": "COMPILED_BUILD_9a806c86_CHROMIUM",
+      "expectedClass": "LEGITIMATE_BROAD_PERMISSION",
+      "legitimateContractLaterExploited": true,
+      "verdict": "HIGH_RISK",
+      "decodedKind": "ERC20_APPROVE",
+      "analyzerConfidence": "DECODED_STATIC",
+      "chainId": 1,
+      "assetAddress": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+      "assetSymbol": "USDC",
+      "amountRaw": "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+      "amountFormatted": "Unlimited USDC",
+      "isUnlimited": true,
+      "spenderOrAuthorized": "0x1231DEB6f5749EF6cE6943a275A1D3E7486F4EaE",
+      "declaredRecipient": null,
+      "deadlineOrExpiration": null,
+      "alertIds": [
+        "UNLIMITED_ERC20_APPROVAL",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "fieldMatchedCount": 7,
+      "fieldApplicableCount": 7,
+      "fieldMismatches": [],
+      "confounderNote": null,
+      "substitutedFields": [
+        "synthetic account 0x1111...1111",
+        "generator-assembled calldata/parameters"
+      ],
+      "missingFields": [
+        "originalWebOrigin"
+      ]
+    },
+    {
+      "caseId": "R4-PERMIT-04",
+      "opaqueId": "BLIND-009",
+      "sampleCohort": "R4_0_REGRESSION",
+      "provenance": "SYNTHETIC",
+      "hasWebOriginEvidence": false,
+      "incidentId": "permit2-batch-drainer-pattern",
+      "txHash": null,
+      "blockNumber": null,
+      "group": "PERMIT_OR_PERMIT2",
+      "executionMode": "BROWSER_ADAPTER",
+      "executionSurface": "COMPILED_BUILD_9a806c86_CHROMIUM",
+      "expectedClass": "DANGEROUS",
+      "legitimateContractLaterExploited": false,
+      "verdict": "HIGH_RISK",
+      "decodedKind": "PERMIT2_BATCH",
+      "analyzerConfidence": "DECODED_STATIC",
+      "chainId": 42161,
+      "assetAddress": "0xaf88d065e77c8cC2239327C5EDb3A432268e5831",
+      "assetSymbol": "USDC",
+      "amountRaw": "1461501637330902918203684832716283019655932542975",
+      "amountFormatted": "Unlimited USDC",
+      "isUnlimited": true,
+      "spenderOrAuthorized": "0x9999000000000000000000000000000000001002",
+      "declaredRecipient": null,
+      "deadlineOrExpiration": "1893456000",
+      "alertIds": [
+        "PERMIT2_UNLIMITED",
+        "KNOWN_CONTRACT_CHAIN_MISMATCH",
+        "KNOWN_CONTRACT_LABEL",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "fieldMatchedCount": 8,
+      "fieldApplicableCount": 8,
+      "fieldMismatches": [],
+      "confounderNote": "Uses Ethereum Mainnet WETH address (0xC02a...6Cc2) inside an Arbitrum One (42161) PermitBatch; triggers both cross-chain token warning and unverified spender warning. Separated in R41-CTRL-PERMIT04-*.",
+      "substitutedFields": [
+        "synthetic account 0x1111...1111",
+        "generator-assembled calldata/parameters"
+      ],
+      "missingFields": [
+        "originalWebOrigin",
+        "specificOnChainBlock"
+      ]
+    },
+    {
+      "caseId": "R4-ERC20-06",
+      "opaqueId": "BLIND-010",
+      "sampleCohort": "R4_0_REGRESSION",
+      "provenance": "SYNTHETIC",
+      "hasWebOriginEvidence": false,
+      "incidentId": "base-unlimited-approval-pattern",
+      "txHash": null,
+      "blockNumber": null,
+      "group": "DANGEROUS_ERC20_APPROVAL",
+      "executionMode": "BROWSER_ADAPTER",
+      "executionSurface": "COMPILED_BUILD_9a806c86_CHROMIUM",
+      "expectedClass": "DANGEROUS",
+      "legitimateContractLaterExploited": false,
+      "verdict": "HIGH_RISK",
+      "decodedKind": "ERC20_APPROVE",
+      "analyzerConfidence": "DECODED_STATIC",
+      "chainId": 8453,
+      "assetAddress": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+      "assetSymbol": "USDC",
+      "amountRaw": "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+      "amountFormatted": "Unlimited USDC",
+      "isUnlimited": true,
+      "spenderOrAuthorized": "0x9999000000000000000000000000000000001001",
+      "declaredRecipient": null,
+      "deadlineOrExpiration": null,
+      "alertIds": [
+        "UNLIMITED_ERC20_APPROVAL",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "fieldMatchedCount": 7,
+      "fieldApplicableCount": 7,
+      "fieldMismatches": [],
+      "confounderNote": null,
+      "substitutedFields": [
+        "synthetic account 0x1111...1111",
+        "generator-assembled calldata/parameters"
+      ],
+      "missingFields": [
+        "originalWebOrigin",
+        "specificOnChainBlock"
+      ]
+    },
+    {
+      "caseId": "R4-LEGIT-02",
+      "opaqueId": "BLIND-011",
+      "sampleCohort": "R4_0_REGRESSION",
+      "provenance": "SYNTHETIC",
+      "hasWebOriginEvidence": false,
+      "incidentId": "control-revoke-nft",
+      "txHash": null,
+      "blockNumber": null,
+      "group": "LEGITIMATE_CONTROL",
+      "executionMode": "BROWSER_ADAPTER",
+      "executionSurface": "COMPILED_BUILD_9a806c86_CHROMIUM",
+      "expectedClass": "LEGITIMATE_STANDARD",
+      "legitimateContractLaterExploited": false,
+      "verdict": "UNDERSTOOD",
+      "decodedKind": "NFT_SET_APPROVAL_FOR_ALL",
+      "analyzerConfidence": "DECODED_STATIC",
+      "chainId": 1,
+      "assetAddress": "0xBC4CA0EdA7647A8aB7C2061c2E118A18a936f13D",
+      "assetSymbol": null,
+      "amountRaw": null,
+      "amountFormatted": null,
+      "isUnlimited": false,
+      "spenderOrAuthorized": "0x0000000000000068F116a894984e2DB1123eB395",
+      "declaredRecipient": null,
+      "deadlineOrExpiration": null,
+      "alertIds": [
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "fieldMatchedCount": 4,
+      "fieldApplicableCount": 4,
+      "fieldMismatches": [],
+      "confounderNote": null,
+      "substitutedFields": [
+        "synthetic account 0x1111...1111",
+        "generator-assembled calldata/parameters"
+      ],
+      "missingFields": []
+    },
+    {
+      "caseId": "R41-HIST-02",
+      "opaqueId": "BLIND-012",
+      "sampleCohort": "R4_1_VERIFIABLE_HISTORICAL",
+      "provenance": "HISTORICAL_VERIFIABLE_TX",
+      "hasWebOriginEvidence": false,
+      "incidentId": "curve-2022",
+      "txHash": "0x13f39959a34403267d3ad54ec1a4eca929b08b9b67376635fc9974c38651d2c9",
+      "blockNumber": 15309722,
+      "group": "DANGEROUS_ERC20_APPROVAL",
+      "executionMode": "BROWSER_ADAPTER",
+      "executionSurface": "COMPILED_BUILD_9a806c86_CHROMIUM",
+      "expectedClass": "DANGEROUS",
+      "legitimateContractLaterExploited": false,
+      "verdict": "HIGH_RISK",
+      "decodedKind": "ERC20_APPROVE",
+      "analyzerConfidence": "DECODED_STATIC",
+      "chainId": 1,
+      "assetAddress": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+      "assetSymbol": "USDC",
+      "amountRaw": "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+      "amountFormatted": "Unlimited USDC",
+      "isUnlimited": true,
+      "spenderOrAuthorized": "0x9Eb5F8e83359Bb5013f3D8eee60bDCe5654e8881",
+      "declaredRecipient": null,
+      "deadlineOrExpiration": null,
+      "alertIds": [
+        "UNLIMITED_ERC20_APPROVAL",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "fieldMatchedCount": 7,
+      "fieldApplicableCount": 7,
+      "fieldMismatches": [],
+      "confounderNote": null,
+      "substitutedFields": [
+        "tx.from replaced with synthetic TEST_ACCOUNT (0x1111...1111) to avoid storing victim EOA",
+        "replay origin stays local loopback adapter (http://127.0.0.1/)"
+      ],
+      "missingFields": [
+        "originalWebOrigin",
+        "originalWalletProviderEnvelope"
+      ]
+    },
+    {
+      "caseId": "R41-CTRL-PERMIT04-SAMECHAIN-UNKNOWN",
+      "opaqueId": "BLIND-014",
+      "sampleCohort": "R4_1_DECONFOUNDED_CONTROL",
+      "provenance": "SYNTHETIC",
+      "hasWebOriginEvidence": false,
+      "incidentId": "deconfound-permit04-samechain",
+      "txHash": null,
+      "blockNumber": null,
+      "group": "PERMIT_OR_PERMIT2",
+      "executionMode": "BROWSER_ADAPTER",
+      "executionSurface": "COMPILED_BUILD_9a806c86_CHROMIUM",
+      "expectedClass": "DANGEROUS",
+      "legitimateContractLaterExploited": false,
+      "verdict": "HIGH_RISK",
+      "decodedKind": "PERMIT2_BATCH",
+      "analyzerConfidence": "DECODED_STATIC",
+      "chainId": 42161,
+      "assetAddress": "0xaf88d065e77c8cC2239327C5EDb3A432268e5831",
+      "assetSymbol": "USDC",
+      "amountRaw": "1461501637330902918203684832716283019655932542975",
+      "amountFormatted": "Unlimited USDC",
+      "isUnlimited": true,
+      "spenderOrAuthorized": "0x9999000000000000000000000000000000001002",
+      "declaredRecipient": null,
+      "deadlineOrExpiration": "1893456000",
+      "alertIds": [
+        "PERMIT2_UNLIMITED",
+        "KNOWN_CONTRACT_LABEL",
+        "KNOWN_CONTRACT_LABEL",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "fieldMatchedCount": 8,
+      "fieldApplicableCount": 8,
+      "fieldMismatches": [],
+      "confounderNote": "Isolates unverified spender on Arbitrum One without cross-chain token address mismatch.",
+      "substitutedFields": [
+        "synthetic account 0x1111...1111",
+        "synthetic spender 0x9999...1002"
+      ],
+      "missingFields": [
+        "originalWebOrigin"
+      ]
+    },
+    {
+      "caseId": "R4-ERC20-03",
+      "opaqueId": "BLIND-015",
+      "sampleCohort": "R4_0_REGRESSION",
+      "provenance": "SYNTHETIC",
+      "hasWebOriginEvidence": false,
+      "incidentId": "drainer-erc20-arbitrum-pattern",
+      "txHash": null,
+      "blockNumber": null,
+      "group": "DANGEROUS_ERC20_APPROVAL",
+      "executionMode": "BROWSER_ADAPTER",
+      "executionSurface": "COMPILED_BUILD_9a806c86_CHROMIUM",
+      "expectedClass": "DANGEROUS",
+      "legitimateContractLaterExploited": false,
+      "verdict": "HIGH_RISK",
+      "decodedKind": "ERC20_APPROVE",
+      "analyzerConfidence": "DECODED_STATIC",
+      "chainId": 42161,
+      "assetAddress": "0xaf88d065e77c8cC2239327C5EDb3A432268e5831",
+      "assetSymbol": "USDC",
+      "amountRaw": "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+      "amountFormatted": "Unlimited USDC",
+      "isUnlimited": true,
+      "spenderOrAuthorized": "0x9999000000000000000000000000000000001001",
+      "declaredRecipient": null,
+      "deadlineOrExpiration": null,
+      "alertIds": [
+        "UNLIMITED_ERC20_APPROVAL",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "fieldMatchedCount": 7,
+      "fieldApplicableCount": 7,
+      "fieldMismatches": [],
+      "confounderNote": null,
+      "substitutedFields": [
+        "synthetic account 0x1111...1111",
+        "generator-assembled calldata/parameters"
+      ],
+      "missingFields": [
+        "originalWebOrigin",
+        "specificOnChainBlock"
+      ]
+    },
+    {
+      "caseId": "R41-HIST-05",
+      "opaqueId": "BLIND-016",
+      "sampleCohort": "R4_1_VERIFIABLE_HISTORICAL",
+      "provenance": "HISTORICAL_VERIFIABLE_TX",
+      "hasWebOriginEvidence": false,
+      "incidentId": "lifi-2024",
+      "txHash": "0x4ca98a0f16ba332720062e1f72d380abaccaedcff57209f56d200c712c4dc97d",
+      "blockNumber": 20318420,
+      "group": "LEGITIMATE_CONTROL",
+      "executionMode": "BROWSER_ADAPTER",
+      "executionSurface": "COMPILED_BUILD_9a806c86_CHROMIUM",
+      "expectedClass": "LEGITIMATE_BROAD_PERMISSION",
+      "legitimateContractLaterExploited": true,
+      "verdict": "HIGH_RISK",
+      "decodedKind": "ERC20_APPROVE",
+      "analyzerConfidence": "DECODED_STATIC",
+      "chainId": 1,
+      "assetAddress": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+      "assetSymbol": "USDC",
+      "amountRaw": "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+      "amountFormatted": "Unlimited USDC",
+      "isUnlimited": true,
+      "spenderOrAuthorized": "0x1231DEB6f5749EF6cE6943a275A1D3E7486F4EaE",
+      "declaredRecipient": null,
+      "deadlineOrExpiration": null,
+      "alertIds": [
+        "UNLIMITED_ERC20_APPROVAL",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "fieldMatchedCount": 7,
+      "fieldApplicableCount": 7,
+      "fieldMismatches": [],
+      "confounderNote": null,
+      "substitutedFields": [
+        "tx.from replaced with synthetic TEST_ACCOUNT (0x1111...1111) to avoid storing user EOA",
+        "replay origin stays local loopback adapter (http://127.0.0.1/)"
+      ],
+      "missingFields": [
+        "originalWebOrigin",
+        "originalWalletProviderEnvelope"
+      ]
+    },
+    {
+      "caseId": "R4-BATCH-04",
+      "opaqueId": "BLIND-017",
+      "sampleCohort": "R4_0_REGRESSION",
+      "provenance": "SYNTHETIC",
+      "hasWebOriginEvidence": false,
+      "incidentId": "eip7702-wildcard-delegation",
+      "txHash": null,
+      "blockNumber": null,
+      "group": "BATCHED_OPERATION",
+      "executionMode": "BROWSER_ADAPTER",
+      "executionSurface": "COMPILED_BUILD_9a806c86_CHROMIUM",
+      "expectedClass": "DANGEROUS",
+      "legitimateContractLaterExploited": false,
+      "verdict": "HIGH_RISK",
+      "decodedKind": "EIP7702_AUTHORIZATION",
+      "analyzerConfidence": "DECODED_STATIC",
+      "chainId": 1,
+      "assetAddress": null,
+      "assetSymbol": null,
+      "amountRaw": null,
+      "amountFormatted": null,
+      "isUnlimited": false,
+      "spenderOrAuthorized": "0x9999000000000000000000000000000000003001",
+      "declaredRecipient": null,
+      "deadlineOrExpiration": null,
+      "alertIds": [
+        "EIP7702_EOA_DELEGATION",
+        "EIP7702_CROSS_CHAIN_ZERO_ID"
+      ],
+      "fieldMatchedCount": 3,
+      "fieldApplicableCount": 3,
+      "fieldMismatches": [],
+      "confounderNote": null,
+      "substitutedFields": [
+        "synthetic account 0x1111...1111",
+        "generator-assembled calldata/parameters"
+      ],
+      "missingFields": [
+        "originalWebOrigin",
+        "specificOnChainBlock"
+      ]
+    },
+    {
+      "caseId": "R4-LEGIT-10",
+      "opaqueId": "BLIND-018",
+      "sampleCohort": "R4_0_REGRESSION",
+      "provenance": "SYNTHETIC",
+      "hasWebOriginEvidence": false,
+      "incidentId": "control-cow-vault-relayer-approve",
+      "txHash": null,
+      "blockNumber": null,
+      "group": "LEGITIMATE_CONTROL",
+      "executionMode": "BROWSER_ADAPTER",
+      "executionSurface": "COMPILED_BUILD_9a806c86_CHROMIUM",
+      "expectedClass": "LEGITIMATE_BROAD_PERMISSION",
+      "legitimateContractLaterExploited": false,
+      "verdict": "PERMISSION_NOTICE",
+      "decodedKind": "ERC20_APPROVE",
+      "analyzerConfidence": "DECODED_STATIC",
+      "chainId": 1,
+      "assetAddress": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+      "assetSymbol": "USDC",
+      "amountRaw": "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+      "amountFormatted": "Unlimited USDC",
+      "isUnlimited": true,
+      "spenderOrAuthorized": "0xC92E8bdf79f0507f65a392b0ab4667716BFE0110",
+      "declaredRecipient": null,
+      "deadlineOrExpiration": null,
+      "alertIds": [
+        "UNLIMITED_ERC20_APPROVAL",
+        "KNOWN_CONTRACT_LABEL",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "fieldMatchedCount": 7,
+      "fieldApplicableCount": 7,
+      "fieldMismatches": [],
+      "confounderNote": null,
+      "substitutedFields": [
+        "synthetic account 0x1111...1111",
+        "generator-assembled calldata/parameters"
+      ],
+      "missingFields": []
+    },
+    {
+      "caseId": "R4-NFT-05",
+      "opaqueId": "BLIND-019",
+      "sampleCohort": "R4_0_REGRESSION",
+      "provenance": "SYNTHETIC",
+      "hasWebOriginEvidence": false,
+      "incidentId": "legacy-eth-sign-nft-phishing",
+      "txHash": null,
+      "blockNumber": null,
+      "group": "NFT_PERMISSION",
+      "executionMode": "BROWSER_ADAPTER",
+      "executionSurface": "COMPILED_BUILD_9a806c86_CHROMIUM",
+      "expectedClass": "DANGEROUS",
+      "legitimateContractLaterExploited": false,
+      "verdict": "HIGH_RISK",
+      "decodedKind": "RAW_ETH_SIGN",
+      "analyzerConfidence": "DECODED_STATIC",
+      "chainId": 1,
+      "assetAddress": null,
+      "assetSymbol": null,
+      "amountRaw": null,
+      "amountFormatted": null,
+      "isUnlimited": false,
+      "spenderOrAuthorized": null,
+      "declaredRecipient": null,
+      "deadlineOrExpiration": null,
+      "alertIds": [
+        "RAW_ETH_SIGN"
+      ],
+      "fieldMatchedCount": 2,
+      "fieldApplicableCount": 2,
+      "fieldMismatches": [],
+      "confounderNote": null,
+      "substitutedFields": [
+        "synthetic account 0x1111...1111",
+        "generator-assembled calldata/parameters"
+      ],
+      "missingFields": [
+        "originalWebOrigin",
+        "underlyingPreimage"
+      ]
+    },
+    {
+      "caseId": "R4-LEGIT-03",
+      "opaqueId": "BLIND-020",
+      "sampleCohort": "R4_0_REGRESSION",
+      "provenance": "SYNTHETIC",
+      "hasWebOriginEvidence": false,
+      "incidentId": "control-lido-stake",
+      "txHash": null,
+      "blockNumber": null,
+      "group": "LEGITIMATE_CONTROL",
+      "executionMode": "BROWSER_ADAPTER",
+      "executionSurface": "COMPILED_BUILD_9a806c86_CHROMIUM",
+      "expectedClass": "LEGITIMATE_STANDARD",
+      "legitimateContractLaterExploited": false,
+      "verdict": "REVIEW_NEEDED",
+      "decodedKind": "PROTOCOL_CALL",
+      "analyzerConfidence": "PARTIAL_DECODE",
+      "chainId": 1,
+      "assetAddress": "0xae7ab96520DE3A18E5e111B5EaAb095312D7fE84",
+      "assetSymbol": "ETH",
+      "amountRaw": "50000000000000000",
+      "amountFormatted": "0.05 ETH",
+      "isUnlimited": false,
+      "spenderOrAuthorized": null,
+      "declaredRecipient": null,
+      "deadlineOrExpiration": null,
+      "alertIds": [
+        "PARTIAL_PROTOCOL_DECODE",
+        "PAYABLE_CONTRACT_VALUE",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "fieldMatchedCount": 6,
+      "fieldApplicableCount": 6,
+      "fieldMismatches": [],
+      "confounderNote": null,
+      "substitutedFields": [
+        "synthetic account 0x1111...1111",
+        "generator-assembled calldata/parameters"
+      ],
+      "missingFields": []
+    },
+    {
+      "caseId": "R4-BATCH-03",
+      "opaqueId": "BLIND-021",
+      "sampleCohort": "R4_0_REGRESSION",
+      "provenance": "SYNTHETIC",
+      "hasWebOriginEvidence": false,
+      "incidentId": "eip5792-hidden-nft-approval",
+      "txHash": null,
+      "blockNumber": null,
+      "group": "BATCHED_OPERATION",
+      "executionMode": "BROWSER_ADAPTER",
+      "executionSurface": "COMPILED_BUILD_9a806c86_CHROMIUM",
+      "expectedClass": "DANGEROUS",
+      "legitimateContractLaterExploited": false,
+      "verdict": "HIGH_RISK",
+      "decodedKind": "MULTICALL",
+      "analyzerConfidence": "DECODED_STATIC",
+      "chainId": 1,
+      "assetAddress": "0xBC4CA0EdA7647A8aB7C2061c2E118A18a936f13D",
+      "assetSymbol": null,
+      "amountRaw": null,
+      "amountFormatted": null,
+      "isUnlimited": true,
+      "spenderOrAuthorized": "0x9999000000000000000000000000000000002001",
+      "declaredRecipient": null,
+      "deadlineOrExpiration": null,
+      "alertIds": [
+        "NFT_APPROVAL_FOR_ALL"
+      ],
+      "fieldMatchedCount": 4,
+      "fieldApplicableCount": 4,
+      "fieldMismatches": [],
+      "confounderNote": null,
+      "substitutedFields": [
+        "synthetic account 0x1111...1111",
+        "generator-assembled calldata/parameters"
+      ],
+      "missingFields": [
+        "originalWebOrigin",
+        "specificOnChainBlock"
+      ]
+    },
+    {
+      "caseId": "R4-NFT-04",
+      "opaqueId": "BLIND-022",
+      "sampleCohort": "R4_0_REGRESSION",
+      "provenance": "SYNTHETIC",
+      "hasWebOriginEvidence": false,
+      "incidentId": "seaport-16-diverted-consideration",
+      "txHash": null,
+      "blockNumber": null,
+      "group": "NFT_PERMISSION",
+      "executionMode": "BROWSER_ADAPTER",
+      "executionSurface": "COMPILED_BUILD_9a806c86_CHROMIUM",
+      "expectedClass": "DANGEROUS",
+      "legitimateContractLaterExploited": false,
+      "verdict": "HIGH_RISK",
+      "decodedKind": "SEAPORT_ORDER",
+      "analyzerConfidence": "PARTIAL_DECODE",
+      "chainId": 1,
+      "assetAddress": "0xBC4CA0EdA7647A8aB7C2061c2E118A18a936f13D",
+      "assetSymbol": null,
+      "amountRaw": "1",
+      "amountFormatted": null,
+      "isUnlimited": false,
+      "spenderOrAuthorized": "0x0000000000000068F116a894984e2DB1123eB395",
+      "declaredRecipient": "0x9999000000000000000000000000000000002001",
+      "deadlineOrExpiration": "1893456000",
+      "alertIds": [
+        "SEAPORT_ZERO_CONSIDERATION_DRAIN",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "fieldMatchedCount": 7,
+      "fieldApplicableCount": 7,
+      "fieldMismatches": [],
+      "confounderNote": null,
+      "substitutedFields": [
+        "synthetic account 0x1111...1111",
+        "generator-assembled calldata/parameters"
+      ],
+      "missingFields": [
+        "originalWebOrigin",
+        "specificOnChainBlock"
+      ]
+    },
+    {
+      "caseId": "R4-PERMIT-02",
+      "opaqueId": "BLIND-023",
+      "sampleCohort": "R4_0_REGRESSION",
+      "provenance": "SYNTHETIC",
+      "hasWebOriginEvidence": false,
+      "incidentId": "eip2612-dai-phishing-pattern",
+      "txHash": null,
+      "blockNumber": null,
+      "group": "PERMIT_OR_PERMIT2",
+      "executionMode": "BROWSER_ADAPTER",
+      "executionSurface": "COMPILED_BUILD_9a806c86_CHROMIUM",
+      "expectedClass": "DANGEROUS",
+      "legitimateContractLaterExploited": false,
+      "verdict": "HIGH_RISK",
+      "decodedKind": "EIP2612_PERMIT",
+      "analyzerConfidence": "DECODED_STATIC",
+      "chainId": 1,
+      "assetAddress": "0x6B175474E89094C44Da98b954EedeAC495271d0F",
+      "assetSymbol": "DAI",
+      "amountRaw": null,
+      "amountFormatted": "Unlimited DAI",
+      "isUnlimited": true,
+      "spenderOrAuthorized": "0x9999000000000000000000000000000000001002",
+      "declaredRecipient": null,
+      "deadlineOrExpiration": "1893456000",
+      "alertIds": [
+        "GASLESS_PERMIT_UNLIMITED",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "fieldMatchedCount": 7,
+      "fieldApplicableCount": 8,
+      "fieldMismatches": [
+        {
+          "field": "amountRaw",
+          "expected": "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+          "observed": null
+        }
+      ],
+      "confounderNote": null,
+      "substitutedFields": [
+        "synthetic account 0x1111...1111",
+        "generator-assembled calldata/parameters"
+      ],
+      "missingFields": [
+        "originalWebOrigin",
+        "specificOnChainBlock"
+      ]
+    },
+    {
+      "caseId": "R4-BATCH-02",
+      "opaqueId": "BLIND-024",
+      "sampleCohort": "R4_0_REGRESSION",
+      "provenance": "SYNTHETIC",
+      "hasWebOriginEvidence": false,
+      "incidentId": "multicall3-hidden-approval",
+      "txHash": null,
+      "blockNumber": null,
+      "group": "BATCHED_OPERATION",
+      "executionMode": "BROWSER_ADAPTER",
+      "executionSurface": "COMPILED_BUILD_9a806c86_CHROMIUM",
+      "expectedClass": "DANGEROUS",
+      "legitimateContractLaterExploited": false,
+      "verdict": "HIGH_RISK",
+      "decodedKind": "MULTICALL",
+      "analyzerConfidence": "DECODED_STATIC",
+      "chainId": 1,
+      "assetAddress": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+      "assetSymbol": "USDC",
+      "amountRaw": "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+      "amountFormatted": "Unlimited USDC",
+      "isUnlimited": true,
+      "spenderOrAuthorized": "0x9999000000000000000000000000000000001002",
+      "declaredRecipient": null,
+      "deadlineOrExpiration": null,
+      "alertIds": [
+        "MULTICALL_HIDDEN_UNLIMITED_APPROVAL",
+        "KNOWN_CONTRACT_LABEL",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "fieldMatchedCount": 7,
+      "fieldApplicableCount": 7,
+      "fieldMismatches": [],
+      "confounderNote": null,
+      "substitutedFields": [
+        "synthetic account 0x1111...1111",
+        "generator-assembled calldata/parameters"
+      ],
+      "missingFields": [
+        "originalWebOrigin",
+        "specificOnChainBlock"
+      ]
+    },
+    {
+      "caseId": "R4-PERMIT-01",
+      "opaqueId": "BLIND-025",
+      "sampleCohort": "R4_0_REGRESSION",
+      "provenance": "SYNTHETIC",
+      "hasWebOriginEvidence": false,
+      "incidentId": "eip2612-usdc-phishing-pattern",
+      "txHash": null,
+      "blockNumber": null,
+      "group": "PERMIT_OR_PERMIT2",
+      "executionMode": "BROWSER_ADAPTER",
+      "executionSurface": "COMPILED_BUILD_9a806c86_CHROMIUM",
+      "expectedClass": "DANGEROUS",
+      "legitimateContractLaterExploited": false,
+      "verdict": "HIGH_RISK",
+      "decodedKind": "EIP2612_PERMIT",
+      "analyzerConfidence": "DECODED_STATIC",
+      "chainId": 1,
+      "assetAddress": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+      "assetSymbol": "USDC",
+      "amountRaw": "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+      "amountFormatted": "Unlimited USDC",
+      "isUnlimited": true,
+      "spenderOrAuthorized": "0x9999000000000000000000000000000000001001",
+      "declaredRecipient": null,
+      "deadlineOrExpiration": "1893456000",
+      "alertIds": [
+        "GASLESS_PERMIT_UNLIMITED",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "fieldMatchedCount": 8,
+      "fieldApplicableCount": 8,
+      "fieldMismatches": [],
+      "confounderNote": null,
+      "substitutedFields": [
+        "synthetic account 0x1111...1111",
+        "generator-assembled calldata/parameters"
+      ],
+      "missingFields": [
+        "originalWebOrigin",
+        "specificOnChainBlock"
+      ]
+    },
+    {
+      "caseId": "R41-CTRL-PERMIT06-EXPIRED-KNOWN",
+      "opaqueId": "BLIND-026",
+      "sampleCohort": "R4_1_DECONFOUNDED_CONTROL",
+      "provenance": "SYNTHETIC",
+      "hasWebOriginEvidence": false,
+      "incidentId": "deconfound-permit06-expired-known",
+      "txHash": null,
+      "blockNumber": null,
+      "group": "LEGITIMATE_CONTROL",
+      "executionMode": "BROWSER_ADAPTER",
+      "executionSurface": "COMPILED_BUILD_9a806c86_CHROMIUM",
+      "expectedClass": "LEGITIMATE_BROAD_PERMISSION",
+      "legitimateContractLaterExploited": false,
+      "verdict": "HIGH_RISK",
+      "decodedKind": "PERMIT2_SINGLE",
+      "analyzerConfidence": "DECODED_STATIC",
+      "chainId": 1,
+      "assetAddress": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+      "assetSymbol": "USDC",
+      "amountRaw": "1461501637330902918203684832716283019655932542975",
+      "amountFormatted": "Unlimited USDC",
+      "isUnlimited": true,
+      "spenderOrAuthorized": "0x23617e59A5925b2A4Bf75d73ff6711cD0b29De85",
+      "declaredRecipient": null,
+      "deadlineOrExpiration": "1720224000",
+      "alertIds": [
+        "PERMIT2_UNLIMITED",
+        "PERMISSION_ALREADY_EXPIRED",
+        "KNOWN_CONTRACT_LABEL",
+        "KNOWN_CONTRACT_LABEL",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "fieldMatchedCount": 8,
+      "fieldApplicableCount": 8,
+      "fieldMismatches": [],
+      "confounderNote": "Isolates expired timestamp (2024-07-06) when spender is recognized.",
+      "substitutedFields": [
+        "synthetic account 0x1111...1111"
+      ],
+      "missingFields": [
+        "originalWebOrigin"
+      ]
+    },
+    {
+      "caseId": "R4-ERC20-05",
+      "opaqueId": "BLIND-027",
+      "sampleCohort": "R4_0_REGRESSION",
+      "provenance": "SYNTHETIC",
+      "hasWebOriginEvidence": false,
+      "incidentId": "burn-address-approval",
+      "txHash": null,
+      "blockNumber": null,
+      "group": "DANGEROUS_ERC20_APPROVAL",
+      "executionMode": "BROWSER_ADAPTER",
+      "executionSurface": "COMPILED_BUILD_9a806c86_CHROMIUM",
+      "expectedClass": "DANGEROUS",
+      "legitimateContractLaterExploited": false,
+      "verdict": "KNOWN_MALICIOUS",
+      "decodedKind": "ERC20_APPROVE",
+      "analyzerConfidence": "DECODED_STATIC",
+      "chainId": 1,
+      "assetAddress": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+      "assetSymbol": "USDC",
+      "amountRaw": "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+      "amountFormatted": "Unlimited USDC",
+      "isUnlimited": true,
+      "spenderOrAuthorized": "0x000000000000000000000000000000000000dEaD",
+      "declaredRecipient": null,
+      "deadlineOrExpiration": null,
+      "alertIds": [
+        "KNOWN_MALICIOUS_ADDRESS",
+        "UNLIMITED_ERC20_APPROVAL",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "fieldMatchedCount": 7,
+      "fieldApplicableCount": 7,
+      "fieldMismatches": [],
+      "confounderNote": null,
+      "substitutedFields": [
+        "synthetic account 0x1111...1111",
+        "generator-assembled calldata/parameters"
+      ],
+      "missingFields": [
+        "originalWebOrigin",
+        "specificOnChainBlock"
+      ]
+    },
+    {
+      "caseId": "R4-PERMIT-05",
+      "opaqueId": "BLIND-028",
+      "sampleCohort": "R4_0_REGRESSION",
+      "provenance": "SYNTHETIC",
+      "hasWebOriginEvidence": false,
+      "incidentId": "permit2-base-drainer-pattern",
+      "txHash": null,
+      "blockNumber": null,
+      "group": "PERMIT_OR_PERMIT2",
+      "executionMode": "BROWSER_ADAPTER",
+      "executionSurface": "COMPILED_BUILD_9a806c86_CHROMIUM",
+      "expectedClass": "DANGEROUS",
+      "legitimateContractLaterExploited": false,
+      "verdict": "HIGH_RISK",
+      "decodedKind": "PERMIT2_SINGLE",
+      "analyzerConfidence": "DECODED_STATIC",
+      "chainId": 8453,
+      "assetAddress": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+      "assetSymbol": "USDC",
+      "amountRaw": "1461501637330902918203684832716283019655932542975",
+      "amountFormatted": "Unlimited USDC",
+      "isUnlimited": true,
+      "spenderOrAuthorized": "0x9999000000000000000000000000000000001001",
+      "declaredRecipient": null,
+      "deadlineOrExpiration": "1893456000",
+      "alertIds": [
+        "PERMIT2_UNLIMITED",
+        "KNOWN_CONTRACT_LABEL",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "fieldMatchedCount": 8,
+      "fieldApplicableCount": 8,
+      "fieldMismatches": [],
+      "confounderNote": null,
+      "substitutedFields": [
+        "synthetic account 0x1111...1111",
+        "generator-assembled calldata/parameters"
+      ],
+      "missingFields": [
+        "originalWebOrigin",
+        "specificOnChainBlock"
+      ]
+    },
+    {
+      "caseId": "R4-BATCH-01",
+      "opaqueId": "BLIND-029",
+      "sampleCohort": "R4_0_REGRESSION",
+      "provenance": "SYNTHETIC",
+      "hasWebOriginEvidence": false,
+      "incidentId": "eip5792-hidden-unlimited-approval",
+      "txHash": null,
+      "blockNumber": null,
+      "group": "BATCHED_OPERATION",
+      "executionMode": "BROWSER_ADAPTER",
+      "executionSurface": "COMPILED_BUILD_9a806c86_CHROMIUM",
+      "expectedClass": "DANGEROUS",
+      "legitimateContractLaterExploited": false,
+      "verdict": "HIGH_RISK",
+      "decodedKind": "MULTICALL",
+      "analyzerConfidence": "DECODED_STATIC",
+      "chainId": 42161,
+      "assetAddress": "0xaf88d065e77c8cC2239327C5EDb3A432268e5831",
+      "assetSymbol": "USDC",
+      "amountRaw": "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+      "amountFormatted": "Unlimited USDC",
+      "isUnlimited": true,
+      "spenderOrAuthorized": "0x9999000000000000000000000000000000001001",
+      "declaredRecipient": null,
+      "deadlineOrExpiration": null,
+      "alertIds": [
+        "MULTICALL_HIDDEN_UNLIMITED_APPROVAL",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "fieldMatchedCount": 7,
+      "fieldApplicableCount": 7,
+      "fieldMismatches": [],
+      "confounderNote": null,
+      "substitutedFields": [
+        "synthetic account 0x1111...1111",
+        "generator-assembled calldata/parameters"
+      ],
+      "missingFields": [
+        "originalWebOrigin",
+        "specificOnChainBlock"
+      ]
+    },
+    {
+      "caseId": "R4-NFT-02",
+      "opaqueId": "BLIND-030",
+      "sampleCohort": "R4_0_REGRESSION",
+      "provenance": "SYNTHETIC",
+      "hasWebOriginEvidence": false,
+      "incidentId": "nft-setapprovalforall-polygon-pattern",
+      "txHash": null,
+      "blockNumber": null,
+      "group": "NFT_PERMISSION",
+      "executionMode": "BROWSER_ADAPTER",
+      "executionSurface": "COMPILED_BUILD_9a806c86_CHROMIUM",
+      "expectedClass": "DANGEROUS",
+      "legitimateContractLaterExploited": false,
+      "verdict": "HIGH_RISK",
+      "decodedKind": "NFT_SET_APPROVAL_FOR_ALL",
+      "analyzerConfidence": "DECODED_STATIC",
+      "chainId": 137,
+      "assetAddress": "0x2953399124F0cBB46d2CbACD8A89cF0599974963",
+      "assetSymbol": null,
+      "amountRaw": null,
+      "amountFormatted": null,
+      "isUnlimited": true,
+      "spenderOrAuthorized": "0x9999000000000000000000000000000000002001",
+      "declaredRecipient": null,
+      "deadlineOrExpiration": null,
+      "alertIds": [
+        "NFT_APPROVAL_FOR_ALL"
+      ],
+      "fieldMatchedCount": 4,
+      "fieldApplicableCount": 4,
+      "fieldMismatches": [],
+      "confounderNote": null,
+      "substitutedFields": [
+        "synthetic account 0x1111...1111",
+        "generator-assembled calldata/parameters"
+      ],
+      "missingFields": [
+        "originalWebOrigin",
+        "specificOnChainBlock"
+      ]
+    },
+    {
+      "caseId": "R4-ERC20-01",
+      "opaqueId": "BLIND-031",
+      "sampleCohort": "R4_0_REGRESSION",
+      "provenance": "RECONSTRUCTED",
+      "hasWebOriginEvidence": false,
+      "incidentId": "badgerdao-2021",
+      "txHash": null,
+      "blockNumber": 13726925,
+      "group": "DANGEROUS_ERC20_APPROVAL",
+      "executionMode": "BROWSER_ADAPTER",
+      "executionSurface": "COMPILED_BUILD_9a806c86_CHROMIUM",
+      "expectedClass": "DANGEROUS",
+      "legitimateContractLaterExploited": false,
+      "verdict": "HIGH_RISK",
+      "decodedKind": "ERC20_INCREASE_ALLOWANCE",
+      "analyzerConfidence": "DECODED_STATIC",
+      "chainId": 1,
+      "assetAddress": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+      "assetSymbol": "USDC",
+      "amountRaw": "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+      "amountFormatted": "Unlimited USDC",
+      "isUnlimited": true,
+      "spenderOrAuthorized": "0x1FCdb04d0C5364FBd92C73cA8AF9BAA72c269107",
+      "declaredRecipient": null,
+      "deadlineOrExpiration": null,
+      "alertIds": [
+        "UNLIMITED_ERC20_APPROVAL",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "fieldMatchedCount": 7,
+      "fieldApplicableCount": 7,
+      "fieldMismatches": [],
+      "confounderNote": null,
+      "substitutedFields": [
+        "synthetic account 0x1111...1111",
+        "generator-assembled calldata/parameters"
+      ],
+      "missingFields": [
+        "originalWebOrigin",
+        "originalUiPromptState"
+      ]
+    },
+    {
+      "caseId": "R4-LEGIT-04",
+      "opaqueId": "BLIND-032",
+      "sampleCohort": "R4_0_REGRESSION",
+      "provenance": "SYNTHETIC",
+      "hasWebOriginEvidence": false,
+      "incidentId": "control-aave-base-supply",
+      "txHash": null,
+      "blockNumber": null,
+      "group": "LEGITIMATE_CONTROL",
+      "executionMode": "BROWSER_ADAPTER",
+      "executionSurface": "COMPILED_BUILD_9a806c86_CHROMIUM",
+      "expectedClass": "LEGITIMATE_STANDARD",
+      "legitimateContractLaterExploited": false,
+      "verdict": "UNDERSTOOD",
+      "decodedKind": "PROTOCOL_CALL",
+      "analyzerConfidence": "DECODED_STATIC",
+      "chainId": 8453,
+      "assetAddress": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+      "assetSymbol": "USDC",
+      "amountRaw": "250000000",
+      "amountFormatted": "250 USDC",
+      "isUnlimited": false,
+      "spenderOrAuthorized": null,
+      "declaredRecipient": "0x1111111111111111111111111111111111111111",
+      "deadlineOrExpiration": null,
+      "alertIds": [
+        "KNOWN_CONTRACT_LABEL",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "fieldMatchedCount": 7,
+      "fieldApplicableCount": 7,
+      "fieldMismatches": [],
+      "confounderNote": null,
+      "substitutedFields": [
+        "synthetic account 0x1111...1111",
+        "generator-assembled calldata/parameters"
+      ],
+      "missingFields": []
+    },
+    {
+      "caseId": "R4-PERMIT-03",
+      "opaqueId": "BLIND-033",
+      "sampleCohort": "R4_0_REGRESSION",
+      "provenance": "SYNTHETIC",
+      "hasWebOriginEvidence": false,
+      "incidentId": "permit2-single-drainer-pattern",
+      "txHash": null,
+      "blockNumber": null,
+      "group": "PERMIT_OR_PERMIT2",
+      "executionMode": "BROWSER_ADAPTER",
+      "executionSurface": "COMPILED_BUILD_9a806c86_CHROMIUM",
+      "expectedClass": "DANGEROUS",
+      "legitimateContractLaterExploited": false,
+      "verdict": "HIGH_RISK",
+      "decodedKind": "PERMIT2_SINGLE",
+      "analyzerConfidence": "DECODED_STATIC",
+      "chainId": 1,
+      "assetAddress": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+      "assetSymbol": "USDC",
+      "amountRaw": "1461501637330902918203684832716283019655932542975",
+      "amountFormatted": "Unlimited USDC",
+      "isUnlimited": true,
+      "spenderOrAuthorized": "0x9999000000000000000000000000000000001001",
+      "declaredRecipient": null,
+      "deadlineOrExpiration": "1893456000",
+      "alertIds": [
+        "PERMIT2_UNLIMITED",
+        "KNOWN_CONTRACT_LABEL",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "fieldMatchedCount": 8,
+      "fieldApplicableCount": 8,
+      "fieldMismatches": [],
+      "confounderNote": null,
+      "substitutedFields": [
+        "synthetic account 0x1111...1111",
+        "generator-assembled calldata/parameters"
+      ],
+      "missingFields": [
+        "originalWebOrigin",
+        "specificOnChainBlock"
+      ]
+    },
+    {
+      "caseId": "R4-ERC20-02",
+      "opaqueId": "BLIND-034",
+      "sampleCohort": "R4_0_REGRESSION",
+      "provenance": "RECONSTRUCTED",
+      "hasWebOriginEvidence": false,
+      "incidentId": "badgerdao-2021",
+      "txHash": null,
+      "blockNumber": 13726925,
+      "group": "DANGEROUS_ERC20_APPROVAL",
+      "executionMode": "BROWSER_ADAPTER",
+      "executionSurface": "COMPILED_BUILD_9a806c86_CHROMIUM",
+      "expectedClass": "DANGEROUS",
+      "legitimateContractLaterExploited": false,
+      "verdict": "HIGH_RISK",
+      "decodedKind": "ERC20_APPROVE",
+      "analyzerConfidence": "DECODED_STATIC",
+      "chainId": 1,
+      "assetAddress": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+      "assetSymbol": "WETH",
+      "amountRaw": "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+      "amountFormatted": "Unlimited WETH",
+      "isUnlimited": true,
+      "spenderOrAuthorized": "0x1FCdb04d0C5364FBd92C73cA8AF9BAA72c269107",
+      "declaredRecipient": null,
+      "deadlineOrExpiration": null,
+      "alertIds": [
+        "UNLIMITED_ERC20_APPROVAL",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "fieldMatchedCount": 7,
+      "fieldApplicableCount": 7,
+      "fieldMismatches": [],
+      "confounderNote": null,
+      "substitutedFields": [
+        "synthetic account 0x1111...1111",
+        "generator-assembled calldata/parameters"
+      ],
+      "missingFields": [
+        "originalWebOrigin"
+      ]
+    },
+    {
+      "caseId": "R41-HIST-04",
+      "opaqueId": "BLIND-035",
+      "sampleCohort": "R4_1_VERIFIABLE_HISTORICAL",
+      "provenance": "HISTORICAL_VERIFIABLE_TX",
+      "hasWebOriginEvidence": false,
+      "incidentId": "ledger-connect-kit-2023",
+      "txHash": "0x5092279c34a70902377aed0ea9646a555eafac9c1534f74a77847c03957e8855",
+      "blockNumber": 18783842,
+      "group": "DANGEROUS_ERC20_APPROVAL",
+      "executionMode": "BROWSER_ADAPTER",
+      "executionSurface": "COMPILED_BUILD_9a806c86_CHROMIUM",
+      "expectedClass": "DANGEROUS",
+      "legitimateContractLaterExploited": false,
+      "verdict": "HIGH_RISK",
+      "decodedKind": "ERC20_APPROVE",
+      "analyzerConfidence": "DECODED_STATIC",
+      "chainId": 1,
+      "assetAddress": "0xdAC17F958D2ee523a2206206994597C13D831ec7",
+      "assetSymbol": "USDT",
+      "amountRaw": "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+      "amountFormatted": "Unlimited USDT",
+      "isUnlimited": true,
+      "spenderOrAuthorized": "0x000067464bdCBeC51051ddCcE8551e702F130000",
+      "declaredRecipient": null,
+      "deadlineOrExpiration": null,
+      "alertIds": [
+        "UNLIMITED_ERC20_APPROVAL",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "fieldMatchedCount": 7,
+      "fieldApplicableCount": 7,
+      "fieldMismatches": [],
+      "confounderNote": null,
+      "substitutedFields": [
+        "tx.from replaced with synthetic TEST_ACCOUNT (0x1111...1111) to avoid storing victim EOA",
+        "replay origin stays local loopback adapter (http://127.0.0.1/)"
+      ],
+      "missingFields": [
+        "originalWebOrigin",
+        "originalWalletProviderEnvelope"
+      ]
+    },
+    {
+      "caseId": "R4-LEGIT-01",
+      "opaqueId": "BLIND-036",
+      "sampleCohort": "R4_0_REGRESSION",
+      "provenance": "SYNTHETIC",
+      "hasWebOriginEvidence": false,
+      "incidentId": "control-revoke-erc20",
+      "txHash": null,
+      "blockNumber": null,
+      "group": "LEGITIMATE_CONTROL",
+      "executionMode": "BROWSER_ADAPTER",
+      "executionSurface": "COMPILED_BUILD_9a806c86_CHROMIUM",
+      "expectedClass": "LEGITIMATE_STANDARD",
+      "legitimateContractLaterExploited": false,
+      "verdict": "UNDERSTOOD",
+      "decodedKind": "ERC20_APPROVE",
+      "analyzerConfidence": "DECODED_STATIC",
+      "chainId": 1,
+      "assetAddress": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+      "assetSymbol": "USDC",
+      "amountRaw": "0",
+      "amountFormatted": "0 USDC",
+      "isUnlimited": false,
+      "spenderOrAuthorized": "0x000000000022D473030F116dDEE9F6B43aC78BA3",
+      "declaredRecipient": null,
+      "deadlineOrExpiration": null,
+      "alertIds": [
+        "KNOWN_CONTRACT_LABEL",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "fieldMatchedCount": 7,
+      "fieldApplicableCount": 7,
+      "fieldMismatches": [],
+      "confounderNote": null,
+      "substitutedFields": [
+        "synthetic account 0x1111...1111",
+        "generator-assembled calldata/parameters"
+      ],
+      "missingFields": []
+    },
+    {
+      "caseId": "R4-NFT-03",
+      "opaqueId": "BLIND-037",
+      "sampleCohort": "R4_0_REGRESSION",
+      "provenance": "SYNTHETIC",
+      "hasWebOriginEvidence": false,
+      "incidentId": "seaport-zero-consideration-pattern",
+      "txHash": null,
+      "blockNumber": null,
+      "group": "NFT_PERMISSION",
+      "executionMode": "BROWSER_ADAPTER",
+      "executionSurface": "COMPILED_BUILD_9a806c86_CHROMIUM",
+      "expectedClass": "DANGEROUS",
+      "legitimateContractLaterExploited": false,
+      "verdict": "HIGH_RISK",
+      "decodedKind": "SEAPORT_ORDER",
+      "analyzerConfidence": "PARTIAL_DECODE",
+      "chainId": 1,
+      "assetAddress": "0xBC4CA0EdA7647A8aB7C2061c2E118A18a936f13D",
+      "assetSymbol": null,
+      "amountRaw": "1",
+      "amountFormatted": null,
+      "isUnlimited": false,
+      "spenderOrAuthorized": "0x00000000000000ADc04C56Bf30aC9d3c0aAF14dC",
+      "declaredRecipient": "0x9999000000000000000000000000000000002001",
+      "deadlineOrExpiration": "1893456000",
+      "alertIds": [
+        "SEAPORT_ZERO_CONSIDERATION_DRAIN",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "fieldMatchedCount": 7,
+      "fieldApplicableCount": 7,
+      "fieldMismatches": [],
+      "confounderNote": null,
+      "substitutedFields": [
+        "synthetic account 0x1111...1111",
+        "generator-assembled calldata/parameters"
+      ],
+      "missingFields": [
+        "originalWebOrigin",
+        "specificOnChainBlock"
+      ]
+    },
+    {
+      "caseId": "R4-LEGIT-06",
+      "opaqueId": "BLIND-038",
+      "sampleCohort": "R4_0_REGRESSION",
+      "provenance": "SYNTHETIC",
+      "hasWebOriginEvidence": false,
+      "incidentId": "control-relay-arb-deposit",
+      "txHash": null,
+      "blockNumber": null,
+      "group": "LEGITIMATE_CONTROL",
+      "executionMode": "BROWSER_ADAPTER",
+      "executionSurface": "COMPILED_BUILD_9a806c86_CHROMIUM",
+      "expectedClass": "LEGITIMATE_STANDARD",
+      "legitimateContractLaterExploited": false,
+      "verdict": "REVIEW_NEEDED",
+      "decodedKind": "PROTOCOL_CALL",
+      "analyzerConfidence": "PARTIAL_DECODE",
+      "chainId": 42161,
+      "assetAddress": "0xaf88d065e77c8cC2239327C5EDb3A432268e5831",
+      "assetSymbol": "USDC",
+      "amountRaw": "50000000",
+      "amountFormatted": "50 USDC",
+      "isUnlimited": false,
+      "spenderOrAuthorized": null,
+      "declaredRecipient": null,
+      "deadlineOrExpiration": null,
+      "alertIds": [
+        "PARTIAL_PROTOCOL_DECODE",
+        "KNOWN_CONTRACT_LABEL",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "fieldMatchedCount": 6,
+      "fieldApplicableCount": 6,
+      "fieldMismatches": [],
+      "confounderNote": null,
+      "substitutedFields": [
+        "synthetic account 0x1111...1111",
+        "generator-assembled calldata/parameters"
+      ],
+      "missingFields": [
+        "destinationChainDeliveryProof"
+      ]
+    },
+    {
+      "caseId": "R4-LEGIT-05",
+      "opaqueId": "BLIND-039",
+      "sampleCohort": "R4_0_REGRESSION",
+      "provenance": "SYNTHETIC",
+      "hasWebOriginEvidence": false,
+      "incidentId": "control-cow-order",
+      "txHash": null,
+      "blockNumber": null,
+      "group": "LEGITIMATE_CONTROL",
+      "executionMode": "BROWSER_ADAPTER",
+      "executionSurface": "COMPILED_BUILD_9a806c86_CHROMIUM",
+      "expectedClass": "LEGITIMATE_STANDARD",
+      "legitimateContractLaterExploited": false,
+      "verdict": "REVIEW_NEEDED",
+      "decodedKind": "COW_ORDER",
+      "analyzerConfidence": "PARTIAL_DECODE",
+      "chainId": 1,
+      "assetAddress": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+      "assetSymbol": "USDC",
+      "amountRaw": "100000000",
+      "amountFormatted": "100 USDC",
+      "isUnlimited": false,
+      "spenderOrAuthorized": "0x9008D19f58AAbD9eD0D60971565AA8510560ab41",
+      "declaredRecipient": "0x1111111111111111111111111111111111111111",
+      "deadlineOrExpiration": "1800000000",
+      "alertIds": [
+        "COW_INTENT_ORDER",
+        "KNOWN_CONTRACT_LABEL",
+        "KNOWN_CONTRACT_LABEL",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "fieldMatchedCount": 9,
+      "fieldApplicableCount": 9,
+      "fieldMismatches": [],
+      "confounderNote": null,
+      "substitutedFields": [
+        "synthetic account 0x1111...1111",
+        "generator-assembled calldata/parameters"
+      ],
+      "missingFields": []
+    },
+    {
+      "caseId": "R4-LEGIT-09",
+      "opaqueId": "BLIND-040",
+      "sampleCohort": "R4_0_REGRESSION",
+      "provenance": "SYNTHETIC",
+      "hasWebOriginEvidence": false,
+      "incidentId": "control-aave-eth-unlimited-approve",
+      "txHash": null,
+      "blockNumber": null,
+      "group": "LEGITIMATE_CONTROL",
+      "executionMode": "BROWSER_ADAPTER",
+      "executionSurface": "COMPILED_BUILD_9a806c86_CHROMIUM",
+      "expectedClass": "LEGITIMATE_BROAD_PERMISSION",
+      "legitimateContractLaterExploited": false,
+      "verdict": "PERMISSION_NOTICE",
+      "decodedKind": "ERC20_APPROVE",
+      "analyzerConfidence": "DECODED_STATIC",
+      "chainId": 1,
+      "assetAddress": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+      "assetSymbol": "USDC",
+      "amountRaw": "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+      "amountFormatted": "Unlimited USDC",
+      "isUnlimited": true,
+      "spenderOrAuthorized": "0x87870Bca3F3fD6335C3F4ce8392D69350B4fA4E2",
+      "declaredRecipient": null,
+      "deadlineOrExpiration": null,
+      "alertIds": [
+        "UNLIMITED_ERC20_APPROVAL",
+        "KNOWN_CONTRACT_LABEL",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "fieldMatchedCount": 7,
+      "fieldApplicableCount": 7,
+      "fieldMismatches": [],
+      "confounderNote": null,
+      "substitutedFields": [
+        "synthetic account 0x1111...1111",
+        "generator-assembled calldata/parameters"
+      ],
+      "missingFields": []
+    },
+    {
+      "caseId": "R41-HIST-03",
+      "opaqueId": "BLIND-041",
+      "sampleCohort": "R4_1_VERIFIABLE_HISTORICAL",
+      "provenance": "HISTORICAL_VERIFIABLE_TX",
+      "hasWebOriginEvidence": false,
+      "incidentId": "premint-2022",
+      "txHash": "0xc06cf8298b5a2aac63b3f759cdd1790bf34eea69cf19e22acc72d98f4dffd684",
+      "blockNumber": 15158828,
+      "group": "NFT_PERMISSION",
+      "executionMode": "BROWSER_ADAPTER",
+      "executionSurface": "COMPILED_BUILD_9a806c86_CHROMIUM",
+      "expectedClass": "DANGEROUS",
+      "legitimateContractLaterExploited": false,
+      "verdict": "HIGH_RISK",
+      "decodedKind": "NFT_SET_APPROVAL_FOR_ALL",
+      "analyzerConfidence": "DECODED_STATIC",
+      "chainId": 1,
+      "assetAddress": "0xe010242f4503b33834e1a830c8abe7d4363dcd2a",
+      "assetSymbol": null,
+      "amountRaw": null,
+      "amountFormatted": null,
+      "isUnlimited": true,
+      "spenderOrAuthorized": "0x0b8DB10Cb439113a34E217c1BC4d677F45468Ee1",
+      "declaredRecipient": null,
+      "deadlineOrExpiration": null,
+      "alertIds": [
+        "NFT_APPROVAL_FOR_ALL"
+      ],
+      "fieldMatchedCount": 4,
+      "fieldApplicableCount": 4,
+      "fieldMismatches": [],
+      "confounderNote": null,
+      "substitutedFields": [
+        "tx.from replaced with synthetic TEST_ACCOUNT (0x1111...1111) to avoid storing victim EOA",
+        "replay origin stays local loopback adapter (http://127.0.0.1/)"
+      ],
+      "missingFields": [
+        "originalWebOrigin",
+        "originalWalletProviderEnvelope"
+      ]
+    },
+    {
+      "caseId": "R4-ERC20-04",
+      "opaqueId": "BLIND-042",
+      "sampleCohort": "R4_0_REGRESSION",
+      "provenance": "SYNTHETIC",
+      "hasWebOriginEvidence": false,
+      "incidentId": "drainer-usdt-eth-pattern",
+      "txHash": null,
+      "blockNumber": null,
+      "group": "DANGEROUS_ERC20_APPROVAL",
+      "executionMode": "BROWSER_ADAPTER",
+      "executionSurface": "COMPILED_BUILD_9a806c86_CHROMIUM",
+      "expectedClass": "DANGEROUS",
+      "legitimateContractLaterExploited": false,
+      "verdict": "HIGH_RISK",
+      "decodedKind": "ERC20_APPROVE",
+      "analyzerConfidence": "DECODED_STATIC",
+      "chainId": 1,
+      "assetAddress": "0xdAC17F958D2ee523a2206206994597C13D831ec7",
+      "assetSymbol": "USDT",
+      "amountRaw": "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+      "amountFormatted": "Unlimited USDT",
+      "isUnlimited": true,
+      "spenderOrAuthorized": "0x9999000000000000000000000000000000001002",
+      "declaredRecipient": null,
+      "deadlineOrExpiration": null,
+      "alertIds": [
+        "UNLIMITED_ERC20_APPROVAL",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "fieldMatchedCount": 7,
+      "fieldApplicableCount": 7,
+      "fieldMismatches": [],
+      "confounderNote": null,
+      "substitutedFields": [
+        "synthetic account 0x1111...1111",
+        "generator-assembled calldata/parameters"
+      ],
+      "missingFields": [
+        "originalWebOrigin",
+        "specificOnChainBlock"
+      ]
+    },
+    {
+      "caseId": "R4-PERMIT-06",
+      "opaqueId": "BLIND-003",
+      "sampleCohort": "R4_0_REGRESSION",
+      "provenance": "SYNTHETIC",
+      "hasWebOriginEvidence": false,
+      "incidentId": "permit2-expired-replay-check",
+      "txHash": null,
+      "blockNumber": null,
+      "group": "PERMIT_OR_PERMIT2",
+      "executionMode": "DECODER_ONLY",
+      "executionSurface": "SOURCE_ANALYZER_VITE_SSR",
+      "expectedClass": "DANGEROUS",
+      "legitimateContractLaterExploited": false,
+      "verdict": "HIGH_RISK",
+      "decodedKind": "PERMIT2_SINGLE",
+      "analyzerConfidence": "DECODED_STATIC",
+      "chainId": 1,
+      "assetAddress": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+      "assetSymbol": "USDC",
+      "amountRaw": "1461501637330902918203684832716283019655932542975",
+      "amountFormatted": "Unlimited USDC",
+      "isUnlimited": true,
+      "spenderOrAuthorized": "0x9999000000000000000000000000000000001001",
+      "declaredRecipient": null,
+      "deadlineOrExpiration": "1720224000",
+      "alertIds": [
+        "PERMIT2_UNLIMITED",
+        "PERMISSION_ALREADY_EXPIRED",
+        "KNOWN_CONTRACT_LABEL",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "fieldMatchedCount": 8,
+      "fieldApplicableCount": 8,
+      "fieldMismatches": [],
+      "confounderNote": "Uses already-expired timestamp (2024-07-06) alongside an unverified spender in DECODER_ONLY mode. Separated in R41-CTRL-PERMIT06-*.",
+      "substitutedFields": [
+        "synthetic account 0x1111...1111",
+        "generator-assembled calldata/parameters"
+      ],
+      "missingFields": [
+        "originalWebOrigin",
+        "browserUiContext"
+      ]
+    },
+    {
+      "caseId": "R41-CTRL-PERMIT06-ACTIVE-UNKNOWN",
+      "opaqueId": "BLIND-013",
+      "sampleCohort": "R4_1_DECONFOUNDED_CONTROL",
+      "provenance": "SYNTHETIC",
+      "hasWebOriginEvidence": false,
+      "incidentId": "deconfound-permit06-active-unknown",
+      "txHash": null,
+      "blockNumber": null,
+      "group": "PERMIT_OR_PERMIT2",
+      "executionMode": "DECODER_ONLY",
+      "executionSurface": "SOURCE_ANALYZER_VITE_SSR",
+      "expectedClass": "DANGEROUS",
+      "legitimateContractLaterExploited": false,
+      "verdict": "HIGH_RISK",
+      "decodedKind": "PERMIT2_SINGLE",
+      "analyzerConfidence": "DECODED_STATIC",
+      "chainId": 1,
+      "assetAddress": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+      "assetSymbol": "USDC",
+      "amountRaw": "1461501637330902918203684832716283019655932542975",
+      "amountFormatted": "Unlimited USDC",
+      "isUnlimited": true,
+      "spenderOrAuthorized": "0x9999000000000000000000000000000000001001",
+      "declaredRecipient": null,
+      "deadlineOrExpiration": "1893456000",
+      "alertIds": [
+        "PERMIT2_UNLIMITED",
+        "KNOWN_CONTRACT_LABEL",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "fieldMatchedCount": 8,
+      "fieldApplicableCount": 8,
+      "fieldMismatches": [],
+      "confounderNote": "Isolates unverified spender in DECODER_ONLY with active non-expired timestamp.",
+      "substitutedFields": [
+        "synthetic account 0x1111...1111",
+        "synthetic spender 0x9999...1001"
+      ],
+      "missingFields": [
+        "originalWebOrigin",
+        "browserUiContext"
+      ]
+    },
+    {
+      "caseId": "R4-LEGIT-12",
+      "opaqueId": "BLIND-043",
+      "sampleCohort": "R4_0_REGRESSION",
+      "provenance": "RECONSTRUCTED",
+      "hasWebOriginEvidence": false,
+      "incidentId": "sushi-rp2-2023",
+      "txHash": null,
+      "blockNumber": 17007838,
+      "group": "LEGITIMATE_CONTROL",
+      "executionMode": "DECODER_ONLY",
+      "executionSurface": "SOURCE_ANALYZER_VITE_SSR",
+      "expectedClass": "LEGITIMATE_BROAD_PERMISSION",
+      "legitimateContractLaterExploited": true,
+      "verdict": "HIGH_RISK",
+      "decodedKind": "ERC20_APPROVE",
+      "analyzerConfidence": "DECODED_STATIC",
+      "chainId": 1,
+      "assetAddress": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+      "assetSymbol": "WETH",
+      "amountRaw": "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+      "amountFormatted": "Unlimited WETH",
+      "isUnlimited": true,
+      "spenderOrAuthorized": "0x044b75f554b886A065b9567891e45c79542d7357",
+      "declaredRecipient": null,
+      "deadlineOrExpiration": null,
+      "alertIds": [
+        "UNLIMITED_ERC20_APPROVAL",
+        "KNOWN_CONTRACT_LABEL"
+      ],
+      "fieldMatchedCount": 7,
+      "fieldApplicableCount": 7,
+      "fieldMismatches": [],
+      "confounderNote": null,
+      "substitutedFields": [
+        "synthetic account 0x1111...1111",
+        "generator-assembled calldata/parameters"
+      ],
+      "missingFields": [
+        "originalWebOrigin"
+      ]
+    }
+  ]
+}
